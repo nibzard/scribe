@@ -1,0 +1,69 @@
+#pragma once
+
+#include <esp_err.h>
+#include <cstddef>
+#include <string>
+
+struct PieceTableSnapshot;
+
+// File helpers for the SD card.
+//
+// The card uses the FAT file system. On FAT, `rename()` fails when a file with the new name
+// exists. The helpers here do the steps that make a write safe:
+//
+// 1. Write the new content to "<name>.tmp" and call `fsync`.
+// 2. Give the old file the name "<name>.old".
+// 3. Rename "<name>.tmp" to "<name>".
+// 4. Delete "<name>.old".
+//
+// When the power fails in one of these steps, the old file or the new file is always complete.
+
+namespace scribe {
+
+// Read the complete file into `out`. The function returns ESP_ERR_NOT_FOUND when the file
+// does not exist. It returns ESP_FAIL when the read is not complete.
+esp_err_t readWholeFile(const std::string& path, std::string& out);
+
+// True when a file or a directory with this path exists
+bool pathExists(const std::string& path);
+
+// Put the temporary file in place of the old file. See the steps in the comment at the top.
+// The temporary file must be complete. The function returns ESP_ERR_NOT_FOUND when the
+// temporary file does not exist. When the function returns an error, the old file is in
+// place and the temporary file is still there.
+esp_err_t moveFileOverwrite(const std::string& tmp_path, const std::string& final_path);
+
+// Write a file through "<path>.tmp". See the steps in the comment at the top. When the
+// function returns an error, the old file is unchanged and no temporary file is left.
+esp_err_t writeFileAtomically(const std::string& path, const char* data, size_t length);
+
+inline esp_err_t writeFileAtomically(const std::string& path, const std::string& text) {
+    return writeFileAtomically(path, text.data(), text.size());
+}
+
+// Write a file to a path that must be free. The function writes "<path>.tmp" first. It
+// returns ESP_ERR_INVALID_STATE when a file with this path exists.
+esp_err_t writeNewFile(const std::string& path, const char* data, size_t length);
+
+inline esp_err_t writeNewFile(const std::string& path, const std::string& text) {
+    return writeNewFile(path, text.data(), text.size());
+}
+
+// A path for a new file that no file has: "<base><extension>", or "<base>_2<extension>",
+// "<base>_3<extension>", and so on. The function returns false when all these names are in
+// use. Write the file with `writeNewFile`, thus a file of another writer stays unchanged.
+bool findNewFilePath(const std::string& base, const std::string& extension, std::string& out);
+
+// Copy a file. The function returns ESP_ERR_NOT_FOUND when the source does not exist.
+// It returns ESP_FAIL when the copy is not complete.
+esp_err_t copyFile(const std::string& from, const std::string& to);
+
+// True when both files exist and have the same bytes
+bool filesAreEqual(const std::string& a, const std::string& b);
+
+// Make the text of a snapshot of a piece table. A save on another task can use the snapshot
+// at the same time: the buffers of a snapshot do not change. The function returns an empty
+// string when a part of the snapshot is not in its buffer.
+std::string snapshotText(const PieceTableSnapshot& table);
+
+}  // namespace scribe

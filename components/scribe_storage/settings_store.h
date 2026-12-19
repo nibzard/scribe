@@ -49,6 +49,14 @@ struct AppSettings {
     // Cloud backup enabled
     bool backup_enabled = false;
 
+    // Target of the cloud backup: 0 = a file in a GitHub repository, 1 = a secret Gist
+    int backup_provider = 0;
+
+    // Owner, name, and branch of the repository of the backup. A Gist needs none of them.
+    std::string backup_repo_owner;
+    std::string backup_repo_name;
+    std::string backup_branch = "main";
+
     // Autosave interval in minutes
     int autosave_interval = SettingsDefaults::kAutosaveIntervalDefault;
 };

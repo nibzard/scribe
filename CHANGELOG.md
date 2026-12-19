@@ -2,6 +2,184 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+A code audit found 52 defects. Each one has a change in the code. Seven changes need a check on
+the device: the characters of Send to Computer, touch in landscape, the two landscape modes,
+the wake from sleep with a key, the typing speed, Send to Computer after USB storage mode, and
+the accented letters in the editor and in the screens.
+
+### Added
+- Host tests for the line layout, the keybindings, the key maps, the USB key report
+  tracker, and the generated fonts. `make -C test run` runs eight test programs with 166
+  tests. The CI workflow runs the same tests with CMake.
+- `KeyInput` (`components/scribe_ui/key_input.h`): one focus model and one key handler for
+  forms and dialogs. The keyboard works in every dialog.
+- `UiDialog`, `ConfirmDialog`, and `FormDialog`. A dialog stops clicks on the screen behind
+  it.
+- Dialogs for the cloud backup: the token, the repository owner, the repository name, and
+  the branch. The user can set the target of the backup on the device.
+- Keybindings: Ctrl+C, Ctrl+X, Ctrl+V, Ctrl+S, and Ctrl+Y (a second redo key).
+- Auto-repeat of a held key (`components/scribe_input/key_repeater.*`).
+- `KeyReportTracker` (`components/scribe_input/key_report_tracker.*`): each key press and
+  each key release is reported one time.
+- `LineLayout` (`components/scribe_editor/line_layout.*`): the rows of the display for
+  a text. The editor uses them for Up, Down, Page Up, and Page Down.
+- File helpers in `components/scribe_storage/file_utils.*`: a write goes to a new file
+  first, then the file moves over the old file.
+- `main/diagnostics_report.*`: the export of the diagnostics report runs on the storage task.
+- The Storage screen reads the SD card again when the device had no card at the boot.
+- The build stops when `CONFIG_SCRIBE_WOKWI_SIM` and `SDKCONFIG_DEFAULTS` do not agree.
+- Fonts for the characters outside ASCII in the editor and in the screens: the accented Latin
+  letters, each character that the five keyboard layouts type, `€`, dashes, and quotation
+  marks. `fonts.cpp` gives each font a fallback chain for them: the Latin font of the same
+  family, then the Latin font of DejaVu Sans. The 47 generated files `*_latin.c` add about
+  2.0 MB to the binary (4.9 MB to 6.9 MB). Their bitmaps are compressed:
+  `CONFIG_LV_USE_FONT_COMPRESSED=y` in `sdkconfig.defaults`.
+- `tools/generate_editor_fonts.js` generates the fonts. It reads the characters of the keyboard
+  layouts from `keymap.cpp` and the sizes of the fonts of LVGL from `sdkconfig.defaults`.
+  `tools/generate_editor_fonts.ps1` calls it. The scripts need Node.js and npm. A run that
+  fails keeps the old files.
+
+### Changed
+- The simulator has its own configuration file. Use the command in `README.md`:
+  `idf.py -B build-wokwi -D SDKCONFIG=build-wokwi/sdkconfig -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.wokwi" build`.
+- `partitions_wokwi.csv` is removed. The simulator and the device use `partitions.csv`.
+  `diagram.json` sets `flashSize` to 16.
+- `sdkconfig.defaults` sets the partition table and the TLS (Transport Layer Security)
+  certificate bundle explicitly. `sdkconfig.hardware` has no override.
+- The save protocol has three steps: `autosave.tmp`, `autosave.new`, then the file goes in
+  place of `manuscript.md`. See `CLAUDE.md`.
+- `library.json`, `settings.json`, `project.json`, and the session state are written to a
+  temporary file first.
+- The device saves the open document before these commands: switch project, new project,
+  archive, export to the SD card, Send to Computer, USB storage mode, sleep, and power off.
+  The command waits for the save.
+- The export, the diagnostics report, and the library flush run on the storage task.
+- The firmware version comes from `PROJECT_VER` through the app description of the binary.
+- With AI off, Cmd+P shows a message with the next step instead of "AI: off".
+- The editor keeps manual snapshots: Ctrl+S makes a new snapshot only when the document
+  changed.
+- `CLAUDE.md`, `README.md`, `DOCS.MD`, and `SPECS.md` describe the firmware again. Section 3
+  of `SPECS.md` has all strings of `assets/strings/en.json`.
+
+### Fixed: the audit
+Text and state:
+- Each boot made an empty project. The device now opens the last project first.
+- Power off did not save pending edits and skipped the unmount of the card.
+- New Project discarded unsaved edits.
+- USB storage mode: edits that the user made on the computer were overwritten. The device
+  reads the open project again at the end of the mode.
+- A failed save left a partial `autosave.tmp`. The recovery screen offered it. Now the
+  screen offers only a complete file.
+- Ctrl, Alt, and Meta typed a character into the document.
+- A power loss during a write of a state file corrupted the file.
+- A full SD card truncated the manuscript. The save checks each write and reports a failure.
+- Archive left the editor on a folder that does not exist.
+- Three manual saves with no edits erased the snapshot history.
+
+Touch and display:
+- Touch was wrong in the two landscape modes.
+- The editor wrapped lines inside words.
+- The Landscape and Landscape (inverted) settings were swapped.
+- Twenty UI strings showed a placeholder box.
+- Enter at the end of the document showed no new line.
+
+Tasks:
+- LVGL (Light and Versatile Graphics Library) calls ran on the send task.
+- `ProjectLibrary` had no lock.
+- Auto-sleep and the Sleep command did not check for unsaved edits or for a save in
+  progress.
+- The space-hold detector shared plain `bool` values between two tasks.
+- `IOExpander::updateOutput` had no lock.
+- The Wi-Fi name was written from two tasks.
+
+Network and AI:
+- HTTPS (Hypertext Transfer Protocol Secure) requests failed because no certificate
+  authority was set.
+- The AI settings screen rejected keys longer than 100 characters.
+- A Wi-Fi scan disconnected the device and did not reconnect.
+- A new AI request right after Cancel was dropped.
+- The GitHub backup never ran: no code called `queueBackup()`.
+- AI events were dropped when the queue of 16 events was full.
+
+Editing and input:
+- Up, Down, Page Up, and Page Down moved by paragraph, not by row.
+- Editing worked by byte. It works by UTF-8 (Unicode Transformation Format, 8-bit)
+  character.
+- One undo did not revert the typing over a selection.
+- Keys outside ASCII (American Standard Code for Information Interchange) were dead.
+- Some French keys gave the wrong letter. The Croatian layout lacked two key swaps.
+- A held key did not repeat.
+- The low battery message showed again every 10 seconds. A failed I2C (Inter-Integrated
+  Circuit) read gave a battery level of 0 %.
+
+Speed and memory:
+- The piece table never compacted. It compacts at 256 pieces.
+- The undo stack had no limit. It keeps 5000 commands and 512 KiB of text at most.
+- Each edit copied the full document more than one time.
+- SD writes ran on the UI task.
+
+Lower priority:
+- The Back row of the Diagnostics screen had no click action.
+- The Wi-Fi list showed a check mark for secure networks.
+- The HUD (heads-up display) showed "Saved" while edits were unsaved.
+- A format of the SD card kept the old library, session, and editor state.
+- The reader of the edit journal was dead code. No code writes a journal.
+- The version string was 0.1.0.
+- A save during USB storage mode was reported as done.
+- An export overwrote an export of the same second.
+- The keyboard callback blocked the host task when the UI queue was full.
+- The help text had a fixed width, which was wrong after an orientation change.
+- Send to Computer dropped characters and showed “Done”. The last message now gives the count
+  of the characters without a key. A send that stops gives the count of the characters that
+  went out. An empty document shows a message.
+- Send to Computer needed a reboot after USB storage mode.
+- The `.env` file stayed on the card after the import, with the keys in plain text. After a
+  complete import, the device asks: “Delete .env from the card?” **Delete** removes the file.
+  The firmware never removes the file without this command.
+- Dead code: `AudioFeedback`, `AudioManager::record`, `JournalWriter`, `app_queue.cpp`,
+  `initDSI()`, `UndoStack::beginCompound`, `getKeyDisplayString`.
+
+### Fixed: found during the pass
+- USB storage mode freed the handle of the SD card.
+- A failed start of USB storage mode left the keyboard stopped.
+- The battery level was read one time at the start, and an I2C read ran for each HUD update.
+- Text without a project was replaced when a project opened.
+- A `switch` in the storage task fell through from Mount to Format.
+- The AI "enabled" state was not saved.
+- The cloud backup could not be turned on.
+- The backup status callback changed the HUD from another task.
+- The AI key and the GitHub token were written from another task without a lock.
+- The buffer of the GitHub SHA (Secure Hash Algorithm) lookup was too small.
+- The Wi-Fi screen showed "Disconnected" while it was connected.
+- A failed Wi-Fi connect left "Connecting to..." with no message.
+- The Magic Bar showed over other screens.
+- The token dialog showed its error text only as a placeholder.
+- The rows of the backup target were never checked.
+- Dialogs did not stop clicks on the screen behind them.
+- A toast took touches and could hide under a dialog.
+- `WiFiManager::setStatusCallback` had no definition. A full build found it.
+- The simulator build used the `sdkconfig` file of the device. The simulator then ran the
+  device code, or the opposite.
+- A new copy of the repository with a plain `idf.py build` got the default partition table
+  of ESP-IDF (1 MB for the application). The application did not fit.
+- The partition table of the simulator (`partitions_wokwi.csv`) had 2 MB for the
+  application. The firmware was about 4.8 MB.
+- A character outside ASCII (`š`, `é`, `€`) showed a box in the editor and in the screens. The
+  fonts had only the characters of ASCII. Each font now has a fallback chain for the other
+  Latin characters.
+- Send to Computer and the export to the SD card did not save the open document first.
+- An import of `.env` with one invalid key showed the message of a complete import, or
+  “Couldn't read .env”.
+- The touch drivers used a deprecated function of the touch component. A macro of the
+  component caused five more warnings. The managed component `espp__display` set a compiler
+  option that only C++ files know. It caused 47 warnings in the C files of the project. The
+  root `CMakeLists.txt` keeps the option for C++ files. A full build of the device and of the
+  simulator shows no warning.
+- `CLAUDE.md` gave `idf.py --test-component all` as the command for the tests. `idf.py` of
+  ESP-IDF v5.5 has no such option. The file now gives the CMake commands of the CI workflow.
+
 ## v0.2.0 - 2026-01-30
 ### Changed
 - Tightened the automation workflow to require PRs to link issues and close them after merge.

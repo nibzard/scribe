@@ -1,5 +1,5 @@
 #include "screen_usb_storage.h"
-#include "../../scribe_utils/strings.h"
+#include "../../scribe_utils/localization.h"
 #include "../theme/theme.h"
 #include <esp_log.h>
 
@@ -85,10 +85,6 @@ void ScreenUsbStorage::show() {
         lv_obj_set_width(body_label_, LV_HOR_RES - Theme::scalePx(100));
     }
     if (status_label_) {
-        Strings& strings = Strings::getInstance();
-        lv_label_set_text(status_label_, connected_ ? strings.get("usb_storage.status_connected")
-                                                   : strings.get("usb_storage.status_disconnected"));
-        lv_obj_set_style_text_color(status_label_, connected_ ? colors.success : colors.warning, 0);
         lv_obj_set_style_text_font(status_label_, Theme::getUIFont(Theme::UiFontRole::Small), 0);
         lv_obj_align(status_label_, LV_ALIGN_BOTTOM_MID, 0, -Theme::scalePx(16));
     }
@@ -97,6 +93,7 @@ void ScreenUsbStorage::show() {
         lv_obj_set_style_text_font(hint_label_, Theme::getUIFont(Theme::UiFontRole::Small), 0);
         lv_obj_align(hint_label_, LV_ALIGN_BOTTOM_MID, 0, -Theme::scalePx(30));
     }
+    updateStatusLabel();
     lv_screen_load(screen_);
 }
 
@@ -108,12 +105,27 @@ void ScreenUsbStorage::hide() {
 
 void ScreenUsbStorage::setConnected(bool connected) {
     connected_ = connected;
+    updateStatusLabel();
+}
+
+void ScreenUsbStorage::setExiting(bool exiting) {
+    exiting_ = exiting;
+    updateStatusLabel();
+}
+
+void ScreenUsbStorage::updateStatusLabel() {
     if (!status_label_) {
         return;
     }
     Strings& strings = Strings::getInstance();
-    lv_label_set_text(status_label_, connected ? strings.get("usb_storage.status_connected")
-                                              : strings.get("usb_storage.status_disconnected"));
     const Theme::Colors& colors = Theme::getColors();
-    lv_obj_set_style_text_color(status_label_, connected ? colors.success : colors.warning, 0);
+    if (exiting_) {
+        // The connection status is not important until the firmware has the card again
+        lv_label_set_text(status_label_, strings.get("storage.mounting"));
+        lv_obj_set_style_text_color(status_label_, colors.text, 0);
+        return;
+    }
+    lv_label_set_text(status_label_, connected_ ? strings.get("usb_storage.status_connected")
+                                               : strings.get("usb_storage.status_disconnected"));
+    lv_obj_set_style_text_color(status_label_, connected_ ? colors.success : colors.warning, 0);
 }

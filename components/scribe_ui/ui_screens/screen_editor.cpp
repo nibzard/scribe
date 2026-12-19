@@ -1,5 +1,5 @@
 #include "screen_editor.h"
-#include "../../scribe_utils/strings.h"
+#include "../../scribe_utils/localization.h"
 #include "../theme/theme.h"
 #include <esp_log.h>
 
@@ -32,6 +32,9 @@ ScreenEditor::ScreenEditor() : screen_(nullptr), text_view_(nullptr), hud_panel_
 }
 
 ScreenEditor::~ScreenEditor() {
+    if (editor_) {
+        editor_->setRowNavigator(nullptr);
+    }
     if (text_view_) {
         delete text_view_;
         text_view_ = nullptr;
@@ -65,6 +68,10 @@ void ScreenEditor::createWidgets() {
         lv_obj_set_size(text_view_->obj(), width, height);
         lv_obj_align(text_view_->obj(), LV_ALIGN_TOP_LEFT, 0, 0);
         updateTextViewLayout();
+        // The editor can be set before init() or after it.
+        if (editor_) {
+            editor_->setRowNavigator(text_view_);
+        }
     }
 
     // HUD panel (hidden by default)
@@ -153,15 +160,33 @@ std::string ScreenEditor::getContent() const {
     return "";
 }
 
+void ScreenEditor::setEditorCore(EditorCore* editor) {
+    if (editor_ == editor) {
+        return;
+    }
+    if (editor_) {
+        editor_->setRowNavigator(nullptr);
+    }
+    editor_ = editor;
+    if (editor_ && text_view_) {
+        // Up, Down, PageUp, and PageDown move by the rows of the view.
+        editor_->setRowNavigator(text_view_);
+    }
+    revision_valid_ = false;
+}
+
 void ScreenEditor::update() {
     if (!editor_ || !text_view_) {
         return;
     }
 
-    uint64_t revision = editor_->getRevision();
-    if (revision != last_revision_) {
+    // The text changes only with a new revision. The view gets the new text without a copy of
+    // the piece list, and it wraps only the paragraphs that changed.
+    const uint64_t revision = editor_->getRevision();
+    if (!revision_valid_ || revision != last_revision_) {
         last_revision_ = revision;
-        text_view_->setSnapshot(editor_->createRenderSnapshot());
+        revision_valid_ = true;
+        text_view_->setText(editor_->textRef());
     }
 
     text_view_->setCursor(editor_->getCursor().pos);

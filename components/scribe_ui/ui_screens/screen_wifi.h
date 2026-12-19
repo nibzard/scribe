@@ -12,7 +12,8 @@ public:
     using BackCallback = std::function<void()>;
     using ToggleCallback = std::function<void(bool enabled)>;
     using ScanCallback = std::function<void()>;
-    using ConnectCallback = std::function<void(const std::string& ssid, const std::string& password)>;
+    // The callback starts a connection. It returns false when the connection cannot start.
+    using ConnectCallback = std::function<bool(const std::string& ssid, const std::string& password)>;
 
     ScreenWiFi();
     ~ScreenWiFi();
@@ -26,7 +27,10 @@ public:
     void setScanCallback(ScanCallback cb) { scan_cb_ = cb; }
     void setConnectCallback(ConnectCallback cb) { connect_cb_ = cb; }
 
-    void updateStatus(bool enabled, bool connected, const char* ssid = nullptr);
+    // `ssid` is the name of the connected network. `connecting_ssid` is the name of the
+    // network of the connection attempt that runs.
+    void updateStatus(bool enabled, bool connected, const char* ssid = nullptr,
+                      const char* connecting_ssid = nullptr);
     void setNetworks(const std::vector<WiFiNetwork>& networks);
     void setScanning(bool scanning);
     bool handleKeyEvent(const KeyEvent& event);
@@ -60,6 +64,8 @@ private:
     bool wifi_enabled_ = false;
     bool wifi_connected_ = false;
     bool scanning_ = false;
+    std::string connected_ssid_;
+    std::string connecting_ssid_;
     bool password_visible_ = false;
     int selected_index_ = 0;
     std::string pending_ssid_;
@@ -71,13 +77,15 @@ private:
     void createWidgets();
     void toggleWiFi(lv_obj_t* obj, lv_event_t* event);
     void rebuildList();
+    // Set the line with the state of the connection from the state of the screen
+    void updateConnectionLabel();
     void updateSelection();
     void moveSelection(int delta);
     void selectCurrent();
     void requestScan();
     void showPasswordPrompt(const std::string& ssid);
     void hidePasswordPrompt();
-    void appendPasswordChar(char c);
+    void appendPasswordText(const std::string& text);
     void backspacePassword();
     void updatePasswordLabel();
 };

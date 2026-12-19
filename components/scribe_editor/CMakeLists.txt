@@ -3,6 +3,8 @@ idf_component_register(SRCS
     "editor_core.cpp"
     "undo_stack.cpp"
     "selection.cpp"
+    "line_layout.cpp"
     INCLUDE_DIRS "."
     REQUIRES
+        scribe_utils
 )

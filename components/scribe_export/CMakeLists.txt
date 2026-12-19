@@ -9,4 +9,5 @@ idf_component_register(SRCS
         esp_tinyusb
         fatfs
         scribe_input
+        scribe_storage
 )

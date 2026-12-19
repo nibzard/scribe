@@ -1,6 +1,16 @@
 #include "key_event.h"
 #include <sstream>
 
+KeyEvent KeyEvent::character(char c) {
+    KeyEvent event;
+    event.pressed = true;
+    if (c >= 32 && c < 127) {
+        event.text[0] = c;
+        event.char_code = c;
+    }
+    return event;
+}
+
 std::string KeyEvent::toString() const {
     std::stringstream ss;
     if (meta) ss << "Meta+";
@@ -22,8 +32,8 @@ std::string KeyEvent::toString() const {
         case Key::HOME: ss << "Home"; break;
         case Key::END: ss << "End"; break;
         default:
-            if (isPrintable()) ss << char_code;
-            else ss << "Key(" << (int)key << ")";
+            if (isPrintable()) ss << text;
+            else ss << "Key(" << static_cast<int>(key) << ")";
             break;
     }
     return ss.str();

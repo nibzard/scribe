@@ -50,11 +50,17 @@ public:
         Mode mode = Mode::ShuntAndBus;
     };
 
+    // Find the monitor on the bus. The function returns false when the monitor does not
+    // answer or when its identifier is not the identifier of the INA226.
     bool init();
-    void configure(const Config& cfg);
 
-    float getBusVoltage();
-    float getShuntCurrent();
+    // Write the configuration and the calibration to the monitor. The function returns an
+    // error when a write fails: the readings are then not reliable.
+    esp_err_t configure(const Config& cfg);
+
+    // Read the bus voltage in volts. The function returns an error when the monitor does
+    // not answer. A read that failed gives no value: 0 V is a valid reading of the monitor.
+    esp_err_t readBusVoltage(float& out);
 
 private:
     uint16_t readRegister16(uint8_t reg);
@@ -62,8 +68,6 @@ private:
 
     I2CDevice dev_{};
     bool initialized_{false};
-    float shunt_res_{0.1f};
-    float cur_lsb_{0.1f};
 };
 
 } // namespace tab5

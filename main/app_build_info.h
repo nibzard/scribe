@@ -1,5 +1,9 @@
 #pragma once
 
-#define SCRIBE_VERSION "0.1.0"
-#define SCRIBE_BUILD_DATE __DATE__
-#define SCRIBE_BUILD_TIME __TIME__
+#include <esp_app_desc.h>
+
+// The version of the firmware is PROJECT_VER in the CMakeLists.txt file of the project.
+// The build puts the version in the app description of the binary.
+inline const char* scribeVersion() {
+    return esp_app_get_description()->version;
+}

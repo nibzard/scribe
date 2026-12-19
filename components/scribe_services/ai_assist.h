@@ -2,12 +2,12 @@
 
 #include <esp_err.h>
 #include <esp_http_client.h>
-#include <string>
-#include <functional>
+
 #include <atomic>
-#include <freertos/FreeRTOS.h>
-#include <freertos/task.h>
-#include <freertos/semphr.h>
+#include <cstdint>
+#include <functional>
+#include <mutex>
+#include <string>
 
 // AI suggestion style
 enum class AIStyle {
@@ -15,110 +15,122 @@ enum class AIStyle {
     REWRITE,       // Rewrite/paraphrase
     SUMMARIZE,     // Summarize
     EXPAND,        // Expand/elaborate
-    CUSTOM         // Custom instruction
+    CUSTOM         // The text of the request contains the instruction of the user
 };
 
-// Streaming callback for text delta
-using StreamCallback = std::function<void(const char* delta)>;
+// Why a request did not succeed
+enum class AIError {
+    NONE = 0,      // The request succeeded
+    DISABLED,      // The user did not enable the AI
+    NO_KEY,        // The device has no API key
+    OFFLINE,       // The device has no network
+    INVALID_ARG,   // The request has an empty text
+    NO_MEMORY,     // The device cannot start the request
+    AUTH,          // The service does not accept the key (HTTP 401 or HTTP 403)
+    RATE_LIMITED,  // The service is busy (HTTP 429)
+    HTTP,          // The service returned another HTTP status
+    NETWORK,       // The connection failed, timed out, or ended too early
+    SERVICE,       // The service reported an error, or it returned no text
+    CANCELLED      // The user stopped the request. A callback never reports this code.
+};
 
-// Completion callback
-using CompleteCallback = std::function<void(bool success, const std::string& error)>;
+// Name of an error code, for logs
+const char* aiErrorName(AIError error);
 
-// Progress callback
-using ProgressCallback = std::function<void(const std::string& status)>;
+// Stream callback. `request_id` is the identifier that the caller gave to the request, and
+// `delta` is a part of the text.
+using StreamCallback = std::function<void(uint32_t request_id, const char* delta)>;
 
-// AI assistance using OpenAI Responses API with streaming
-// Based on SPECS.md section 6.9 - OpenAI Responses API
-// Offline-first: never blocks typing, shows clear errors
+// Completion callback. `error` is NONE when the request succeeded.
+using CompleteCallback = std::function<void(uint32_t request_id, AIError error)>;
+
+// AI assistance. The service sends a request to the OpenAI Responses API and reports the
+// text of the answer in parts.
+// Three tasks can call this class:
+// - the UI task starts and cancels the requests,
+// - the task of a request runs the connection and the callbacks of that request,
+// - any task can read the state.
+// The class guards the data that these tasks share. The API key is stored in NVS, and the
+// user enables the service before the device sends text.
 class AIAssist {
 public:
+    // Limits of the length of the API key, in bytes
+    static constexpr size_t kMinKeyLength = 20;
+    static constexpr size_t kMaxKeyLength = 1000;
+
     static AIAssist& getInstance();
 
-    // Initialize AI service
+    // Load the API key and the enabled state. Call one time at the start.
     esp_err_t init();
 
-    // Check if AI is enabled
+    // The user enabled the AI. A request also needs a key and a network.
     bool isEnabled() const { return enabled_.load(); }
 
-    // Enable/disable AI
-    void setEnabled(bool enabled) { enabled_.store(enabled); }
+    // Enable or disable the AI. The device stores the state, so it is the same after a
+    // restart. A request that runs continues, but the device does not start a new request.
+    esp_err_t setEnabled(bool enabled);
 
-    // Set API key (stored in NVS)
+    // Store the API key and enable the AI. The key must have 20 to 1000 bytes.
     esp_err_t setAPIKey(const std::string& key);
 
-    // Get stored API key
-    std::string getAPIKey() const { return api_key_; }
+    // A copy of the stored API key. The result is empty when the device has no key.
+    std::string getAPIKey() const;
 
-    // Generate suggestion for selected text
-    esp_err_t generateSuggestion(const std::string& text, AIStyle style,
-                                  const std::string& custom_instruction,
-                                  StreamCallback stream_cb, CompleteCallback complete_cb);
+    // Start a request. The function returns at once, and it never calls a callback.
+    // Each callback runs one time on the task of the request: `stream_cb` for each part of
+    // the text, then `complete_cb`. A cancelled request has no more callbacks.
+    // The caller selects `request_id`. The callbacks report that identifier, so that the
+    // caller can discard the events of an old request.
+    // A new request cancels the request that runs.
+    //  - ESP_OK: the request started
+    //  - ESP_ERR_INVALID_STATE: the AI is off, the device has no key, or it is offline
+    //  - ESP_ERR_INVALID_ARG: the text is empty
+    //  - ESP_ERR_NO_MEM: the device cannot start the task
+    // `out_error` gives the reason when the result is not ESP_OK.
+    esp_err_t requestSuggestion(AIStyle style, const std::string& text, uint32_t request_id,
+                                AIError& out_error, StreamCallback stream_cb,
+                                CompleteCallback complete_cb);
 
-    // Convenience wrapper for default suggestions without custom instruction
-    esp_err_t requestSuggestion(AIStyle style, const std::string& text,
-                                StreamCallback stream_cb, CompleteCallback complete_cb);
-
-    // Cancel ongoing request
+    // Stop the request that runs. Its callbacks stop, and a new request can start at once.
+    // The connection of the old request closes when its next wait ends.
     void cancel();
 
-    // Check if currently generating
-    bool isGenerating() const { return generating_.load(); }
-
-    // Register progress callback
-    void setProgressCallback(ProgressCallback cb) { progress_cb_ = cb; }
-
-    // Get style description
-    static const char* getStyleDescription(AIStyle style);
+    // A request runs and its connection is open
+    bool isGenerating() const { return active_.load() != nullptr; }
 
 private:
     AIAssist() = default;
     ~AIAssist() = default;
 
+    // The data of one request. The task of the request owns the data until the task ends.
+    struct RequestData;
+
+    static void generationTask(void* arg);
+    // Connect, read the answer, and report the result. Runs on the task of the request.
+    void runRequest(RequestData* req);
+    // Read the answer of the service until the stream ends, an error occurs, or the user
+    // cancels the request.
+    static AIError readStream(RequestData* req, esp_http_client_handle_t client);
+
+    static std::string buildRequest(const std::string& text, AIStyle style);
+    static std::string buildSystemPrompt(AIStyle style);
+
+    // Add a part of the stream of the request to its buffer, and process the lines that are
+    // complete.
+    static void parseSSE(RequestData* req, const char* data, size_t len);
+    // Process one line of the stream
+    static void handleSSELine(RequestData* req, const std::string& line);
+
+    static AIError errorForStatus(int status);
+
+    bool initialized_ = false;
+
     std::atomic<bool> enabled_{false};
-    std::atomic<bool> generating_{false};
+
+    // Guards `api_key_`
+    mutable std::mutex key_mutex_;
     std::string api_key_;
 
-    StreamCallback stream_cb_;
-    CompleteCallback complete_cb_;
-    ProgressCallback progress_cb_;
-
-    // Task handle for background generation
-    TaskHandle_t gen_task_{nullptr};
-    SemaphoreHandle_t mutex_{nullptr};
-
-    // Cancel flag
-    std::atomic<bool> cancel_flag_{false};
-    bool stream_error_seen_ = false;
-    std::string stream_error_;
-    std::string sse_buffer_;
-
-    // HTTP event handler for streaming
-    static esp_err_t httpEventHandler(esp_http_client_event_t* evt);
-
-    // Background task for AI generation
-    static void generationTask(void* arg);
-
-    // Build request for OpenAI API
-    std::string buildRequest(const std::string& text, AIStyle style,
-                            const std::string& custom_instruction);
-
-    // Build system prompt based on style
-    std::string buildSystemPrompt(AIStyle style, const std::string& custom_instruction);
-
-    // Parse SSE (Server-Sent Events) data
-    void parseSSE(const std::string& data);
-
-    // Load API key from NVS
-    esp_err_t loadAPIKey();
-
-    // Save API key to NVS
-    esp_err_t saveAPIKey();
-
-    // HTTP client configuration
-    struct RequestData {
-        std::string text;
-        AIStyle style;
-        std::string custom_instruction;
-        std::string api_key;
-    };
+    // The request that runs, or nullptr
+    std::atomic<RequestData*> active_{nullptr};
 };

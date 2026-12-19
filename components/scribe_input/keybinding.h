@@ -18,8 +18,6 @@ public:
     void setSwitchProjectCallback(ActionCallback cb) { switch_project_cb_ = cb; }
     void setExportCallback(ActionCallback cb) { export_cb_ = cb; }
     void setSettingsCallback(ActionCallback cb) { settings_cb_ = cb; }
-    void setHelpCallback(ActionCallback cb) { help_cb_ = cb; }
-    void setSleepCallback(ActionCallback cb) { sleep_cb_ = cb; }
     void setPowerOffCallback(ActionCallback cb) { power_off_cb_ = cb; }
     void setFindCallback(ActionCallback cb) { find_cb_ = cb; }
     void setSaveCallback(ActionCallback cb) { save_cb_ = cb; }
@@ -54,6 +52,11 @@ public:
     void setToggleModeCallback(ActionCallback cb) { toggle_mode_cb_ = cb; }
     void setAIMagicCallback(ActionCallback cb) { ai_magic_cb_ = cb; }
 
+    // Clipboard. The clipboard is internal to the device.
+    void setCopyCallback(ActionCallback cb) { copy_cb_ = cb; }
+    void setCutCallback(ActionCallback cb) { cut_cb_ = cb; }
+    void setPasteCallback(ActionCallback cb) { paste_cb_ = cb; }
+
     // Process a key event - returns true if handled
     bool processEvent(const KeyEvent& event);
 
@@ -65,8 +68,6 @@ private:
     ActionCallback switch_project_cb_;
     ActionCallback export_cb_;
     ActionCallback settings_cb_;
-    ActionCallback help_cb_;
-    ActionCallback sleep_cb_;
     ActionCallback power_off_cb_;
     ActionCallback find_cb_;
     ActionCallback save_cb_;
@@ -100,6 +101,11 @@ private:
     ActionCallback select_all_cb_;
     ActionCallback toggle_mode_cb_;
     ActionCallback ai_magic_cb_;
+
+    // Clipboard
+    ActionCallback copy_cb_;
+    ActionCallback cut_cb_;
+    ActionCallback paste_cb_;
 
     // Helper methods
     bool handleGlobalShortcut(const KeyEvent& event);

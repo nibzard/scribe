@@ -1,6 +1,7 @@
 #pragma once
 
 #include <esp_err.h>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -10,69 +11,92 @@ struct ProjectInfo {
     std::string name;
     std::string path;
     std::string last_opened_utc;
-    size_t total_words;
+    size_t total_words = 0;
 };
 
 // Library JSON structure
 struct Library {
-    int version;
+    int version = 1;
     std::string last_open_project_id;
     std::vector<ProjectInfo> projects;
 };
 
-// Manages library.json and project list
+// Manages library.json and the project list.
+//
+// The UI task and the storage task call this class. Each public function locks the library,
+// thus the callers need no lock. The functions that write to the card do their I/O inside
+// the lock. Call them from the storage task when the document is open. The exceptions are
+// `createProject` and `archiveProject`: they run once for each new or archived project.
 class ProjectLibrary {
 public:
     static ProjectLibrary& getInstance();
 
-    // Load library.json from SD
+    // Read library.json from the card. When the file is missing or damaged, the function
+    // makes the project list from the project folders on the card and writes a new file.
     esp_err_t load();
 
-    // Save library.json to SD
+    // Forget all projects in memory. Call the function after a format of the card.
+    void reset();
+
+    // Write library.json to the card now
     esp_err_t save();
 
-    // Get all projects (sorted by last opened)
-    const std::vector<ProjectInfo>& getProjects() const { return library_.projects; }
+    // Write library.json when a change is not on the card yet. Call the function from the
+    // storage task.
+    esp_err_t flush();
 
-    // Get last opened project ID
-    const std::string& getLastOpenedProjectId() const { return library_.last_open_project_id; }
+    // All projects, the most recent first. The function returns a copy.
+    std::vector<ProjectInfo> getProjects() const;
 
-    // Get project info by ID
-    const ProjectInfo* getProjectById(const std::string& id) const;
+    // The project that was open last
+    std::string getLastOpenedProjectId() const;
 
-    // Add or update project in library
+    // Get the data of one project. The function returns false when the project is unknown.
+    bool getProjectById(const std::string& id, ProjectInfo& out) const;
+
+    // True when the folder of the project is on the card
+    bool projectFolderExists(const ProjectInfo& project) const;
+
+    // Add or update a project in the library. The function writes the library file.
     esp_err_t updateProject(const ProjectInfo& project);
 
-    // Set last opened project
-    void setLastOpenedProject(const std::string& id) { library_.last_open_project_id = id; }
+    // Set the project that was open last. The function does not write to the card.
+    void setLastOpenedProject(const std::string& id);
 
-    // Update last-opened time for a project
+    // Set the open time of a project. The project is then the first in the list. The function
+    // does not write to the card: call `flush()` from the storage task.
     esp_err_t touchProjectOpened(const std::string& id, const std::string& opened_utc);
 
-    // Update word count for a project
+    // Set the word count of a project. The function does not write to the card.
     esp_err_t updateProjectWordCount(const std::string& id, size_t total_words);
 
-    // Update last-saved timestamp and word count for a project
-    esp_err_t updateProjectSavedState(const std::string& id, size_t total_words, const std::string& last_saved_utc);
+    // Set the word count and the time of the last save. The function writes project.json
+    // and the library file.
+    esp_err_t updateProjectSavedState(const std::string& id, size_t total_words,
+                                      const std::string& last_saved_utc);
 
-    // Create new project
+    // Create a new project folder with an empty manuscript, and add the project to the
+    // library. The function writes to the card.
     esp_err_t createProject(const std::string& name, std::string& out_id);
 
-    // Archive project (move to Archive directory)
+    // Move a project folder to the Archive folder and remove the project from the library.
+    // The function writes to the card.
     esp_err_t archiveProject(const std::string& id);
 
 private:
     ProjectLibrary() = default;
     ~ProjectLibrary() = default;
 
+    mutable std::recursive_mutex mutex_;
     Library library_;
     std::string filepath_;
+    bool dirty_ = false;
 
-    // Generate unique project ID
     std::string generateId();
-
-    // Sort projects by last opened (descending)
     void sortProjects();
-
     ProjectInfo* findProject(const std::string& id);
+    void addProjectsFromCard();
 };
+
+// The path of a project folder on the card: "/sdcard/Scribe/Projects/<id>"
+std::string getProjectDir(const std::string& project_id);

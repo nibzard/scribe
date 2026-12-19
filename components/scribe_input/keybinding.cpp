@@ -3,6 +3,10 @@
 bool KeybindingDispatcher::processEvent(const KeyEvent& event) {
     if (!event.pressed) return false;  // Only handle key press events
 
+    // The keyboard host repeats a key that the user holds. Only text, cursor movement,
+    // and deletion follow the repeat. A command must not run many times for one press.
+    if (event.repeat && !event.canRepeat()) return false;
+
     // Check global shortcuts first (highest priority)
     if (handleGlobalShortcut(event)) {
         return true;
@@ -22,6 +26,11 @@ bool KeybindingDispatcher::processEvent(const KeyEvent& event) {
 }
 
 bool KeybindingDispatcher::handleGlobalShortcut(const KeyEvent& event) {
+    // A key with AltGr (the right Alt key) types a character. It is not a shortcut.
+    if (event.alt && event.isPrintable()) {
+        return false;
+    }
+
     // Esc - Open/close Menu
     if (event.key == KeyEvent::Key::ESC) {
         if (menu_cb_) menu_cb_();
@@ -34,32 +43,35 @@ bool KeybindingDispatcher::handleGlobalShortcut(const KeyEvent& event) {
         return true;
     }
 
+    // The Ctrl shortcuts need Ctrl without Alt and Meta
+    const bool ctrl_only = event.ctrl && !event.alt && !event.meta;
+
     // Ctrl+N - New project
-    if (event.ctrl && event.key == KeyEvent::Key::N) {
+    if (ctrl_only && event.key == KeyEvent::Key::N) {
         if (new_project_cb_) new_project_cb_();
         return true;
     }
 
     // Ctrl+O - Switch project
-    if (event.ctrl && event.key == KeyEvent::Key::O) {
+    if (ctrl_only && event.key == KeyEvent::Key::O) {
         if (switch_project_cb_) switch_project_cb_();
         return true;
     }
 
     // Ctrl+E - Export
-    if (event.ctrl && event.key == KeyEvent::Key::E) {
+    if (ctrl_only && event.key == KeyEvent::Key::E) {
         if (export_cb_) export_cb_();
         return true;
     }
 
     // Ctrl+, - Settings
-    if (event.ctrl && event.key == KeyEvent::Key::COMMA) {
+    if (ctrl_only && event.key == KeyEvent::Key::COMMA) {
         if (settings_cb_) settings_cb_();
         return true;
     }
 
     // Ctrl+Q - Power off
-    if (event.ctrl && event.key == KeyEvent::Key::Q) {
+    if (ctrl_only && event.key == KeyEvent::Key::Q) {
         if (power_off_cb_) power_off_cb_();
         return true;
     }
@@ -68,6 +80,11 @@ bool KeybindingDispatcher::handleGlobalShortcut(const KeyEvent& event) {
 }
 
 bool KeybindingDispatcher::handleEditorShortcut(const KeyEvent& event) {
+    // A key with AltGr (the right Alt key) types a character. It is not a shortcut.
+    if (event.alt && event.isPrintable()) {
+        return false;
+    }
+
     // Arrow keys - Navigation
     if (event.key == KeyEvent::Key::LEFT) {
         if (event.shift && select_left_cb_) {
@@ -158,44 +175,69 @@ bool KeybindingDispatcher::handleEditorShortcut(const KeyEvent& event) {
         return true;
     }
 
-    // Ctrl+Z / Ctrl+Y - Undo/Redo
-    if (event.ctrl && event.key == KeyEvent::Key::Z) {
-        if (undo_cb_) undo_cb_();
+    // Meta+P - AI prompt
+    if (event.meta && event.key == KeyEvent::Key::P) {
+        if (ai_magic_cb_) ai_magic_cb_();
         return true;
     }
 
-    if (event.ctrl && event.key == KeyEvent::Key::Y) {
+    // The shortcuts below need Ctrl without Alt and Meta.
+    if (!event.ctrl || event.alt || event.meta) {
+        return false;
+    }
+
+    // Ctrl+Z - Undo. Ctrl+Shift+Z and Ctrl+Y - Redo.
+    if (event.key == KeyEvent::Key::Z) {
+        if (event.shift) {
+            if (redo_cb_) redo_cb_();
+        } else if (undo_cb_) {
+            undo_cb_();
+        }
+        return true;
+    }
+
+    if (event.key == KeyEvent::Key::Y) {
         if (redo_cb_) redo_cb_();
         return true;
     }
 
+    // Ctrl+C / Ctrl+X / Ctrl+V - Copy / cut / paste
+    if (event.key == KeyEvent::Key::C) {
+        if (copy_cb_) copy_cb_();
+        return true;
+    }
+
+    if (event.key == KeyEvent::Key::X) {
+        if (cut_cb_) cut_cb_();
+        return true;
+    }
+
+    if (event.key == KeyEvent::Key::V) {
+        if (paste_cb_) paste_cb_();
+        return true;
+    }
+
     // Ctrl+F - Find
-    if (event.ctrl && event.key == KeyEvent::Key::F) {
+    if (event.key == KeyEvent::Key::F) {
         if (find_cb_) find_cb_();
         return true;
     }
 
     // Ctrl+S - Save (reassurance)
-    if (event.ctrl && event.key == KeyEvent::Key::S) {
+    if (event.key == KeyEvent::Key::S) {
         if (save_cb_) save_cb_();
         return true;
     }
 
     // Ctrl+A - Select all
-    if (event.ctrl && event.key == KeyEvent::Key::A) {
+    if (event.key == KeyEvent::Key::A) {
         if (select_all_cb_) select_all_cb_();
         return true;
     }
 
     // Ctrl+M - Toggle Draft/Revise mode
-    if (event.ctrl && event.key == KeyEvent::Key::M) {
+    if (event.key == KeyEvent::Key::M) {
         if (toggle_mode_cb_) toggle_mode_cb_();
-        return true;
-    }
-
-    // Meta+P - AI prompt
-    if (event.meta && event.key == KeyEvent::Key::P) {
-        if (ai_magic_cb_) ai_magic_cb_();
         return true;
     }
 
@@ -203,10 +245,15 @@ bool KeybindingDispatcher::handleEditorShortcut(const KeyEvent& event) {
 }
 
 bool KeybindingDispatcher::handleTextInput(const KeyEvent& event) {
-    // Check if this is a printable character
-    if (event.isPrintable() && insert_text_cb_) {
-        char str[2] = {event.char_code, 0};
-        insert_text_cb_(std::string(str));
+    // Check if this is a printable character. The text is not empty with AltGr (the right
+    // Alt key): a key with AltGr types a character of the layout.
+    if (event.isPrintable() && !event.ctrl && !event.meta && insert_text_cb_) {
+        insert_text_cb_(event.textString());
+        return true;
+    }
+
+    if (event.ctrl || event.meta || event.alt) {
+        // A key with Ctrl, Meta, or Alt is a shortcut. It does not type a character.
         return true;
     }
 

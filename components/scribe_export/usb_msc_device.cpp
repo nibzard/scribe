@@ -65,15 +65,14 @@ void UsbMscDevice::updateConnection(bool connected) {
     }
 }
 
-esp_err_t UsbMscDevice::start(void* card) {
+esp_err_t UsbMscDevice::start(sdmmc_card_t* sd_card) {
     if (active_.load()) {
         return ESP_OK;
     }
-    if (!card) {
+    if (!sd_card) {
         ESP_LOGE(TAG, "No SD card handle provided");
         return ESP_ERR_INVALID_ARG;
     }
-    auto* sd_card = static_cast<sdmmc_card_t*>(card);
 
     if (keyboard_host_is_running()) {
         keyboard_host_stop();
@@ -93,7 +92,7 @@ esp_err_t UsbMscDevice::start(void* card) {
     esp_err_t ret = tinyusb_msc_install_driver(&msc_cfg);
     if (ret != ESP_OK && ret != ESP_ERR_INVALID_STATE) {
         ESP_LOGE(TAG, "MSC driver install failed: %s", esp_err_to_name(ret));
-        return ret;
+        return failStart(ret);
     }
 
     tinyusb_msc_storage_config_t storage_cfg = {};
@@ -110,7 +109,7 @@ esp_err_t UsbMscDevice::start(void* card) {
     if (ret != ESP_OK) {
         ESP_LOGE(TAG, "MSC storage init failed: %s", esp_err_to_name(ret));
         tinyusb_msc_uninstall_driver();
-        return ret;
+        return failStart(ret);
     }
     storage_handle_ = handle;
 
@@ -123,7 +122,7 @@ esp_err_t UsbMscDevice::start(void* card) {
         tinyusb_msc_delete_storage(reinterpret_cast<tinyusb_msc_storage_handle_t>(storage_handle_));
         storage_handle_ = nullptr;
         tinyusb_msc_uninstall_driver();
-        return ret;
+        return failStart(ret);
     }
 
     active_.store(true);
@@ -133,14 +132,30 @@ esp_err_t UsbMscDevice::start(void* card) {
     return ESP_OK;
 }
 
+// The start stopped the USB keyboard host. When the start fails, the keyboard must run
+// again: the device stays usable without a restart.
+esp_err_t UsbMscDevice::failStart(esp_err_t ret) {
+    if (keyboard_was_running_) {
+        keyboard_host_start();
+        keyboard_was_running_ = false;
+    }
+    return ret;
+}
+
 esp_err_t UsbMscDevice::stop() {
     if (!active_.load()) {
         updateConnection(false);
         return ESP_OK;
     }
 
+    // The firmware uses the card again after this call. The TinyUSB task writes the data of
+    // the computer in its next iteration, so give it time to finish.
+    const bool was_connected = connected_.load();
     active_.store(false);
     updateConnection(false);
+    if (was_connected) {
+        vTaskDelay(pdMS_TO_TICKS(100));
+    }
 
     esp_err_t ret = tinyusb_driver_uninstall();
     if (ret != ESP_OK && ret != ESP_ERR_NOT_SUPPORTED) {

@@ -20,7 +20,7 @@ public:
 
     void setQuery(const std::string& query);
     std::string getQuery() const;
-    void appendQueryChar(char c);
+    void appendQueryText(const std::string& text);
     void backspaceQuery();
 
     void showMatch(int current, int total);

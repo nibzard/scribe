@@ -1,5 +1,5 @@
 #include "screen_find.h"
-#include "../../scribe_utils/strings.h"
+#include "../../scribe_utils/localization.h"
 #include "../theme/theme.h"
 #include <esp_log.h>
 
@@ -127,10 +127,9 @@ std::string ScreenFind::getQuery() const {
     return "";
 }
 
-void ScreenFind::appendQueryChar(char c) {
-    if (!search_input_) return;
-    char buf[2] = {c, 0};
-    lv_textarea_add_text(search_input_, buf);
+void ScreenFind::appendQueryText(const std::string& text) {
+    if (!search_input_ || text.empty()) return;
+    lv_textarea_add_text(search_input_, text.c_str());
 }
 
 void ScreenFind::backspaceQuery() {

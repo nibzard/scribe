@@ -1,6 +1,7 @@
+# Overrides for the Wokwi simulator.
+#
+# The simulator needs its own configuration file. An existing `sdkconfig` file wins over
+# this file. Use the command in CLAUDE.md:
+#   idf.py -B build-wokwi -D SDKCONFIG=build-wokwi/sdkconfig \
+#       -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.wokwi" build
 CONFIG_SCRIBE_WOKWI_SIM=y
-CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y
-CONFIG_ESPTOOLPY_FLASHSIZE="4MB"
-CONFIG_PARTITION_TABLE_CUSTOM=y
-CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions_wokwi.csv"
-CONFIG_PARTITION_TABLE_FILENAME="partitions_wokwi.csv"

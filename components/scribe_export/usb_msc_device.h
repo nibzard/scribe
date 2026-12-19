@@ -3,13 +3,16 @@
 #include <esp_err.h>
 #include <atomic>
 #include <functional>
+#include <driver/sdmmc_host.h>
 
 class UsbMscDevice {
 public:
     static UsbMscDevice& getInstance();
 
-    // Start USB Mass Storage device mode (requires SD card handle).
-    esp_err_t start(void* card);
+    // Start USB Mass Storage device mode. A computer reads the card from this time.
+    // `card` is the handle of the SD card. The firmware must release its file system before
+    // this call, and the handle must stay valid until `stop`.
+    esp_err_t start(sdmmc_card_t* card);
 
     // Stop USB Mass Storage device mode.
     esp_err_t stop();
@@ -25,6 +28,8 @@ private:
     ~UsbMscDevice() = default;
 
     void updateConnection(bool connected);
+    // Start the keyboard host again after a failed start
+    esp_err_t failStart(esp_err_t ret);
 
     std::atomic<bool> active_{false};
     std::atomic<bool> connected_{false};

@@ -1,7 +1,8 @@
-idf_component_register(SRCS "app_main.cpp"
+idf_component_register(SRCS "app_main.cpp" "diagnostics_report.cpp"
     INCLUDE_DIRS "."
     REQUIRES
         lvgl
+        esp_app_format
         m5stack-tab5
         scribe_ui
         scribe_input

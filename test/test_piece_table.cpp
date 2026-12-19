@@ -275,6 +275,120 @@ void test_compact_resets_pieces(void) {
 }
 
 // ============================================================================
+// Compaction and append tests
+// ============================================================================
+
+void test_append_at_end_extends_the_last_piece(void) {
+    PieceTable pt;
+    pt.load("abc");
+    pt.insert(3, "d");
+    pt.insert(4, "e");
+    pt.insert(5, "f");
+
+    TEST_ASSERT_EQUAL_STRING("abcdef", pt.getText().c_str());
+    // One ORIGINAL piece and one ADD piece.
+    TEST_ASSERT_EQUAL(2, pt.pieceCount());
+}
+
+void test_append_at_end_after_a_delete(void) {
+    PieceTable pt;
+    pt.load("abc");
+    pt.remove(1, 3);
+    pt.insert(1, "XY");
+    pt.insert(3, "Z");
+
+    TEST_ASSERT_EQUAL_STRING("aXYZ", pt.getText().c_str());
+    TEST_ASSERT_EQUAL(4, pt.length());
+}
+
+void test_append_after_snapshot_keeps_the_snapshot(void) {
+    PieceTable pt;
+    pt.load("ab");
+    PieceTableSnapshot snap = pt.createSnapshot();
+    pt.insert(2, "cd");
+    pt.insert(4, "ef");
+
+    TEST_ASSERT_EQUAL_STRING("abcdef", pt.getText().c_str());
+    TEST_ASSERT_EQUAL_STRING("ab", snap.original_buffer->c_str());
+    TEST_ASSERT_EQUAL(0, snap.add_buffer->length());
+    TEST_ASSERT_EQUAL(2, snap.total_length);
+}
+
+void test_maybe_compact_rebuilds_when_the_list_is_large(void) {
+    PieceTable pt;
+    pt.load("");
+    for (int i = 0; i < 500; i++) {
+        pt.insert(0, "x");
+        pt.maybeCompact(64);
+        TEST_ASSERT_TRUE(pt.pieceCount() <= 64);
+    }
+    std::string expected(500, 'x');
+    TEST_ASSERT_EQUAL_STRING(expected.c_str(), pt.getText().c_str());
+    TEST_ASSERT_TRUE(pt.pieceCount() <= 64);
+
+    // A smaller limit makes the compaction run.
+    TEST_ASSERT_TRUE(pt.maybeCompact(4));
+    TEST_ASSERT_EQUAL(1, pt.pieceCount());
+    TEST_ASSERT_EQUAL_STRING(expected.c_str(), pt.getText().c_str());
+}
+
+void test_typing_in_an_empty_document_makes_one_piece(void) {
+    PieceTable pt;
+    pt.load("");
+    for (int i = 0; i < 100; i++) {
+        pt.insert(pt.length(), "a");
+    }
+    TEST_ASSERT_EQUAL(100, pt.length());
+    TEST_ASSERT_EQUAL(1, pt.pieceCount());
+
+    // Delete all. The table has one empty piece, and typing works again.
+    pt.remove(0, 100);
+    TEST_ASSERT_EQUAL(0, pt.length());
+    TEST_ASSERT_EQUAL(1, pt.pieceCount());
+    pt.insert(0, "bc");
+    pt.insert(2, "d");
+    TEST_ASSERT_EQUAL_STRING("bcd", pt.getText().c_str());
+    TEST_ASSERT_EQUAL(1, pt.pieceCount());
+}
+
+void test_maybe_compact_does_nothing_below_the_limit(void) {
+    PieceTable pt;
+    pt.load("abc");
+    pt.insert(1, "X");
+    size_t before = pt.pieceCount();
+
+    TEST_ASSERT_FALSE(pt.maybeCompact(64));
+    TEST_ASSERT_EQUAL(before, pt.pieceCount());
+    TEST_ASSERT_TRUE(pt.maybeCompact(1));
+    TEST_ASSERT_EQUAL(1, pt.pieceCount());
+    TEST_ASSERT_EQUAL_STRING("aXbc", pt.getText().c_str());
+}
+
+void test_pieces_stay_below_the_default_threshold(void) {
+    PieceTable pt;
+    pt.load("");
+    for (int i = 0; i < 2000; i++) {
+        // Insert at the middle of the text.
+        pt.insert(pt.length() / 2, "ab");
+        pt.maybeCompact();
+    }
+    TEST_ASSERT_EQUAL(4000, pt.length());
+    TEST_ASSERT_TRUE(pt.pieceCount() <= PieceTable::kCompactThreshold);
+
+    std::string text = pt.getText();
+    TEST_ASSERT_EQUAL(4000, text.length());
+}
+
+void test_get_range_uses_no_temporary_buffers(void) {
+    // Range over several pieces.
+    PieceTable pt;
+    pt.load("hello");
+    pt.insert(5, " ");
+    pt.insert(6, "world");
+    TEST_ASSERT_EQUAL_STRING("o w", pt.getTextRange(4, 7).c_str());
+}
+
+// ============================================================================
 // Load Tests
 // ============================================================================
 
@@ -321,6 +435,14 @@ int main(void) {
     RUN_TEST(test_snapshot_after_edits);
     RUN_TEST(test_snapshot_add_buffer_copy_on_write);
     RUN_TEST(test_compact_resets_pieces);
+    RUN_TEST(test_append_at_end_extends_the_last_piece);
+    RUN_TEST(test_append_at_end_after_a_delete);
+    RUN_TEST(test_append_after_snapshot_keeps_the_snapshot);
+    RUN_TEST(test_maybe_compact_rebuilds_when_the_list_is_large);
+    RUN_TEST(test_typing_in_an_empty_document_makes_one_piece);
+    RUN_TEST(test_maybe_compact_does_nothing_below_the_limit);
+    RUN_TEST(test_pieces_stay_below_the_default_threshold);
+    RUN_TEST(test_get_range_uses_no_temporary_buffers);
     RUN_TEST(test_load_initial_content);
     RUN_TEST(test_load_empty);
 

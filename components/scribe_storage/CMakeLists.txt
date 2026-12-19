@@ -5,6 +5,7 @@ idf_component_register(SRCS
     "recovery.cpp"
     "session_state.cpp"
     "settings_store.cpp"
+    "file_utils.cpp"
     INCLUDE_DIRS "."
     REQUIRES
         fatfs

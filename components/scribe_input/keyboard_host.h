@@ -1,6 +1,9 @@
 #pragma once
 
 #include "key_event.h"
+#include "key_report_tracker.h"
+#include "key_repeater.h"
+#include "keymap.h"
 #include <esp_err.h>
 #include <functional>
 #include <freertos/FreeRTOS.h>
@@ -29,6 +32,8 @@ typedef int hid_host_interface_event_t;
 using KeyCallback = std::function<void(const KeyEvent&)>;
 
 // USB HID host keyboard driver
+// The keyboard task calls the callback. A key that the user holds repeats (see
+// KeyRepeater). The Space key does not repeat, because the user holds it to show the HUD.
 class KeyboardHost {
 public:
     static KeyboardHost& getInstance();
@@ -49,10 +54,23 @@ public:
     bool isRunning() const { return running_.load(); }
 
 private:
-    KeyboardHost() = default;
+    KeyboardHost();
     ~KeyboardHost() = default;
 
+    // Makes the event for a key and sends it to the callback.
+    void handleKey(uint8_t usage, bool pressed, uint8_t modifiers);
+
+    // Sends the next repeat event when the repeat time is over.
+    void emitAutoRepeat();
+
     KeyCallback callback_;
+    KeyReportTracker tracker_;
+    KeyTextMapper mapper_;
+    KeyRepeater repeater_;
+    uint8_t repeat_usage_ = 0;            // The key that repeats, or 0
+    uint8_t repeat_press_modifiers_ = 0;  // Modifiers at the press of that key
+    uint8_t repeat_modifiers_ = 0;        // Modifiers now
+    char repeat_text_[5] = {};            // Text of the press of that key
     std::atomic<bool> connected_{false};
     std::atomic<bool> running_{false};
 

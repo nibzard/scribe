@@ -1,5 +1,5 @@
 #include "screen_magic_bar.h"
-#include "../../scribe_utils/strings.h"
+#include "../../scribe_utils/localization.h"
 #include "../scribe_services/wifi_manager.h"
 #include "../theme/theme.h"
 #include <esp_log.h>

@@ -8,7 +8,9 @@
       "id": "esp",
       "top": 0,
       "left": 0,
-      "attrs": {}
+      "attrs": {
+        "flashSize": "16"
+      }
     },
     {
       "type": "wokwi-ili9341",

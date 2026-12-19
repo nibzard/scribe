@@ -2,6 +2,7 @@
 #include "../theme/theme.h"
 #include "misc/lv_text_private.h"
 #include <esp_log.h>
+#include <algorithm>
 #include <cstring>
 
 static const char* TAG = "SCRIBE_TEXT_VIEW";
@@ -31,7 +32,7 @@ void text_view_draw_cb(lv_event_t* e) {
         width = 1;
     }
 
-    // Clip drawing area to visible region
+    // Visible region
     lv_area_t clip_area;
     lv_area_copy(&clip_area, &obj_coords);
     clip_area.x1 += tv->inset_left_;
@@ -55,144 +56,83 @@ void text_view_draw_cb(lv_event_t* e) {
     rect_dsc.border_width = 0;
     lv_draw_rect(layer, &rect_dsc, &obj_coords);
 
-    // Draw text line by line
     const std::string& text = tv->text_;
-    const auto& line_cache = tv->line_cache_;
-    const char* snapshot_text = (tv->use_snapshot_ && !tv->snapshot_text_cache_.empty())
-        ? tv->snapshot_text_cache_.c_str()
-        : nullptr;
+    const std::vector<VisualRow>& rows = tv->layout_.rows();
+    const int line_height = std::max(1, tv->line_height_);
+    if (rows.empty()) {
+        return;
+    }
+
+    // The rows that can be in the visible region. Row `i` is at y + i * line_height.
+    const int64_t row_count = static_cast<int64_t>(rows.size());
+    int64_t first = static_cast<int64_t>((clip_area.y1 - y) / line_height);
+    int64_t last = static_cast<int64_t>((clip_area.y2 - y) / line_height);
+    if (first < 0) {
+        first = 0;
+    }
+    if (last > row_count - 1) {
+        last = row_count - 1;
+    }
 
     lv_draw_label_dsc_t label_dsc;
     lv_draw_label_dsc_init(&label_dsc);
     label_dsc.base.layer = layer;
     label_dsc.font = tv->font_;
     label_dsc.color = colors.text;
-    label_dsc.flag = LV_TEXT_FLAG_EXPAND;
+    label_dsc.flag = LV_TEXT_FLAG_EXPAND;  // The rows are complete. LVGL does not wrap them again.
 
-    // Determine selection range
+    // Selection range
     size_t sel_start = tv->selection_start_;
     size_t sel_end = tv->selection_end_;
     if (sel_start > sel_end) {
         std::swap(sel_start, sel_end);
     }
+    const size_t text_length = text.size();
+    if (sel_start > text_length) sel_start = text_length;
+    if (sel_end > text_length) sel_end = text_length;
 
-    for (const auto& line : line_cache) {
-        int line_y = y + line.y_offset;
+    for (int64_t i = first; i <= last; i++) {
+        const VisualRow& row = rows[static_cast<size_t>(i)];
+        const int line_y = y + static_cast<int>(i) * line_height;
+        const size_t row_end = row.start + row.length;
 
-        // Skip if outside visible area
-        if (line_y + tv->line_height_ < clip_area.y1 ||
-            line_y > clip_area.y2) {
-            continue;
+        // Draw the selection background when the selection overlaps the row
+        if (sel_start < sel_end && sel_start < row_end && sel_end > row.start) {
+            const size_t sel_row_start = std::max(sel_start, row.start);
+            const size_t sel_row_end = std::min(sel_end, row_end);
+
+            lv_area_t sel_area;
+            sel_area.x1 = x + tv->rowTextX(text, row, sel_row_start);
+            sel_area.y1 = line_y;
+            sel_area.x2 = x + tv->rowTextX(text, row, sel_row_end) - 1;
+            sel_area.y2 = line_y + line_height - 1;
+
+            lv_draw_rect_dsc_t sel_dsc;
+            lv_draw_rect_dsc_init(&sel_dsc);
+            sel_dsc.base.layer = layer;
+            sel_dsc.bg_color = colors.selection;
+            sel_dsc.bg_opa = LV_OPA_50;
+            sel_dsc.border_width = 0;
+            lv_draw_rect(layer, &sel_dsc, &sel_area);
         }
 
-        // Draw selection background for this line if selected
-        if (sel_start < sel_end) {
-            size_t line_end = line.start_pos + line.length;
-            // Check if selection overlaps with this line
-            if (sel_start < line_end && sel_end > line.start_pos) {
-                size_t sel_line_start = std::max(sel_start, line.start_pos);
-                size_t sel_line_end = std::min(sel_end, line_end);
-
-                // Calculate selection coordinates
-                int sel_x = 0;
-                int sel_width = 0;
-                if (tv->use_snapshot_) {
-                    if (snapshot_text) {
-                        sel_x = x + tv->measureTextWidth(
-                            snapshot_text + line.start_pos,
-                            sel_line_start - line.start_pos
-                        );
-                        sel_width = tv->measureTextWidth(
-                            snapshot_text + sel_line_start,
-                            sel_line_end - sel_line_start
-                        );
-                    }
-                } else {
-                    sel_x = x + tv->measureTextWidth(
-                        text.c_str() + line.start_pos,
-                        sel_line_start - line.start_pos
-                    );
-                    sel_width = tv->measureTextWidth(
-                        text.c_str() + sel_line_start,
-                        sel_line_end - sel_line_start
-                    );
-                }
-
-                lv_area_t sel_area;
-                sel_area.x1 = sel_x;
-                sel_area.y1 = line_y;
-                sel_area.x2 = sel_x + sel_width - 1;
-                sel_area.y2 = line_y + tv->line_height_ - 1;
-
-                lv_draw_rect_dsc_t sel_dsc;
-                lv_draw_rect_dsc_init(&sel_dsc);
-                sel_dsc.base.layer = layer;
-                sel_dsc.bg_color = colors.selection;
-                sel_dsc.bg_opa = LV_OPA_50;
-                sel_dsc.border_width = 0;
-                lv_draw_rect(layer, &sel_dsc, &sel_area);
-            }
+        // Draw the text of the row
+        if (row.length > 0) {
+            tv->drawRowText(layer, &label_dsc, row, x, line_y, width);
         }
-
-        // Draw text for this line
-        lv_area_t text_area;
-        text_area.x1 = x;
-        text_area.y1 = line_y;
-        text_area.x2 = x + width - 1;
-        text_area.y2 = line_y + tv->line_height_ - 1;
-
-        const char* line_text = nullptr;
-        size_t line_len = line.length;
-        if (tv->use_snapshot_) {
-            if (snapshot_text) {
-                line_text = snapshot_text + line.start_pos;
-            } else {
-                line_len = 0;
-            }
-        } else {
-            line_text = text.c_str() + line.start_pos;
-        }
-
-        if (!line_text || line_len == 0) {
-            continue;
-        }
-
-        // Remove trailing newline for display
-        if (line_len > 0 && line_text[line_len - 1] == '\n') {
-            line_len--;
-        }
-
-        label_dsc.text = line_text;
-        label_dsc.text_length = line_len;
-        lv_draw_label(layer, &label_dsc, &text_area);
     }
 
     // Draw cursor
-    size_t cursor_line = tv->posToLine(tv->cursor_pos_);
-    if (cursor_line < line_cache.size()) {
-        const auto& line = line_cache[cursor_line];
-        int cursor_y = y + line.y_offset;
-        size_t pos_in_line = tv->cursor_pos_ - line.start_pos;
-        int cursor_x = 0;
-        if (tv->use_snapshot_) {
-            if (snapshot_text) {
-                cursor_x = x + tv->measureTextWidth(
-                    snapshot_text + line.start_pos,
-                    pos_in_line
-                );
-            }
-        } else {
-            cursor_x = x + tv->measureTextWidth(
-                text.c_str() + line.start_pos,
-                pos_in_line
-            );
-        }
+    const size_t cursor_row = tv->layout_.posToRow(tv->cursor_pos_);
+    if (cursor_row < rows.size()) {
+        const int cursor_y = y + static_cast<int>(cursor_row) * line_height;
+        const int cursor_x = x + tv->layout_.posToX(text, tv->cursor_pos_);
 
         lv_area_t cursor_area;
         cursor_area.x1 = cursor_x;
         cursor_area.y1 = cursor_y;
         cursor_area.x2 = cursor_x + 2;
-        cursor_area.y2 = cursor_y + tv->line_height_ - 1;
+        cursor_area.y2 = cursor_y + line_height - 1;
 
         lv_draw_rect_dsc_t cursor_dsc;
         lv_draw_rect_dsc_init(&cursor_dsc);
@@ -205,17 +145,14 @@ void text_view_draw_cb(lv_event_t* e) {
 }
 
 TextView::TextView(lv_obj_t* parent) {
-    // Create LVGL object
     obj_ = lv_obj_create(parent);
     if (!obj_) {
         ESP_LOGE(TAG, "Failed to create TextView object");
         return;
     }
 
-    // Set user data pointer for draw callback
     lv_obj_set_user_data(obj_, this);
 
-    // Configure object
     lv_obj_set_size(obj_, LV_PCT(100), LV_PCT(100));
     lv_obj_set_pos(obj_, 0, 0);
     lv_obj_set_scrollbar_mode(obj_, LV_SCROLLBAR_MODE_OFF);
@@ -225,21 +162,21 @@ TextView::TextView(lv_obj_t* parent) {
     lv_obj_set_style_border_width(obj_, 0, 0);
     lv_obj_set_style_pad_all(obj_, 0, 0);
 
-    // Add draw callback
     lv_obj_add_event_cb(obj_, text_view_draw_cb, LV_EVENT_DRAW_MAIN, nullptr);
+
+    // The width cache starts with "not computed".
+    for (int32_t& w : ascii_width_) {
+        w = -1;
+    }
 
     // Get initial viewport size
     lv_obj_update_layout(obj_);
     lv_area_t coords;
     lv_obj_get_coords(obj_, &coords);
-    int width = lv_area_get_width(&coords);
-    int height = lv_area_get_height(&coords);
-    viewport_width_ = width > 0 ? width : 1;
-    viewport_height_ = height > 0 ? height : 1;
-    visible_lines_ = viewport_height_ / line_height_;
-    if (visible_lines_ < 1) {
-        visible_lines_ = 1;
-    }
+    viewport_width_ = std::max<int32_t>(1, lv_area_get_width(&coords));
+    viewport_height_ = std::max<int32_t>(1, lv_area_get_height(&coords));
+    configureLayout();
+    updateLayout();
 
     ESP_LOGI(TAG, "TextView created: viewport %dx%d, %d lines",
              viewport_width_, viewport_height_, visible_lines_);
@@ -253,28 +190,21 @@ TextView::~TextView() {
 }
 
 void TextView::setText(const std::string& text) {
-    use_snapshot_ = false;
+    layout_.update(text_, text);
     text_ = text;
-    snapshot_text_cache_.clear();
-    total_length_ = text_.length();
-    updateLineCache();
-    invalidate();
-}
 
-void TextView::setSnapshot(const PieceTableSnapshot& snapshot) {
-    snapshot_ = snapshot;
-    use_snapshot_ = true;
-    text_.clear();
-    snapshot_text_cache_.clear();
-    total_length_ = snapshot_.total_length;
-    updateLineCache();
+    // The cursor and the selection cannot be past the end of the text.
+    const size_t length = text_.size();
+    if (cursor_pos_ > length) cursor_pos_ = length;
+    if (selection_start_ > length) selection_start_ = length;
+    if (selection_end_ > length) selection_end_ = length;
+
     invalidate();
 }
 
 void TextView::setCursor(size_t pos) {
-    size_t length = use_snapshot_ ? total_length_ : text_.length();
-    if (pos > length) {
-        pos = length;
+    if (pos > text_.length()) {
+        pos = text_.length();
     }
     cursor_pos_ = pos;
     scrollToCursor();
@@ -292,40 +222,43 @@ void TextView::clearSelection() {
     invalidate();
 }
 
+int TextView::maxScroll() const {
+    const int content_height = static_cast<int>(std::min<size_t>(layout_.rowCount(), 1000000)) *
+                               std::max(1, line_height_);
+    int max_scroll = content_height - viewport_height_;
+    if (typewriter_mode_) {
+        // The first row and the last row can be at the center of the view.
+        max_scroll += std::max(0, (viewport_height_ - line_height_) / 2);
+    }
+    return std::max(0, max_scroll);
+}
+
 void TextView::scrollToCursor() {
-    if (line_cache_.empty()) {
+    if (layout_.rowCount() == 0) {
         scroll_y_ = 0;
         return;
     }
 
-    size_t line = posToLine(cursor_pos_);
-    if (line >= line_cache_.size()) {
-        line = line_cache_.size() - 1;
-    }
+    const int line_height = std::max(1, line_height_);
+    const size_t line = std::min(layout_.posToRow(cursor_pos_), layout_.rowCount() - 1);
+    const int cursor_y = static_cast<int>(line) * line_height;
 
-    int cursor_y = line_cache_[line].y_offset;
-    int content_height = line_cache_.back().y_offset + line_height_;
-    int max_scroll = content_height - viewport_height_;
     int min_scroll = 0;
     if (typewriter_mode_) {
-        int padding = (viewport_height_ - line_height_) / 2;
-        if (padding < 0) {
-            padding = 0;
-        }
-        max_scroll += padding;
-        min_scroll = -padding;
+        min_scroll = -std::max(0, (viewport_height_ - line_height) / 2);
     }
+    int max_scroll = maxScroll();
     if (max_scroll < min_scroll) {
         max_scroll = min_scroll;
     }
 
     int target = scroll_y_;
     if (typewriter_mode_) {
-        target = cursor_y + (line_height_ / 2) - (viewport_height_ / 2);
+        target = cursor_y + (line_height / 2) - (viewport_height_ / 2);
     } else {
-        int cursor_bottom = cursor_y + line_height_;
-        int view_top = scroll_y_;
-        int view_bottom = scroll_y_ + viewport_height_;
+        const int cursor_bottom = cursor_y + line_height;
+        const int view_top = scroll_y_;
+        const int view_bottom = scroll_y_ + viewport_height_;
         if (cursor_y < view_top) {
             target = cursor_y;
         } else if (cursor_bottom > view_bottom) {
@@ -343,10 +276,12 @@ void TextView::scrollToCursor() {
 }
 
 void TextView::scrollToLine(size_t line) {
-    if (line < line_cache_.size()) {
-        scroll_y_ = line_cache_[line].y_offset;
-        invalidate();
+    if (line >= layout_.rowCount()) {
+        line = layout_.rowCount() > 0 ? layout_.rowCount() - 1 : 0;
     }
+    const int target = static_cast<int>(line) * std::max(1, line_height_);
+    scroll_y_ = std::min(target, maxScroll());
+    invalidate();
 }
 
 void TextView::setTypewriterMode(bool enabled) {
@@ -359,39 +294,45 @@ void TextView::setTypewriterMode(bool enabled) {
 }
 
 void TextView::setFont(const lv_font_t* font) {
-    if (font) {
-        font_ = font;
-        // Approximate width using 'M' glyph if available
-        char_width_ = lv_font_get_glyph_width(font_, 'M', 0);
-        if (char_width_ <= 0) char_width_ = 10;
-        line_height_ = font_->line_height;
-        visible_lines_ = viewport_height_ / line_height_;
-        if (visible_lines_ < 1) {
-            visible_lines_ = 1;
-        }
-        updateLineCache();
-        invalidate();
+    if (!font) {
+        return;
     }
+    if (font == font_) {
+        return;  // The same font has the same rows
+    }
+    font_ = font;
+    line_height_ = font->line_height > 0 ? font->line_height : 1;
+
+    // A tab has the width of four spaces.
+    const int space_width = lv_font_get_glyph_width(font_, ' ', '\0');
+    tab_width_ = std::max(1, space_width) * LineLayout::kTabSpaces;
+
+    // The widths depend on the font.
+    for (int32_t& w : ascii_width_) {
+        w = -1;
+    }
+
+    configureLayout();
+    updateLayout();
+    invalidate();
 }
 
 void TextView::setLineHeight(int height) {
-    line_height_ = height;
-    visible_lines_ = viewport_height_ / line_height_;
-    if (visible_lines_ < 1) {
-        visible_lines_ = 1;
-    }
-    updateLineCache();
+    line_height_ = height > 0 ? height : 1;
+    updateLayout();
     invalidate();
 }
 
 void TextView::setViewportSize(int width, int height) {
-    viewport_width_ = width > 0 ? width : 1;
-    viewport_height_ = height > 0 ? height : 1;
-    visible_lines_ = viewport_height_ / line_height_;
-    if (visible_lines_ < 1) {
-        visible_lines_ = 1;
+    const int new_width = width > 0 ? width : 1;
+    const int new_height = height > 0 ? height : 1;
+    if (new_width != viewport_width_) {
+        viewport_width_ = new_width;
+        configureLayout();  // The word wrap depends on the width
     }
-    updateLineCache();
+    viewport_height_ = new_height;
+    updateLayout();
+    invalidate();
 }
 
 void TextView::setContentInsets(int left, int top, int right, int bottom) {
@@ -412,167 +353,39 @@ void TextView::applyTheme() {
     invalidate();
 }
 
-size_t TextView::posToLine(size_t pos) const {
-    for (size_t i = 0; i < line_cache_.size(); i++) {
-        if (pos >= line_cache_[i].start_pos &&
-            (i == line_cache_.size() - 1 || pos < line_cache_[i + 1].start_pos)) {
-            return i;
-        }
-    }
-    return 0;
-}
-
 size_t TextView::lineToPos(size_t line) const {
-    if (line < line_cache_.size()) {
-        return line_cache_[line].start_pos;
+    if (line < layout_.rowCount()) {
+        return layout_.rows()[line].start;
     }
-    return use_snapshot_ ? total_length_ : text_.length();
+    return text_.length();
 }
 
-void TextView::updateLineCache() {
-    line_cache_.clear();
-
-    if (use_snapshot_) {
-        updateLineCacheFromSnapshot();
-        return;
+size_t TextView::moveByRows(const std::string& text, size_t pos, int rows, int32_t* goal_x) {
+    if (layout_.textLength() != text.size()) {
+        // The text changed, and the screen did not get the change until now.
+        setText(text);
     }
-
-    if (text_.empty()) {
-        return;
-    }
-
-    lv_text_attributes_t attrs;
-    lv_text_attributes_init(&attrs);
-    attrs.letter_space = 0;
-    attrs.line_space = 0;
-    attrs.max_width = viewport_width_;
-    attrs.text_flags = LV_TEXT_FLAG_BREAK_ALL;
-
-    size_t index = 0;
-    int y_offset = 0;
-    const size_t text_len = text_.length();
-    while (index < text_len) {
-        uint32_t remaining = static_cast<uint32_t>(text_len - index);
-        uint32_t line_bytes = lv_text_get_next_line(text_.c_str() + index, remaining, font_, nullptr, &attrs);
-        if (line_bytes == 0) {
-            break;
-        }
-        size_t line_len = line_bytes;
-        char last = text_[index + line_bytes - 1];
-        if (last == '\n' || last == '\r') {
-            if (line_len > 0) {
-                line_len -= 1;
-            }
-        }
-        line_cache_.push_back({index, line_len, y_offset});
-        y_offset += line_height_;
-        index += line_bytes;
-    }
-
-    ESP_LOGD(TAG, "Line cache updated: %zu lines, total height %d",
-             line_cache_.size(), y_offset + line_height_);
+    return layout_.moveByRows(text, pos, rows, goal_x);
 }
 
-void TextView::updateLineCacheFromSnapshot() {
-    if (!snapshot_.original_buffer || !snapshot_.add_buffer) {
-        return;
-    }
+// ============================================================================
+// Layout
+// ============================================================================
 
-    if (total_length_ == 0 || snapshot_.pieces.empty()) {
-        return;
-    }
-
-    snapshot_text_cache_ = getTextRange(0, total_length_);
-    if (snapshot_text_cache_.empty()) {
-        return;
-    }
-
-    lv_text_attributes_t attrs;
-    lv_text_attributes_init(&attrs);
-    attrs.letter_space = 0;
-    attrs.line_space = 0;
-    attrs.max_width = viewport_width_;
-    attrs.text_flags = LV_TEXT_FLAG_BREAK_ALL;
-
-    size_t index = 0;
-    int y_offset = 0;
-    const size_t text_len = snapshot_text_cache_.length();
-    while (index < text_len) {
-        uint32_t remaining = static_cast<uint32_t>(text_len - index);
-        uint32_t line_bytes = lv_text_get_next_line(snapshot_text_cache_.c_str() + index, remaining, font_, nullptr, &attrs);
-        if (line_bytes == 0) {
-            break;
-        }
-        size_t line_len = line_bytes;
-        char last = snapshot_text_cache_[index + line_bytes - 1];
-        if (last == '\n' || last == '\r') {
-            if (line_len > 0) {
-                line_len -= 1;
-            }
-        }
-        line_cache_.push_back({index, line_len, y_offset});
-        y_offset += line_height_;
-        index += line_bytes;
-    }
-
-    ESP_LOGD(TAG, "Line cache updated: %zu lines, total height %d",
-             line_cache_.size(), y_offset + line_height_);
+void TextView::configureLayout() {
+    layout_.configure(viewport_width_, [this](const char* text, size_t length) {
+        return measureText(text, length);
+    });
 }
 
-std::string TextView::getTextRange(size_t start, size_t end) const {
-    if (start >= end) {
-        return "";
-    }
-
-    if (!use_snapshot_) {
-        if (end > text_.length()) {
-            end = text_.length();
-        }
-        return text_.substr(start, end - start);
-    }
-
-    if (!snapshot_.original_buffer || !snapshot_.add_buffer) {
-        return "";
-    }
-
-    if (end > total_length_) {
-        end = total_length_;
-    }
-
-    std::string result;
-    result.reserve(end - start);
-
-    size_t pos = 0;
-    for (const auto& piece : snapshot_.pieces) {
-        size_t piece_start_pos = pos;
-        size_t piece_end_pos = pos + piece.length;
-        if (end <= piece_start_pos) {
-            break;
-        }
-        if (start >= piece_end_pos) {
-            pos = piece_end_pos;
-            continue;
-        }
-
-        size_t local_start = (start > piece_start_pos) ? (start - piece_start_pos) : 0;
-        size_t local_end = (end < piece_end_pos) ? (end - piece_start_pos) : piece.length;
-
-        const std::string& buffer = (piece.type == Piece::Type::ORIGINAL)
-            ? *snapshot_.original_buffer
-            : *snapshot_.add_buffer;
-        result.append(buffer.substr(piece.start + local_start, local_end - local_start));
-
-        pos = piece_end_pos;
-    }
-
-    return result;
+void TextView::updateLayout() {
+    visible_lines_ = std::max(1, viewport_height_ / std::max(1, line_height_));
+    layout_.update(text_, text_);
+    scrollToCursor();
 }
 
-int TextView::measureTextWidth(const char* text, size_t length) const {
-    if (!text || length == 0) {
-        return 0;
-    }
-    if (!font_) {
+int TextView::measureText(const char* text, size_t length) {
+    if (!text || length == 0 || !font_) {
         return 0;
     }
 
@@ -580,8 +393,22 @@ int TextView::measureTextWidth(const char* text, size_t length) const {
     lv_text_attributes_init(&attrs);
     attrs.letter_space = 0;
     attrs.line_space = 0;
-    attrs.max_width = viewport_width_;
     attrs.text_flags = LV_TEXT_FLAG_NONE;
+
+    // Most characters are ASCII, and they occur many times. The cache stops the repeated
+    // measurement of the same character during a full word wrap.
+    if (length == 1) {
+        const unsigned char c = static_cast<unsigned char>(text[0]);
+        if (c == '\t') {
+            return tab_width_;
+        }
+        if (c < 0x80) {
+            if (ascii_width_[c] < 0) {
+                ascii_width_[c] = lv_text_get_width(text, 1, font_, &attrs);
+            }
+            return ascii_width_[c];
+        }
+    }
 
     const char* tab = static_cast<const char*>(memchr(text, '\t', length));
     if (!tab) {
@@ -589,16 +416,18 @@ int TextView::measureTextWidth(const char* text, size_t length) const {
     }
 
     int width = 0;
-    int space_w = lv_font_get_glyph_width(font_, ' ', '\0');
     size_t offset = 0;
     while (offset < length) {
-        const char* next_tab = static_cast<const char*>(memchr(text + offset, '\t', length - offset));
-        size_t chunk_len = next_tab ? static_cast<size_t>(next_tab - (text + offset)) : (length - offset);
+        const char* next_tab =
+            static_cast<const char*>(memchr(text + offset, '\t', length - offset));
+        const size_t chunk_len = next_tab ? static_cast<size_t>(next_tab - (text + offset))
+                                          : (length - offset);
         if (chunk_len > 0) {
-            width += lv_text_get_width(text + offset, static_cast<uint32_t>(chunk_len), font_, &attrs);
+            width += lv_text_get_width(text + offset, static_cast<uint32_t>(chunk_len), font_,
+                                       &attrs);
         }
         if (next_tab) {
-            width += space_w * 4;
+            width += tab_width_;
             offset += chunk_len + 1;
         } else {
             break;
@@ -606,6 +435,47 @@ int TextView::measureTextWidth(const char* text, size_t length) const {
     }
 
     return width;
+}
+
+int TextView::rowTextX(const std::string& text, const VisualRow& row, size_t pos) {
+    if (pos <= row.start) {
+        return 0;
+    }
+    pos = std::min(pos, row.start + row.length);
+    return measureText(text.data() + row.start, pos - row.start);
+}
+
+void TextView::drawRowText(lv_layer_t* layer, lv_draw_label_dsc_t* dsc, const VisualRow& row, int x,
+                           int y, int width) {
+    const char* text = text_.data() + row.start;
+    const size_t length = row.length;
+
+    // LVGL has no glyph for a tab. The text is drawn in segments between the tabs, and each tab
+    // moves the position by the width of four spaces.
+    size_t start = 0;
+    int offset = 0;
+    while (start < length) {
+        const char* tab = static_cast<const char*>(memchr(text + start, '\t', length - start));
+        const size_t end = tab ? static_cast<size_t>(tab - text) : length;
+        if (end > start) {
+            lv_area_t text_area;
+            text_area.x1 = x + offset;
+            text_area.y1 = y;
+            text_area.x2 = x + width - 1;
+            text_area.y2 = y + std::max(1, line_height_) - 1;
+
+            dsc->text = text + start;
+            dsc->text_length = static_cast<uint32_t>(end - start);
+            lv_draw_label(layer, dsc, &text_area);
+
+            offset += measureText(text + start, end - start);
+        }
+        if (!tab) {
+            break;
+        }
+        offset += tab_width_;
+        start = end + 1;
+    }
 }
 
 void TextView::invalidate() {

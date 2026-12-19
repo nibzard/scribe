@@ -1,33 +1,41 @@
 #pragma once
 
-#include <vector>
-#include <functional>
+#include <cstddef>
 #include <cstdint>
 #include <string>
+#include <vector>
 
 // Command types for undo/redo
 enum class CommandType : uint8_t {
     INSERT,
-    DELETE
+    DELETE,
+    REPLACE  // Text is removed and other text is inserted at the same position
 };
 
 // Edit command for undo/redo
 struct Command {
     CommandType type;
-    size_t position;           // Where edit happened
-    std::string text;          // For INSERT: inserted text, for DELETE: deleted text
-    size_t length;             // Length of edit
-
-    // For compound operations
-    bool is_compound = false;
+    size_t position;             // Where the edit started
+    std::string text;            // INSERT: the inserted text. DELETE: the deleted text.
+                                 // REPLACE: the new text.
+    size_t length;               // INSERT: the length of `text`. DELETE: the length of the deleted
+                                 // text. REPLACE: the length of the text that was replaced.
+    std::string replaced_text;   // REPLACE only: the text that was replaced
 };
 
-// Undo/redo stack using command pattern
+// Undo/redo stack with limits. When the oldest commands go past a limit, the stack discards
+// the oldest half. The limits stop a long session from using all the memory.
 class UndoStack {
 public:
-    UndoStack() : undo_index_(0) {}
+    static constexpr size_t kDefaultMaxCommands = 5000;
+    static constexpr size_t kDefaultMaxTextBytes = 512 * 1024;
 
-    // Record a command for undo
+    UndoStack() = default;
+
+    // Changes the limits. The change applies to the commands that are pushed later.
+    void setLimits(size_t max_commands, size_t max_text_bytes);
+
+    // Record a command for undo. Commands that can be redone are discarded.
     void push(const Command& cmd);
 
     // Perform undo
@@ -41,17 +49,23 @@ public:
     bool canRedo() const { return undo_index_ < stack_.size(); }
 
     // Clear stack (e.g., on document load)
-    void clear() {
-        stack_.clear();
-        undo_index_ = 0;
-    }
+    void clear();
 
-    // Start compound operation (group multiple edits)
-    void beginCompound();
-    void endCompound();
+    size_t size() const { return stack_.size(); }
+    size_t maxCommands() const { return max_commands_; }
+    size_t maxTextBytes() const { return max_text_bytes_; }
+    size_t textBytes() const { return text_bytes_; }
 
 private:
     std::vector<Command> stack_;
-    size_t undo_index_;
-    bool in_compound_ = false;
+    size_t undo_index_ = 0;
+    size_t max_commands_ = kDefaultMaxCommands;
+    size_t max_text_bytes_ = kDefaultMaxTextBytes;
+    size_t text_bytes_ = 0;
+
+    static size_t commandBytes(const Command& cmd) {
+        return cmd.text.size() + cmd.replaced_text.size();
+    }
+    void discardRedo();
+    void trim();
 };

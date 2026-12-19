@@ -1,7 +1,6 @@
 #include "touch_gt911.h"
 #include "../scribe_hw/tab5_i2c.h"
 #include "../scribe_hw/tab5_io_expander.h"
-#include "mipi_dsi_display.h"
 #include <driver/gpio.h>
 #include <esp_lcd_panel_io.h>
 #include <esp_lcd_io_i2c.h>
@@ -14,31 +13,7 @@ constexpr gpio_num_t kTouchIntPin = GPIO_NUM_23;
 constexpr uint32_t kTouchI2cAddr = ESP_LCD_TOUCH_IO_I2C_GT911_ADDRESS_BACKUP;
 constexpr int kProbeTimeoutMs = 50;
 
-static void transformPoint(uint16_t& x, uint16_t& y) {
-    const auto& cfg = MIPIDSI::getConfig();
-    const uint16_t w = static_cast<uint16_t>(cfg.width);
-    const uint16_t h = static_cast<uint16_t>(cfg.height);
-    uint16_t orig_x = x;
-    uint16_t orig_y = y;
-
-    switch (MIPIDSI::getOrientation()) {
-        case MIPIDSI::Orientation::PORTRAIT:
-            break;
-        case MIPIDSI::Orientation::LANDSCAPE:
-            x = static_cast<uint16_t>(h - 1 - orig_y);
-            y = orig_x;
-            break;
-        case MIPIDSI::Orientation::PORTRAIT_INVERTED:
-            x = static_cast<uint16_t>(w - 1 - orig_x);
-            y = static_cast<uint16_t>(h - 1 - orig_y);
-            break;
-        case MIPIDSI::Orientation::LANDSCAPE_INVERTED:
-            x = orig_y;
-            y = static_cast<uint16_t>(w - 1 - orig_x);
-            break;
-    }
-}
-}
+}  // namespace
 
 TouchGT911& TouchGT911::getInstance() {
     static TouchGT911 instance;
@@ -80,7 +55,12 @@ esp_err_t TouchGT911::init(int width, int height) {
     }
 
     esp_lcd_panel_io_handle_t io_handle = nullptr;
+    // The macro of the component gives no value for half of the members of the configuration.
+    // The macro stays the source of the values, thus the warning is off for the statement.
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wmissing-field-initializers"
     esp_lcd_panel_io_i2c_config_t io_cfg = ESP_LCD_TOUCH_IO_I2C_GT911_CONFIG();
+#pragma GCC diagnostic pop
     io_cfg.dev_addr = kTouchI2cAddr;
     io_cfg.scl_speed_hz = 400000;
     io_cfg.on_color_trans_done = nullptr;
@@ -129,19 +109,19 @@ bool TouchGT911::read(lv_indev_data_t* data) {
 
     esp_lcd_touch_read_data(touch_);
 
-    uint16_t x[1] = {0};
-    uint16_t y[1] = {0};
-    uint16_t strength[1] = {0};
+    esp_lcd_touch_point_data_t point[1] = {};
+    // The count is 0 when the panel has no touch
     uint8_t count = 0;
-    bool touched = esp_lcd_touch_get_coordinates(touch_, x, y, strength, &count, 1);
+    if (esp_lcd_touch_get_data(touch_, point, &count, 1) != ESP_OK) {
+        count = 0;
+    }
 
-    if (touched && count > 0) {
-        uint16_t tx = x[0];
-        uint16_t ty = y[0];
-        transformPoint(tx, ty);
+    if (count > 0) {
+        // The controller reports the point in the portrait frame of the panel (720 x 1280).
+        // LVGL turns the point by the rotation of the display. The driver must not turn it.
         data->state = LV_INDEV_STATE_PRESSED;
-        data->point.x = static_cast<int>(tx);
-        data->point.y = static_cast<int>(ty);
+        data->point.x = static_cast<int>(point[0].x);
+        data->point.y = static_cast<int>(point[0].y);
         last_point_ = data->point;
     } else {
         data->state = LV_INDEV_STATE_RELEASED;

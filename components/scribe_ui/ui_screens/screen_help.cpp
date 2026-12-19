@@ -1,5 +1,5 @@
 #include "screen_help.h"
-#include "../../scribe_utils/strings.h"
+#include "../../scribe_utils/localization.h"
 #include "../theme/theme.h"
 #include <esp_log.h>
 
@@ -47,9 +47,9 @@ void ScreenHelp::createWidgets() {
 
     label = lv_label_create(content_);
     lv_label_set_long_mode(label, LV_LABEL_LONG_MODE_WRAP);
-    lv_obj_set_width(label, LV_HOR_RES - Theme::scalePx(60));
     lv_label_set_text(label, Strings::getInstance().get("help.how_to_write_body"));
     lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_LEFT, 0);
+    body_labels_.push_back(label);
 
     // Section: Shortcuts
     label = lv_label_create(content_);
@@ -59,9 +59,9 @@ void ScreenHelp::createWidgets() {
 
     label = lv_label_create(content_);
     lv_label_set_long_mode(label, LV_LABEL_LONG_MODE_WRAP);
-    lv_obj_set_width(label, LV_HOR_RES - Theme::scalePx(60));
     lv_label_set_text(label, Strings::getInstance().get("help.shortcuts_body"));
     lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_LEFT, 0);
+    body_labels_.push_back(label);
 
     // Section: Saving
     label = lv_label_create(content_);
@@ -71,9 +71,9 @@ void ScreenHelp::createWidgets() {
 
     label = lv_label_create(content_);
     lv_label_set_long_mode(label, LV_LABEL_LONG_MODE_WRAP);
-    lv_obj_set_width(label, LV_HOR_RES - Theme::scalePx(60));
     lv_label_set_text(label, Strings::getInstance().get("help.saving_body"));
     lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_LEFT, 0);
+    body_labels_.push_back(label);
 
     // Section: Export
     label = lv_label_create(content_);
@@ -83,9 +83,9 @@ void ScreenHelp::createWidgets() {
 
     label = lv_label_create(content_);
     lv_label_set_long_mode(label, LV_LABEL_LONG_MODE_WRAP);
-    lv_obj_set_width(label, LV_HOR_RES - Theme::scalePx(60));
     lv_label_set_text(label, Strings::getInstance().get("help.export_body"));
     lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_LEFT, 0);
+    body_labels_.push_back(label);
 
     // Close instruction
     close_label_ = lv_label_create(screen_);
@@ -115,6 +115,12 @@ void ScreenHelp::show() {
             if (heading) {
                 lv_obj_set_style_text_color(heading, colors.text, 0);
                 lv_obj_set_style_text_font(heading, Theme::getUIFont(Theme::UiFontRole::Title), 0);
+            }
+        }
+        // The width follows the orientation of the display.
+        for (auto* body : body_labels_) {
+            if (body) {
+                lv_obj_set_width(body, LV_HOR_RES - Theme::scalePx(60));
             }
         }
         if (close_label_) {

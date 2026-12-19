@@ -1,4 +1,5 @@
-# Hardware-specific overrides (ESP32-P4 + M5Tab5)
-CONFIG_PARTITION_TABLE_CUSTOM=y
-CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
-CONFIG_PARTITION_TABLE_FILENAME="partitions.csv"
+# Device build (ESP32-P4 + M5Tab5)
+#
+# `sdkconfig.defaults` holds the complete configuration of the device, so `idf.py build`
+# needs no other file. This file has no override today. It stays for the command
+# `idf.py -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.hardware" build`.

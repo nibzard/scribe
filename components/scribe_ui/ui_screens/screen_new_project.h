@@ -21,7 +21,7 @@ public:
     void setCancelCallback(CancelCallback cb) { cancel_cb_ = cb; }
 
     std::string getName() const;
-    void appendNameChar(char c);
+    void appendNameText(const std::string& text);
     void backspaceName();
     void clearError();
     void showError(const char* message);

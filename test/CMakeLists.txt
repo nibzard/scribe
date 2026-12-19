@@ -6,9 +6,15 @@ if (COMMAND idf_component_test)
         SRCS "test_piece_table.cpp"
              "test_undo_stack.cpp"
              "test_editor_core.cpp"
+             "test_line_layout.cpp"
+             "test_keymap.cpp"
+             "test_key_report_tracker.cpp"
+             "test_keybinding.cpp"
         INCLUDE_DIRS "."
         REQUIRES
             scribe_editor
+            scribe_input
+            scribe_utils
             unity
     )
 else()
@@ -30,7 +36,20 @@ else()
     endif()
 
     get_filename_component(UNITY_DIR "${UNITY_SRC}" DIRECTORY)
-    set(SCRIBE_EDITOR_DIR "${CMAKE_CURRENT_LIST_DIR}/../components/scribe_editor")
+    set(SCRIBE_COMPONENTS_DIR "${CMAKE_CURRENT_LIST_DIR}/../components")
+    set(SCRIBE_EDITOR_DIR "${SCRIBE_COMPONENTS_DIR}/scribe_editor")
+    set(SCRIBE_UTILS_DIR "${SCRIBE_COMPONENTS_DIR}/scribe_utils")
+    set(SCRIBE_INPUT_DIR "${SCRIBE_COMPONENTS_DIR}/scribe_input")
+
+    set(EDITOR_INCLUDE_DIRS "${SCRIBE_EDITOR_DIR}" "${SCRIBE_UTILS_DIR}" "${SCRIBE_INPUT_DIR}")
+
+    set(INPUT_SRCS
+        "${SCRIBE_INPUT_DIR}/key_event.cpp"
+        "${SCRIBE_INPUT_DIR}/keymap.cpp"
+        "${SCRIBE_INPUT_DIR}/key_report_tracker.cpp"
+        "${SCRIBE_INPUT_DIR}/key_repeater.cpp"
+        "${SCRIBE_INPUT_DIR}/keybinding.cpp"
+    )
 
     set(EDITOR_SRCS
         "${SCRIBE_EDITOR_DIR}/piece_table.cpp"
@@ -40,17 +59,32 @@ else()
         ${EDITOR_SRCS}
         "${SCRIBE_EDITOR_DIR}/editor_core.cpp"
         "${SCRIBE_EDITOR_DIR}/selection.cpp"
+        "${SCRIBE_EDITOR_DIR}/line_layout.cpp"
     )
 
     enable_testing()
 
     function(add_scribe_test target source)
         add_executable(${target} "${source}" ${UNITY_SRC} ${ARGN})
-        target_include_directories(${target} PRIVATE "${SCRIBE_EDITOR_DIR}" "${UNITY_DIR}")
+        target_include_directories(${target} PRIVATE ${EDITOR_INCLUDE_DIRS} "${UNITY_DIR}")
         add_test(NAME ${target} COMMAND ${target})
     endfunction()
 
     add_scribe_test(test_piece_table "${CMAKE_CURRENT_LIST_DIR}/test_piece_table.cpp" ${EDITOR_SRCS})
     add_scribe_test(test_undo_stack "${CMAKE_CURRENT_LIST_DIR}/test_undo_stack.cpp" ${EDITOR_SRCS})
     add_scribe_test(test_editor_core "${CMAKE_CURRENT_LIST_DIR}/test_editor_core.cpp" ${EDITOR_CORE_SRCS})
+    add_scribe_test(test_line_layout "${CMAKE_CURRENT_LIST_DIR}/test_line_layout.cpp"
+                    "${SCRIBE_EDITOR_DIR}/line_layout.cpp")
+    add_scribe_test(test_keymap "${CMAKE_CURRENT_LIST_DIR}/test_keymap.cpp" ${INPUT_SRCS})
+    add_scribe_test(test_key_report_tracker
+                    "${CMAKE_CURRENT_LIST_DIR}/test_key_report_tracker.cpp"
+                    "${SCRIBE_INPUT_DIR}/key_report_tracker.cpp"
+                    "${SCRIBE_INPUT_DIR}/key_repeater.cpp")
+    add_scribe_test(test_keybinding "${CMAKE_CURRENT_LIST_DIR}/test_keybinding.cpp"
+                    "${SCRIBE_INPUT_DIR}/keybinding.cpp" "${SCRIBE_INPUT_DIR}/key_event.cpp")
+    # test_fonts reads files of the repository: the sources of the keyboard layouts and the
+    # generated fonts. Thus it is a test of the host only. SCRIBE_ROOT is the root of the
+    # repository.
+    add_scribe_test(test_fonts "${CMAKE_CURRENT_LIST_DIR}/test_fonts.cpp")
+    target_compile_definitions(test_fonts PRIVATE SCRIBE_ROOT="${CMAKE_CURRENT_LIST_DIR}/..")
 endif()

@@ -1,6 +1,6 @@
 #include "screen_storage.h"
 #include "../../scribe_storage/storage_manager.h"
-#include "../../scribe_utils/strings.h"
+#include "../../scribe_utils/localization.h"
 #include "../theme/theme.h"
 #include <esp_log.h>
 #include <cstdio>
@@ -218,10 +218,13 @@ void ScreenStorage::updateStatus() {
         if (status_label_) {
             lv_label_set_text(status_label_, strings.get("storage.status_ready"));
         }
-        char buf[64];
-        size_t free_mb = storage.getFreeSpace() / (1024U * 1024U);
-        snprintf(buf, sizeof(buf), strings.get("storage.free_space_fmt"), static_cast<unsigned long>(free_mb));
-        if (detail_label_) {
+        // The value comes from the storage task: the read of a large card takes time, thus
+        // the UI task does not read it.
+        if (detail_label_ && storage.hasFreeSpaceValue()) {
+            char buf[64];
+            const unsigned long free_mb =
+                static_cast<unsigned long>(storage.getFreeSpace() / (1024U * 1024U));
+            snprintf(buf, sizeof(buf), strings.get("storage.free_space_fmt"), free_mb);
             lv_label_set_text(detail_label_, buf);
         }
     } else {

@@ -83,6 +83,14 @@ int scalePx(int base_px);
 int fitWidth(int base_px, int margin_px);
 int fitHeight(int base_px, int margin_px);
 
+// The width of a button in a row of `count` buttons. The row fits on a narrow display also.
+// The distance between two buttons is `rowButtonGap()`.
+int rowButtonWidth(int count);
+int rowButtonGap();
+// The x offset from the center of the screen for the button at position `index` of the row.
+// The row is symmetric around the center: the middle button, or the gap between two buttons.
+int rowButtonOffset(int index, int count);
+
 // Font helpers
 const char* getDefaultEditorFontId();
 const char* getEditorFontLabelKey(const char* id);

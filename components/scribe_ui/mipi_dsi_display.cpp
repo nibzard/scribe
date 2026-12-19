@@ -3,10 +3,8 @@
 #include <driver/ledc.h>
 #include <esp_err.h>
 #include <esp_heap_caps.h>
-#include <esp_lcd_mipi_dsi.h>
 #include <esp_lcd_panel_io.h>
 #include <esp_lcd_panel_ops.h>
-#include <esp_ldo_regulator.h>
 #include <esp_log.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
@@ -37,14 +35,9 @@ static struct {
     // SPI device handle (if using SPI)
     spi_device_handle_t spi_handle;
 
-    // DSI handles
-    esp_lcd_dsi_bus_handle_t dsi_bus;
+    // DSI handles from the Tab5 BSP
     esp_lcd_panel_io_handle_t dsi_io;
     esp_lcd_panel_handle_t dsi_panel;
-    esp_ldo_channel_handle_t dsi_ldo;
-    void* frame_buffers[2];
-    size_t frame_buffer_size;
-    int num_frame_buffers;
 
     // Backlight
     bool backlight_pwm_ready;
@@ -57,13 +50,8 @@ static struct {
     .current_orientation = Orientation::PORTRAIT,
     .use_spi = true,
     .spi_handle = nullptr,
-    .dsi_bus = nullptr,
     .dsi_io = nullptr,
     .dsi_panel = nullptr,
-    .dsi_ldo = nullptr,
-    .frame_buffers = {nullptr, nullptr},
-    .frame_buffer_size = 0,
-    .num_frame_buffers = 0,
     .backlight_pwm_ready = false,
 };
 
@@ -112,17 +100,6 @@ constexpr ledc_mode_t kBacklightSpeedMode = LEDC_LOW_SPEED_MODE;
 constexpr uint32_t kBacklightFreqHz = 5000;
 constexpr ledc_timer_bit_t kBacklightDutyRes = LEDC_TIMER_13_BIT;
 constexpr int kBacklightMaxDuty = (1 << kBacklightDutyRes) - 1;
-
-constexpr int kDsiBusId = 0;
-constexpr int kDsiLaneMbps = 960;
-constexpr int kDsiNumLanes = 2;
-constexpr int kDsiDpiClockMhz = 80;
-constexpr int kDsiHsyncBackPorch = 40;
-constexpr int kDsiHsyncPulseWidth = 2;
-constexpr int kDsiHsyncFrontPorch = 40;
-constexpr int kDsiVsyncBackPorch = 8;
-constexpr int kDsiVsyncPulseWidth = 2;
-constexpr int kDsiVsyncFrontPorch = 220;
 
 static const uint8_t st7123_init_list0[] = {
     4,  0x60,  0x71, 0x23, 0xa2,
@@ -373,110 +350,6 @@ static esp_err_t sendDsiInitList(const uint8_t* list) {
         }
         params += len + 1;
     }
-    return ESP_OK;
-}
-
-static esp_err_t initDSI() {
-    ESP_LOGI(TAG, "Initializing ST7123 panel over MIPI-DSI");
-
-    esp_ldo_channel_config_t ldo_cfg = {};
-    ldo_cfg.chan_id = 3;
-    ldo_cfg.voltage_mv = 2500;
-    ldo_cfg.flags.adjustable = 1;
-    esp_err_t ret = esp_ldo_acquire_channel(&ldo_cfg, &state.dsi_ldo);
-    if (ret != ESP_OK) {
-        ESP_LOGE(TAG, "Failed to acquire DSI LDO: %s", esp_err_to_name(ret));
-        return ret;
-    }
-
-    esp_lcd_dsi_bus_config_t bus_config = {};
-    bus_config.bus_id = kDsiBusId;
-    bus_config.num_data_lanes = kDsiNumLanes;
-    bus_config.phy_clk_src = MIPI_DSI_PHY_PLLREF_CLK_SRC_XTAL;
-    bus_config.lane_bit_rate_mbps = kDsiLaneMbps;
-
-    ret = esp_lcd_new_dsi_bus(&bus_config, &state.dsi_bus);
-    if (ret != ESP_OK) {
-        ESP_LOGE(TAG, "Failed to create DSI bus: %s", esp_err_to_name(ret));
-        return ret;
-    }
-
-    esp_lcd_dbi_io_config_t io_config = {};
-    io_config.virtual_channel = 0;
-    io_config.lcd_cmd_bits = 8;
-    io_config.lcd_param_bits = 8;
-    ret = esp_lcd_new_panel_io_dbi(state.dsi_bus, &io_config, &state.dsi_io);
-    if (ret != ESP_OK) {
-        ESP_LOGE(TAG, "Failed to create DSI IO: %s", esp_err_to_name(ret));
-        return ret;
-    }
-
-    esp_lcd_dpi_panel_config_t panel_config = {};
-    panel_config.virtual_channel = 0;
-    panel_config.dpi_clk_src = MIPI_DSI_DPI_CLK_SRC_DEFAULT;
-    panel_config.dpi_clock_freq_mhz = kDsiDpiClockMhz;
-    panel_config.pixel_format = LCD_COLOR_PIXEL_FORMAT_RGB565;
-    panel_config.num_fbs = 2;
-    panel_config.video_timing.h_size = state.config.width;
-    panel_config.video_timing.v_size = state.config.height;
-    panel_config.video_timing.hsync_back_porch = kDsiHsyncBackPorch;
-    panel_config.video_timing.hsync_pulse_width = kDsiHsyncPulseWidth;
-    panel_config.video_timing.hsync_front_porch = kDsiHsyncFrontPorch;
-    panel_config.video_timing.vsync_back_porch = kDsiVsyncBackPorch;
-    panel_config.video_timing.vsync_pulse_width = kDsiVsyncPulseWidth;
-    panel_config.video_timing.vsync_front_porch = kDsiVsyncFrontPorch;
-    panel_config.flags.use_dma2d = true;
-
-    ret = esp_lcd_new_panel_dpi(state.dsi_bus, &panel_config, &state.dsi_panel);
-    if (ret != ESP_OK) {
-        ESP_LOGE(TAG, "Failed to create DSI panel: %s", esp_err_to_name(ret));
-        return ret;
-    }
-
-    state.num_frame_buffers = panel_config.num_fbs ? panel_config.num_fbs : 1;
-    if (state.num_frame_buffers > 1) {
-        ret = esp_lcd_dpi_panel_get_frame_buffer(state.dsi_panel, 2,
-                                                &state.frame_buffers[0],
-                                                &state.frame_buffers[1]);
-    } else {
-        ret = esp_lcd_dpi_panel_get_frame_buffer(state.dsi_panel, 1,
-                                                &state.frame_buffers[0]);
-        state.frame_buffers[1] = nullptr;
-    }
-    if (ret != ESP_OK) {
-        ESP_LOGE(TAG, "Failed to get DSI frame buffers: %s", esp_err_to_name(ret));
-        return ret;
-    }
-    state.frame_buffer_size = static_cast<size_t>(state.config.width) *
-                              static_cast<size_t>(state.config.height) * 2;
-
-    tab5::IOExpander::getInstance().init();
-    tab5::IOExpander::getInstance().resetDisplayAndTouch();
-
-    ret = sendDsiInitList(st7123_init_list0);
-    if (ret != ESP_OK) {
-        ESP_LOGE(TAG, "Failed to send ST7123 init list0: %s", esp_err_to_name(ret));
-        return ret;
-    }
-    ret = sendDsiInitList(st7123_init_list1);
-    if (ret != ESP_OK) {
-        ESP_LOGE(TAG, "Failed to send ST7123 init list1: %s", esp_err_to_name(ret));
-        return ret;
-    }
-    vTaskDelay(pdMS_TO_TICKS(120));
-
-    uint8_t madctl = 0x00;
-    uint8_t colmod = 0x55;
-    esp_lcd_panel_io_tx_param(state.dsi_io, PanelCommands::DSI_MADCTL, &madctl, 1);
-    esp_lcd_panel_io_tx_param(state.dsi_io, PanelCommands::DSI_COLMOD, &colmod, 1);
-
-    ret = esp_lcd_panel_init(state.dsi_panel);
-    if (ret != ESP_OK) {
-        ESP_LOGE(TAG, "Failed to init DSI panel: %s", esp_err_to_name(ret));
-        return ret;
-    }
-
-    ESP_LOGI(TAG, "ST7123 initialization complete");
     return ESP_OK;
 }
 
@@ -875,23 +748,7 @@ void MIPIDSI::fillRect(int x1, int y1, int x2, int y2, uint16_t color) {
 }
 
 void MIPIDSI::clear(uint16_t color) {
-    if (!state.use_spi && state.frame_buffers[0]) {
-        size_t pixels = static_cast<size_t>(state.config.width) *
-                        static_cast<size_t>(state.config.height);
-        for (int i = 0; i < state.num_frame_buffers; ++i) {
-            if (!state.frame_buffers[i]) {
-                continue;
-            }
-            uint16_t* fb = static_cast<uint16_t*>(state.frame_buffers[i]);
-            for (size_t p = 0; p < pixels; ++p) {
-                fb[p] = color;
-            }
-        }
-        esp_lcd_panel_draw_bitmap(state.dsi_panel, 0, 0,
-                                  state.config.width, state.config.height,
-                                  state.frame_buffers[0]);
-        return;
-    }
+    // The DSI panel has no direct write from the firmware. LVGL draws each pixel.
     fillRect(0, 0, state.config.width - 1, state.config.height - 1, color);
 }
 
@@ -1039,14 +896,6 @@ void MIPIDSI::deinit() {
     if (state.dsi_io) {
         esp_lcd_panel_io_del(state.dsi_io);
         state.dsi_io = nullptr;
-    }
-    if (state.dsi_bus) {
-        esp_lcd_del_dsi_bus(state.dsi_bus);
-        state.dsi_bus = nullptr;
-    }
-    if (state.dsi_ldo) {
-        esp_ldo_release_channel(state.dsi_ldo);
-        state.dsi_ldo = nullptr;
     }
 
     state.initialized = false;

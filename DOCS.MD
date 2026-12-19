@@ -27,6 +27,7 @@ For local agent workflow rules, see `AGENTS.md`.
    3.6 Codebase Map (Full Coverage)
    3.7 Strings + Localization
    3.8 Power, Audio, and IMU Services
+   3.9 Bug-Fix Pass (December 2026)
 4. Chapter 1: USB Storage + .env Import
 
 ## 1. Introduction
@@ -42,7 +43,7 @@ This section collects end-user flows and UI behaviors.
 - In Typewriter/Centered mode the active line stays vertically centered; the view can scroll past the end to keep it centered, while Normal mode clamps to content bounds.
 - Cursor movement, selection, undo/redo, and find are handled through keybindings.
 - The editor viewport resizes to the current display resolution when the device rotation changes.
-- The Magic Bar can insert AI results into the document (preview only).
+- The Magic Bar shows the AI result. Enter inserts it into the document. Esc discards it.
 - Find/search opens an overlay and highlights matches.
 
 Key files:
@@ -51,6 +52,7 @@ Key files:
 - Keybindings: `components/scribe_input/keybinding.cpp`
 - Selection model: `components/scribe_editor/selection.cpp`
 - Editor core: `components/scribe_editor/editor_core.cpp`
+- Line layout (the rows of the display): `components/scribe_editor/line_layout.cpp`
 - Find screen: `components/scribe_ui/ui_screens/screen_find.cpp`
 
 ### 2.1.1 Editor Shortcuts (Reference)
@@ -60,16 +62,27 @@ Key files:
 Common shortcuts (see `components/scribe_input/keybinding.cpp`):
 - Find: Ctrl+F
 - Undo: Ctrl+Z
-- Redo: Ctrl+Shift+Z
+- Redo: Ctrl+Shift+Z or Ctrl+Y
+- Save: Ctrl+S
+- Select all: Ctrl+A
+- Copy, cut, paste: Ctrl+C, Ctrl+X, Ctrl+V
 - AI prompt: Meta/Cmd/Win+P
 - Brightness: Ctrl+Shift+Up/Down
 - Export: Ctrl+E
-- Projects: Ctrl+P
+- Switch project: Ctrl+O
+- New project: Ctrl+N
 - Settings: Ctrl+,
+- Power off: Ctrl+Q
 
 ### 2.2 Projects
-- Projects screen lists available documents and supports rename/delete (archive).
+- Projects screen lists the documents. Enter opens the project that has the focus.
 - New Project flow prompts for name and creates a new document entry.
+- Delete, Ctrl+D, or Cmd+D archives a project after a confirmation. The folder moves to
+  `/sdcard/Scribe/Archive/`.
+- The screen has no rename function and no restore screen. To restore a project, copy its
+  folder from `Archive/` to `Projects/` in USB storage mode. The Projects screen lists the
+  project again.
+- The device saves the open document before it opens another project.
 
 Key files:
 - Projects screen: `components/scribe_ui/ui_screens/screen_projects.cpp`
@@ -79,6 +92,8 @@ Key files:
 ### 2.3 Settings
 - Settings screen controls editor preferences, keyboard layout, and device options.
 - Margin size, font size, and brightness are applied immediately to the editor.
+- The three writing fonts (Montserrat, DejaVu Sans, Ubuntu) show the accented letters of the
+  languages that use the Latin alphabet, and `€`. A character outside this set shows a box.
 - Typewriter mode toggles centered-line scrolling vs normal scrolling and applies immediately.
 - Autosave interval controls the idle time before background autosave (1/2/3/5/10/15/30/60 minutes).
 - The settings list auto-scrolls to keep the focused item visible when navigating with keys or touch (landscape included).
@@ -100,6 +115,9 @@ Key files:
 ### 2.5 Export
 - Export screen lets you export documents to SD card and list/delete exports.
 - Exports are written into the Scribe exports directory on the SD card.
+- The file name is `NAME_YYYYMMDD_HHMMSS.ext`. Two exports in the same second get the suffixes
+  `_2`, `_3`, and so on. An export does not overwrite an older export.
+- The device saves the open document before it writes the file.
 
 Key files:
 - Export screen: `components/scribe_ui/ui_screens/screen_export.cpp`
@@ -109,6 +127,12 @@ Key files:
 ### 2.6 Send to Computer (USB HID)
 - Send to Computer types the current document over USB HID to the host.
 - The mode uses a HID-only descriptor distinct from USB storage mode.
+- The device saves the open document before it shows the instructions.
+- The device types at 80 characters per second with the key codes of a US keyboard. The
+  instructions ask the user to set the US layout on the computer.
+- Curly quotation marks, long dashes, and the ellipsis go out as ASCII characters.
+- A character without a key on a USB keyboard is not sent. The last message gives the count.
+- Esc or the Stop button stops the typing. The last message gives how many characters went out.
 
 Key files:
 - HID typing flow: `components/scribe_export/send_to_computer.cpp`
@@ -118,6 +142,12 @@ Key files:
 ### 2.7 GitHub Backup
 - Backup screen queues uploads to GitHub/Gist using stored tokens.
 - Tokens are imported from `.env` or stored via secrets.
+- Set the token first, then the target (a GitHub repository or a Gist). The switch of the
+  backup appears only when the device has both. The button “Sync now” appears only when the
+  backup is on.
+- A save gives the text to the backup. The upload starts 15 seconds after the last change of
+  the document, and 5 minutes after the first change at the latest.
+- `SPECS.md` section 6.8 has the limits and the name of the conflict file.
 
 Key files:
 - Backup screen: `components/scribe_ui/ui_screens/screen_backup.cpp`
@@ -143,7 +173,8 @@ Key files:
 - First Run screen: `components/scribe_ui/ui_screens/screen_first_run.cpp`
 
 ### 2.10 Advanced
-- Advanced screen exposes USB storage, diagnostics, and device-level controls.
+- Advanced screen has these rows: Wi-Fi, Storage, USB storage, Cloud backup, AI assistance,
+  Diagnostics, Back.
 
 Key files:
 - Advanced screen: `components/scribe_ui/ui_screens/screen_advanced.cpp`
@@ -166,6 +197,27 @@ idf.py -p COM5 build flash
 
 If COM5 is busy, stop any `idf.py monitor` sessions and retry.
 
+Host tests need no device. Eight test programs run in a few seconds.
+
+```bash
+make -C test run
+```
+
+The CI workflow builds the same tests with CMake. Set `IDF_PATH` to the directory of
+ESP-IDF, or pass the path of `unity.c` with `-D UNITY_SRC=<path>`.
+
+```bash
+cmake -S test -B build-host-tests
+cmake --build build-host-tests
+ctest --test-dir build-host-tests --output-on-failure
+```
+
+The simulator has its own configuration file. `README.md` has the rules of the configuration.
+
+```bash
+idf.py -B build-wokwi -D SDKCONFIG=build-wokwi/sdkconfig -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.wokwi" build
+```
+
 ### 3.2 AI Prompt + Magic Bar Flow (Jan 2026)
 Refactor summary:
 - Removed the always-visible AI input field from the Magic Bar UI.
@@ -176,7 +228,8 @@ Refactor summary:
 - AI responses stream into the Magic Bar preview; Enter inserts, Esc discards.
 
 Key behavior details:
-- Key combo: Meta/Cmd/Win + P opens the prompt (AI must be enabled).
+- Key combo: Meta/Cmd/Win + P opens the prompt. With AI off, the device shows a toast:
+  “AI is off. Add an API key in Settings to turn it on.”
 - Prompt UI handles: Enter to send, Esc to cancel, Backspace to delete, printable input.
 - Magic Bar is now preview-only (no input field or style selector).
 - AI settings copy updated to reflect sending prompt + selection + full page.
@@ -209,8 +262,10 @@ User-facing updates and the related code touched in this pass:
 - Brightness setting + shortcut: settings entry plus Ctrl+Shift+Up/Down adjustment; brightness reapplies on wake.
 - Font size picker first-open bug fixed; large font sizes now work by enabling TinyTTF.
 - Recovery dialog buttons now respond to touch.
-- Projects menu rename + delete (archive) shortcut; menu height now fits list content.
-- HR keyboard layout enabled in Settings cycling (layout only; full UTF-8 input still pending).
+- Projects menu delete (archive) shortcut; menu height now fits list content. The screen has
+  no rename function.
+- HR keyboard layout enabled in Settings cycling. The keyboard types the non-ASCII characters
+  of all five layouts since December 2026.
 - HUD "Saved" glyph replaced with plain text to avoid missing-glyph box.
 - Wi-Fi UI now supports scan, list, password prompt, and connect status updates.
 - Settings picker lists (font size/font family/etc.) now render immediately on first open; picker overlays force a layout refresh + invalidate after unhide to avoid the 1px line state.
@@ -234,25 +289,56 @@ What changed in this pass:
 - Fixed TextView snapshot rendering: draw tasks outlive the callback, so text must be backed by stable storage (cache the snapshot text).
 
 Generator script:
-- `tools/generate_editor_fonts.ps1`
-- Default sizes: 14,16,18,20,22,24,28,32,36,40,44,48,56,64,72
-- Default range: ASCII 0x20-0x7F
-- Outputs to `components/scribe_ui/theme/generated/`
-- Current command used:
+- `tools/generate_editor_fonts.js` does the generation. `tools/generate_editor_fonts.ps1` calls
+  it. The scripts need Node.js and npm. The script downloads `lv_font_conv` 1.5.3 into a
+  temporary directory.
+- Sizes of the editor fonts: 14,16,18,20,22,24,28,32,36,40,44,48,56,64,72. `Theme::getEditorFont`
+  picks the nearest size.
+- Each font has two files in `components/scribe_ui/theme/generated/`:
+  - `scribe_font_<family>_<size>.c` has the characters of ASCII, 0x20-0x7F.
+  - `scribe_font_<family>_<size>_latin.c` has the other characters that a document can have:
+    the letters of Latin-1 Supplement and Latin Extended-A, each character that the keyboard
+    layouts type, common punctuation (dashes, quotation marks, `€`), and the characters without
+    a width. The script reads the characters of the keyboard layouts from
+    `components/scribe_input/keymap.cpp`.
+- The Latin fonts of Montserrat also have the sizes of the fonts that LVGL builds in. The script
+  reads them from `sdkconfig.defaults` (`CONFIG_LV_FONT_MONTSERRAT_<size>`).
+- A font file has the options of its generation in the comment at its start. The paths are
+  relative to the root of the repository.
+
+Commands:
+
+```bash
+node tools/generate_editor_fonts.js
+```
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File tools\generate_editor_fonts.ps1
 ```
 
-Important LVGL font note:
-- `lv_font_conv` compresses bitmaps by default, but `CONFIG_LV_USE_FONT_COMPRESSED` is not enabled in this project.
-- Fonts were regenerated with `--no-compress` in the generator script to ensure text renders.
-- Alternative: enable `CONFIG_LV_USE_FONT_COMPRESSED=y` if you want compressed fonts.
+The script writes the new files to a temporary directory. It replaces the old files only when
+each conversion succeeded. CMake collects the files of `theme/generated/` when it configures the
+project. Run `idf.py reconfigure` after you add a font file.
+
+Fonts and the fallback chain (December 2026):
+- The fonts of ASCII have no glyph for a character such as `š`, `é`, or `€`. Before this change,
+  the display showed a box.
+- `fonts.cpp` makes a copy of each font (the fonts of the editor and the fonts that LVGL builds
+  in) with a fallback chain: the Latin font of the same family at the nearest size, then the
+  Latin font of DejaVu Sans at the nearest size. DejaVu Sans has each character of the Latin
+  fonts.
+- LVGL draws a glyph of a fallback on the baseline of the font of the label. The height of the
+  line does not change.
+- The bitmaps of the Latin fonts are compressed. `sdkconfig.defaults` sets
+  `CONFIG_LV_USE_FONT_COMPRESSED=y`, and `fonts.cpp` stops the build when the option is off.
+  An existing `sdkconfig` wins over `sdkconfig.defaults`: delete the file after the update.
+- The Latin fonts add about 2.0 MB to the binary (4.9 MB to 6.9 MB). Fonts that are not
+  compressed would add about 4.9 MB.
 
 Key files touched:
 - Font selection and TinyTTF toggle: `components/scribe_ui/theme/fonts.cpp`
 - Precompiled font headers and manifest: `components/scribe_ui/theme/generated/`
-- Font generator: `tools/generate_editor_fonts.ps1`
+- Font generator: `tools/generate_editor_fonts.js`, `tools/generate_editor_fonts.ps1`
 - TextView draw cache for snapshot text: `components/scribe_ui/widgets/text_view.cpp`
 
 ### 3.6 Codebase Map (Full Coverage)
@@ -263,17 +349,24 @@ responsibilities and the core files to start with.
 - `main/app_main.cpp`:
   - Initializes NVS, storage, services, UI, editor, and task loops.
   - Owns the event queue (`g_event_queue`) and storage queue.
-  - Runs three tasks: UI task (LVGL + editor), input task (keyboard), storage task (autosave + format).
+  - Starts the tasks. `ui_task` owns LVGL and the editor. `kbd_host` reads the keyboard.
+    `storage_task` does all work on the SD card. `wifi_mgr`, `backup_sync`, `ai_gen`, and
+    `send_task` each run in the background. The main task reads the battery.
+  - Saves the open document before a command that needs the text on the card. The command
+    waits for the save (`requestAction` and `PendingAction`).
 - `main/app_event.h`: Central event types and payloads for inter-task routing.
-- `main/app_queue.h` + `main/app_queue.cpp`: Legacy queue helpers (not used by current `app_main` flow).
-- `main/app_build_info.h`: Build version macros embedded at compile time.
+- `main/diagnostics_report.h` + `main/diagnostics_report.cpp`: Build the diagnostics report
+  and write it to `Logs/` on the card.
+- `main/app_build_info.h`: Reads the firmware version from the app description of the binary.
+  The version is `PROJECT_VER` in `CMakeLists.txt`.
 
 #### 3.6.2 Editor Core (Text Model)
 - `components/scribe_editor/editor_core.*`: Cursor, selection, edit operations, undo/redo, find, snapshots.
 - `components/scribe_editor/piece_table.*`: Piece-table backing store and snapshots.
 - `components/scribe_editor/undo_stack.*`: Undo/redo stack with text ops.
 - `components/scribe_editor/selection.*`: Selection range utilities.
-- Tests: `test/test_editor_core.cpp`, `test/test_piece_table.cpp`, `test/test_undo_stack.cpp`.
+- Tests: `test/test_editor_core.cpp`, `test/test_piece_table.cpp`, `test/test_undo_stack.cpp`,
+  `test/test_line_layout.cpp`.
 
 #### 3.6.3 Storage + Recovery
 - `components/scribe_storage/storage_manager.*`:
@@ -281,8 +374,14 @@ responsibilities and the core files to start with.
   - Defines Scribe path constants (Projects/Archive/Exports/etc).
 - `components/scribe_storage/project_library.*`: `library.json` persistence, project list + metadata.
 - `components/scribe_storage/autosave.*`: Background saves, snapshot rotation, atomic save path.
+- `components/scribe_storage/file_utils.*`: File helpers. A helper writes to a new file first,
+  then puts it in place of the old file.
+- `components/scribe_storage/settings_store.*`: `settings.json` (theme, font size, Wi-Fi, AI,
+  backup).
 - `components/scribe_storage/session_state.*`: Cursor + scroll persistence per project.
-- `components/scribe_storage/recovery.*`: Journaled recovery and autosave temp recovery.
+- `components/scribe_storage/recovery.*`: Puts the files of a project in a known state after
+  a failed save or a power loss. The recovery screen offers a complete `autosave.new` file.
+  There is no edit journal.
 
 #### 3.6.4 UI System (LVGL)
 - `components/scribe_ui/ui_app.*`: Screen routing, editor binding, async queues, and app-level UI state.
@@ -290,16 +389,24 @@ responsibilities and the core files to start with.
 - `components/scribe_ui/touch_controller.*`: Touch controller auto-detect (GT911/ST7123).
 - `components/scribe_ui/theme/*`: Theme colors, fonts, and generated font assets.
 - `components/scribe_ui/widgets/*`: TextView, HUD overlay, and toast UI elements.
+- `components/scribe_ui/key_input.*`: Focus and key handling for forms.
+- `components/scribe_ui/ui_dialog.*`: The layer and the parts of a dialog. The layer stops
+  clicks on the screen behind a dialog.
 - `components/scribe_ui/ui_screens/*`: Screen implementations (Editor, Menu, Projects, Settings, Export, AI, etc).
 - `components/scribe_ui/Kconfig`: UI-related build-time settings.
 
 #### 3.6.5 Input + Keyboard
 - `components/scribe_input/key_event.*`: Normalized key event model + HID mapping.
-- `components/scribe_input/keymap.*`: Layout mapping (e.g., HR layout support).
+- `components/scribe_input/keymap.*`: Layout mapping (US, UK, DE, FR, HR) with UTF-8 characters.
 - `components/scribe_input/keybinding.*`: High-level shortcut mapping to app actions.
 - `components/scribe_input/keyboard_host.*`: USB host keyboard driver.
 - `components/scribe_input/keyboard_host_control.*`: USB host start/stop control.
 - `components/scribe_input/space_hold_detector.*`: F1/HUD emulation via Space hold.
+- `components/scribe_input/key_repeater.*`: Auto-repeat of a held key.
+- `components/scribe_input/key_report_tracker.*`: Compares each USB key report with the report
+  before it.
+- Tests: `test/test_keybinding.cpp`, `test/test_keymap.cpp`, `test/test_key_report_tracker.cpp`,
+  `test/test_fonts.cpp` (the fonts have each character that the layouts type).
 
 #### 3.6.6 Services (AI, Wi-Fi, Backup, Power, Audio, IMU)
 - `components/scribe_services/ai_assist.*`: OpenAI Responses API streaming, prompt building, cancelation.
@@ -310,7 +417,6 @@ responsibilities and the core files to start with.
 - `components/scribe_services/battery.*`: Battery percent/charging status via INA226.
 - `components/scribe_services/rtc_time.*`: SNTP + RTC time sync utilities.
 - `components/scribe_services/audio_manager.*`: ES8388 speaker + ES7210 mic support.
-- `components/scribe_services/audio_feedback.*`: Simple UI audio feedback cues.
 - `components/scribe_services/imu_manager.*`: BMI270 IMU init + polling.
 
 #### 3.6.7 Export + USB Device Modes
@@ -328,26 +434,36 @@ responsibilities and the core files to start with.
 
 #### 3.6.9 Secrets + Utilities
 - `components/scribe_secrets/secrets_nvs.*`: NVS-backed storage for tokens/keys.
-- `components/scribe_utils/strings.*`: String table loader for `assets/strings/en.json`.
+- `components/scribe_utils/localization.h` + `components/scribe_utils/strings.cpp`: String
+  table loader for `assets/strings/en.json`.
 - `components/scribe_utils/string_utils.h`: Small string helpers (trim, etc).
+- `components/scribe_utils/utf8.h`: UTF-8 character helpers.
 
 #### 3.6.10 Assets + Tooling
 - `assets/strings/en.json`: UI copy and user-facing strings.
 - `assets/fonts/*`: Source fonts for generator script.
 - `components/scribe_ui/theme/generated/*`: Precompiled LVGL fonts.
-- `tools/generate_editor_fonts.ps1`: Font build pipeline wrapper.
-- `image.c`: LVGL image asset blob used in UI (generated).
+- `tools/generate_editor_fonts.js`: The font generator (Node.js). It needs `lv_font_conv`, which
+  it installs into a temporary directory.
+- `tools/generate_editor_fonts.ps1`: Wrapper of the generator for PowerShell.
 
 #### 3.6.11 Build, Config, and Integration
 - `CMakeLists.txt`: Project name and version (`PROJECT_VER`).
 - `main/CMakeLists.txt` + component `CMakeLists.txt`: ESP-IDF component wiring.
-- `sdkconfig.defaults` + `sdkconfig`: Build-time config defaults and current config.
-- `partitions.csv`: Partition layout for flash.
-- `wokwi.toml` + `sdkconfig.wokwi`: Wokwi simulation config.
+- `sdkconfig.defaults`: The complete configuration of the device. `sdkconfig` is the current
+  configuration of the device build.
+- `sdkconfig.hardware`: No override today. The file keeps the build command of a hardware
+  variant in use.
+- `sdkconfig.wokwi`: The override for the simulator (`CONFIG_SCRIBE_WOKWI_SIM=y`). The
+  simulator build uses `build-wokwi/sdkconfig`.
+- `partitions.csv`: Partition layout for flash. The device and the simulator use the same file.
+- `wokwi.toml` + `diagram.json` + `sdkconfig.wokwi`: Wokwi simulation config.
 - `dependencies.lock`: Managed component lockfile.
 
 #### 3.6.12 Tests + CI + Meta
-- Unit tests live in `test/` (CMake + Makefile included).
+- Unit tests live in `test/` (CMake + Makefile included). Run them with `make -C test run`.
+  Eight test programs cover the editor, the piece table, undo/redo, line layout, the
+  keybindings, the key maps, the key report tracker, and the generated fonts.
 - Repo meta: `README.md`, `SPECS.md`, `DEVICE-SPECS.md`, `TODO.md`,
   `CONTRIBUTING.md`, `SECURITY.md`, `CODE_OF_CONDUCT.md`, `LICENSE`.
 - Logs and local build output: `build/`, `idf_*_*.log` (local artifacts).
@@ -361,24 +477,83 @@ responsibilities and the core files to start with.
 - UI strings live in `assets/strings/en.json`.
 - The string table is loaded at runtime and accessed by UI screens.
 - Update string keys in the JSON and the referring screen code together.
-- While TinyTTF is disabled, prefer ASCII punctuation in UI strings to avoid missing-glyph boxes.
+- The fonts of the user interface have the accented Latin letters and the punctuation of the
+  Latin fonts (see 3.5). A string with a character outside that set shows a box. Use ASCII text
+  for all other characters.
+- The string loader changes `✓` to the check mark of LVGL (`LV_SYMBOL_OK`). The fonts of the user
+  interface have no glyph for `✓`. The loader also changes `…` to `...`.
+- A file at `/sdcard/Scribe/strings/en.json` on the card overrides the built-in strings.
 
 Key files:
 - String table: `assets/strings/en.json`
 - String loader: `components/scribe_utils/strings.cpp`
-- String API: `components/scribe_utils/strings.h`
+- String API: `components/scribe_utils/localization.h`
 
 ### 3.8 Power, Audio, and IMU Services
 - Power manager handles sleep/wake, auto-sleep, and backlight reapply.
-- Audio manager initializes codecs and handles feedback tones.
+- Audio manager initializes the codecs and plays PCM samples (stereo, 16-bit, 48 kHz).
 - IMU manager wraps BMI270 init and polling for motion events.
 
 Key files:
 - Power manager: `components/scribe_services/power_manager.cpp`
 - Audio manager: `components/scribe_services/audio_manager.cpp`
-- Audio feedback: `components/scribe_services/audio_feedback.cpp`
 - IMU manager: `components/scribe_services/imu_manager.cpp`
 - BMI270 driver: `components/sensor_bmi270/`
+
+### 3.9 Bug-Fix Pass (December 2026)
+A code audit found 52 defects. This pass fixed them and added tests. `CHANGELOG.md` has the
+list. `CLAUDE.md` has the rules that the code follows. The notes below are the parts that are
+easy to get wrong.
+
+Six changes need a check on the device: the characters of Send to Computer, touch in
+landscape, the names of the two landscape modes, the wake from sleep with a key, the speed of
+typing, and Send to Computer after USB storage mode.
+
+Saves:
+- A save writes `autosave.tmp` and calls `fsync`. Then the file gets the name `autosave.new`.
+  The old manuscript gets the name `manuscript.md.old`, the new file goes in place of
+  `manuscript.md`, and the device deletes `manuscript.md.old`.
+- A failed save deletes `autosave.tmp`. The recovery screen offers only `autosave.new`, which
+  is a complete file.
+- The device saves the open document before these commands: switch project, new project,
+  archive a project, export to the SD card, Send to Computer, USB storage, sleep, and power
+  off. The command waits for the save. When the save fails, the user sees
+  “The file is not saved. Repeat the command to continue without the save.”
+- The storage task does every write on the card, with one exception: `UIApp::flushSettings()`
+  writes `settings.json` on the UI task. The storage of a token (`setToken`) also runs on the
+  UI task. It writes the NVS (non-volatile storage), not the card.
+- `ProjectLibrary` has a mutex, because the UI task and the storage task both use it.
+
+Editor and keyboard:
+- `line_layout.*` breaks the text into the rows of the display. Up and Down move by row.
+- Editing works by UTF-8 character, not by byte.
+- The piece table compacts at 256 pieces. The undo stack keeps 5000 commands and 512 KiB of
+  text at most.
+- A held key repeats after 0.5 seconds (`key_repeater.*`). `key_report_tracker.*` reports
+  each key press one time. Ctrl, Alt, and Meta do not type a character.
+
+USB modes:
+- The send task makes no LVGL call. It reports the result of a send through
+  `UIApp::runOnUiWaiting`.
+- After the import of a `.env` file, a question on the Advanced screen offers to delete the
+  file (`UIApp::askDeleteEnvFile`). The storage task removes the file
+  (`StorageRequestType::DeleteEnvFile`).
+- USB storage mode stops the keyboard host and starts it again at the end.
+
+Fonts:
+- The fonts of ASCII have a fallback chain for the characters outside ASCII. See 3.5.
+- The option `CONFIG_LV_USE_FONT_COMPRESSED` must be on. Delete `sdkconfig` after you get the
+  change, or the build stops with a message.
+
+Build:
+- The device and the simulator each have a configuration file. See 3.1 and `README.md`.
+
+Forms and dialogs:
+- `KeyInput` (`components/scribe_ui/key_input.h`) moves the focus in a form with the arrow keys.
+- `UiDialog` (`components/scribe_ui/ui_dialog.h`) makes a layer that stops clicks on the screen
+  behind a dialog.
+- `ConfirmDialog` asks a question with two answers. `FormDialog`
+  (`ui_screens/dialog_backup.h`) is the base class of a dialog with fields.
 ## 4. Chapter 1: USB Storage + .env Import
 
 ### 4.1 User Flow
@@ -387,20 +562,31 @@ Key files:
 3. Connect USB-C to your PC; the SD card appears as a removable drive.
 4. Copy files as needed. Optionally place a `.env` file in `/Scribe` on the SD card.
 5. Press Esc to exit, or unplug the USB cable to auto-exit.
-6. Scribe remounts the SD card and imports keys from `/sdcard/Scribe/.env`.
+6. Scribe remounts the SD card, imports keys from `/sdcard/Scribe/.env`, and reads the open
+   project from the card again. The Advanced screen opens.
+7. When each key of `.env` is on the device, Scribe asks “Delete .env from the card?”. Select
+   **Delete** or **Keep the file**.
 
 ### 4.2 .env Import (User and Dev)
 - Path: `/sdcard/Scribe/.env`
-- Behavior: file is read-only; it is parsed but never altered.
+- Behavior: the import reads the file. It does not alter the file.
 - Supported keys:
   - `OPENAI_API_KEY` -> stored via `AIAssist::setAPIKey`
   - `GITHUB_TOKEN` or `GITHUB_API_TOKEN` -> stored via `GitHubBackup::setToken`
 - Parsing notes: ignores blank lines and `#` comments; supports optional
   `export KEY=...`; trims whitespace; strips surrounding single/double quotes.
+- The file shows the keys in plain text.
+- After a complete import, the device asks “Delete .env from the card?”. **Delete** removes
+  the file. **Keep the file** changes nothing. The firmware never removes the file without
+  this command.
+- After an import with one invalid key, the file stays. The device shows “Some keys from
+  .env are imported. One key is not valid.” The user must correct the file.
 
 ### 4.3 Safety and Handoff Behavior
 - While USB MSC is active:
-  - Storage writes are suspended (autosave and manual save requests are dropped safely).
+  - Storage writes are suspended. A save in this mode writes nothing and reports a failure,
+    so the editor keeps the text as “Unsaved”. The device saves the document before it starts
+    USB storage mode.
   - SD card is unmounted from the app before MSC starts.
   - Keyboard host is stopped; it restarts when MSC stops.
 - On USB detach:
@@ -443,7 +629,8 @@ Key files:
   - `assets/strings/en.json`
 - Config:
   - `sdkconfig.defaults`
-  - `sdkconfig`
+  - `sdkconfig.wokwi` (simulator only)
+  - `sdkconfig` (generated by the build)
 
 
 

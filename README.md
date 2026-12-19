@@ -39,20 +39,25 @@ curl -L https://wokwi.com/ci/install.sh | sh
 # Set your token (do not commit this)
 export WOKWI_CLI_TOKEN=...
 
-# Build Wokwi firmware
-idf.py -B build-wokwi -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.wokwi" build
+# Build Wokwi firmware. The simulator has its own configuration file.
+idf.py -B build-wokwi -D SDKCONFIG=build-wokwi/sdkconfig -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.wokwi" build
 
 # Run simulator
 wokwi-cli .
 ```
 
 Notes:
-- `sdkconfig.wokwi` enables the Wokwi display pin mapping in `components/scribe_ui/ui_app.cpp`.
-- If the display is blank, verify the ESP32-P4 pin labels in Wokwi and update `diagram.json` accordingly.
+- `sdkconfig.wokwi` sets `CONFIG_SCRIBE_WOKWI_SIM=y`. The firmware then uses the ILI9341 display and the SD card over SPI. Wi-Fi is off.
+- The simulator and the device use the same partition table (`partitions.csv`, 16 MB flash). `diagram.json` sets `flashSize` to 16.
+- The build stops when `CONFIG_SCRIBE_WOKWI_SIM` and `SDKCONFIG_DEFAULTS` do not agree. This stops a build that runs the device code on the simulator, or the opposite.
+- If the display is blank, check that `build-wokwi/sdkconfig` has `CONFIG_SCRIBE_WOKWI_SIM=y`. Then verify the ESP32-P4 pin labels in Wokwi and update `diagram.json` accordingly.
 - Serial output is forwarded on RFC2217 port 4000 (see `wokwi.toml`).
 
 ## Configuration
 
+- `sdkconfig.defaults` holds the complete configuration of the device. `sdkconfig.hardware` has no override today.
+- An existing `sdkconfig` file wins over every file in `SDKCONFIG_DEFAULTS`. Delete `sdkconfig` when you change a value in `sdkconfig.defaults`.
+- The fonts have the accented Latin letters. Their bitmaps are compressed: `sdkconfig.defaults` sets `CONFIG_LV_USE_FONT_COMPRESSED=y`. `tools/generate_editor_fonts.js` generates the fonts (see section 3.5 of `DOCS.MD`).
 - UI strings live in `assets/strings/en.json` and can be overridden at `/sdcard/Scribe/strings/en.json`.
 - Product spec lives in `SPECS.md`.
 
@@ -64,9 +69,13 @@ Notes:
 - `components/scribe_editor/` - Piece table editor core
 - `components/scribe_storage/` - SD card storage and autosave
 - `components/scribe_export/` - "Send to Computer" USB device mode
-- `components/scribe_services/` - Power, battery, time, Wi-Fi, AI
+- `components/scribe_services/` - Power, battery, time, Wi-Fi, AI, cloud backup
 - `components/scribe_secrets/` - NVS-based token/key storage
-- `assets/` - String resources, fonts, icons
+- `components/scribe_hw/` - M5Tab5 I2C devices (power monitor, RTC, IO expander)
+- `components/scribe_utils/` - UI strings and string helpers
+- `test/` - Host tests (`make -C test run`)
+- `assets/` - String resources and fonts
+- `tools/` - Generator of the fonts (Node.js)
 
 ## License
 

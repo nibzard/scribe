@@ -1,5 +1,5 @@
 #include "hud_overlay.h"
-#include "../../scribe_utils/strings.h"
+#include "../../scribe_utils/localization.h"
 #include "../theme/theme.h"
 #include <esp_log.h>
 #include <string>
@@ -141,7 +141,9 @@ void HUDOverlay::setWordCounts(size_t today, size_t total) {
 void HUDOverlay::setBattery(int percentage, bool charging) {
     if (battery_label_) {
         const Theme::Colors& colors = Theme::getColors();
-        const char* icon = charging ? "\u26A1" : "";
+        // The fonts of the user interface have no glyph for U+26A1. The symbol of LVGL for
+        // a battery is in the fonts.
+        const char* icon = charging ? LV_SYMBOL_CHARGE : "";
         std::string text = std::string(icon) + " " +
                            Strings::getInstance().get("hud.battery") + ": " +
                            std::to_string(percentage) + "%";

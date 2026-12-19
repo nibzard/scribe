@@ -1,9 +1,25 @@
 #include "keyboard_host.h"
-#include "key_event.h"
+#include "key_repeater.h"
 #include <esp_log.h>
+#include <esp_timer.h>
 #include <cstring>
 
 static const char* TAG = "SCRIBE_KBD_HOST";
+
+// Copies a UTF-8 text of 4 bytes at most to a buffer of 5 bytes
+static void copyText(char out[5], const char* text) {
+    size_t n = 0;
+    for (; text && text[n] != '\0' && n < 4; ++n) {
+        out[n] = text[n];
+    }
+    out[n] = '\0';
+}
+
+KeyboardHost::KeyboardHost() {
+    tracker_.setCallback([this](uint8_t usage, bool pressed, uint8_t modifiers) {
+        handleKey(usage, pressed, modifiers);
+    });
+}
 
 KeyboardHost& KeyboardHost::getInstance() {
     static KeyboardHost instance;
@@ -25,9 +41,8 @@ esp_err_t KeyboardHost::init() {
     }
 
     // Initialize USB host library
-    usb_host_config_t host_config = {
-        .intr_flags = ESP_INTR_FLAG_LEVEL1,
-    };
+    usb_host_config_t host_config = {};
+    host_config.intr_flags = ESP_INTR_FLAG_LEVEL1;
 
     esp_err_t ret = usb_host_install(&host_config);
     if (ret != ESP_OK) {
@@ -165,6 +180,11 @@ esp_err_t KeyboardHost::closeKeyboardDevice() {
         hid_host_device_close(hid_device_handle_);
     }
 #endif
+    // A new keyboard starts without held keys, without Caps Lock, and without a dead key.
+    tracker_.reset();
+    mapper_.reset();
+    repeater_.reset();
+    repeat_usage_ = 0;
     hid_device_handle_ = nullptr;
     device_subclass_ = 0;
     device_proto_ = 0;
@@ -211,82 +231,55 @@ void KeyboardHost::hidHostCallback(hid_host_device_handle_t hid_device_handle,
 }
 
 void KeyboardHost::parseHIDReport(const uint8_t* report, size_t len) {
-    if (len < 8) {
+    if (!tracker_.process(report, len)) {
         if (!report_len_warned_) {
-            ESP_LOGW(TAG, "HID report length %u < 8; ignoring", static_cast<unsigned>(len));
+            ESP_LOGW(TAG, "Invalid HID report (length %u); ignoring", static_cast<unsigned>(len));
             report_len_warned_ = true;
         }
         return;
     }
+    // A modifier that the user presses during a repeat changes the repeated character.
+    if (repeater_.activeUsage() != 0) {
+        repeat_modifiers_ = report[0];
+    }
+}
 
-    // Standard boot protocol keyboard report:
-    // Byte 0: modifier bits (Ctrl, Shift, Alt, GUI)
-    // Byte 1: reserved
-    // Bytes 2-7: up to 6 simultaneous keycodes
-
-    static uint8_t prev_keys[6] = {0};
-
-    uint8_t modifiers = report[0];
-    const uint8_t* keys = &report[2];
-
-    // Send key release events for keys that are no longer pressed
-    for (int i = 0; i < 6; i++) {
-        if (prev_keys[i] != 0) {
-            bool still_pressed = false;
-            for (int j = 0; j < 6; j++) {
-                if (keys[j] == prev_keys[i]) {
-                    still_pressed = true;
-                    break;
-                }
-            }
-
-            if (!still_pressed) {
-                KeyEvent event;
-                event.key = mapHIDUsageToKey(prev_keys[i]);
-                event.pressed = false;
-                event.shift = (modifiers & 0x22) != 0;  // Left or Right Shift
-                event.ctrl = (modifiers & 0x11) != 0;   // Left or Right Ctrl
-                event.alt = (modifiers & 0x44) != 0;    // Left or Right Alt
-                event.meta = (modifiers & 0x88) != 0;   // Left or Right GUI
-                event.char_code = 0;
-
-                if (callback_) {
-                    callback_(event);
-                }
-            }
-        }
+void KeyboardHost::handleKey(uint8_t usage, bool pressed, uint8_t modifiers) {
+    if (pressed) {
+        mapper_.onKeyPress(usage);
+    }
+    const KeyEvent event = mapper_.makeEvent(usage, pressed, modifiers);
+    if (event.key == KeyEvent::Key::UNKNOWN) {
+        // Modifier keys and unknown keys do not go to the UI.
+        return;
     }
 
-    // Send key press events for new keys
-    for (int i = 0; i < 6; i++) {
-        if (keys[i] == 0) continue;
-
-        bool was_pressed = false;
-        for (int j = 0; j < 6; j++) {
-            if (prev_keys[j] == keys[i]) {
-                was_pressed = true;
-                break;
-            }
-        }
-
-        if (!was_pressed) {
-            KeyEvent event;
-            event.key = mapHIDUsageToKey(keys[i]);
-            event.pressed = true;
-            event.shift = (modifiers & 0x22) != 0;  // Left or Right Shift
-            event.ctrl = (modifiers & 0x11) != 0;   // Left or Right Ctrl
-            event.alt = (modifiers & 0x44) != 0;    // Left or Right Alt
-            event.meta = (modifiers & 0x88) != 0;   // Left or Right GUI
-            event.char_code = mapKeyToChar(event.key, event.shift);
-
-            if (callback_) {
-                callback_(event);
-            }
-        }
+    repeater_.onKey(pressed, usage, keyAutoRepeats(event.key), esp_timer_get_time());
+    if (pressed && repeater_.activeUsage() == usage) {
+        repeat_usage_ = usage;
+        repeat_press_modifiers_ = modifiers;
+        repeat_modifiers_ = modifiers;
+        copyText(repeat_text_, event.text);
     }
 
-    // Store current state
-    memcpy(prev_keys, keys, 6);
+    if (callback_) {
+        callback_(event);
+    }
+}
+
+void KeyboardHost::emitAutoRepeat() {
+    if (!repeater_.poll(esp_timer_get_time())) {
+        return;
+    }
+    KeyEvent event = mapper_.makeRepeatEvent(repeat_usage_, repeat_modifiers_);
+    if (repeat_modifiers_ == repeat_press_modifiers_) {
+        // The modifiers did not change. The repeat types the same text as the press. Thus
+        // a composed character (for example "\xC3\xA9") repeats correctly.
+        copyText(event.text, repeat_text_);
+    }
+    if (callback_) {
+        callback_(event);
+    }
 }
 
 void KeyboardHost::hidDriverCallback(hid_host_device_handle_t hid_device_handle,
@@ -311,6 +304,8 @@ void KeyboardHost::keyboardHostTask(void* arg) {
     ESP_LOGI(TAG, "Keyboard host task running");
 
     while (host->running_.load()) {
+        host->emitAutoRepeat();
+
         uint32_t event_flags = 0;
         usb_host_lib_handle_events(pdMS_TO_TICKS(10), &event_flags);
         if (event_flags & USB_HOST_LIB_EVENT_FLAGS_NO_CLIENTS) {

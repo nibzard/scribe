@@ -1,10 +1,32 @@
-#include "strings.h"
+#include "localization.h"
 #include <cJSON.h>
 #include <esp_log.h>
 #include <cstdio>
 #include <cstring>
 
 static const char* TAG = "SCRIBE_STRINGS";
+
+namespace {
+
+void replaceAll(std::string& text, const char* from, const char* to) {
+    const std::string pattern(from);
+    size_t pos = 0;
+    while ((pos = text.find(pattern, pos)) != std::string::npos) {
+        text.replace(pos, pattern.length(), to);
+        pos += strlen(to);
+    }
+}
+
+// The fonts of the user interface have no glyph for some characters of the text. A missing
+// glyph is an empty rectangle on the screen. Use text that the fonts have.
+std::string textForTheFonts(const char* text) {
+    std::string result = text ? text : "";
+    replaceAll(result, "\xE2\x80\xA6", "...");      // U+2026 HORIZONTAL ELLIPSIS
+    replaceAll(result, "\xE2\x9C\x93", kCheckMarkSymbol);  // U+2713 CHECK MARK
+    return result;
+}
+
+}  // namespace
 
 extern const char _binary_en_json_start[];
 extern const char _binary_en_json_end[];
@@ -120,7 +142,7 @@ void Strings::flattenJson(cJSON* node, const std::string& prefix) {
     }
 
     if (cJSON_IsString(node)) {
-        strings_[prefix] = node->valuestring ? node->valuestring : "";
+        strings_[prefix] = textForTheFonts(node->valuestring);
         return;
     }
 

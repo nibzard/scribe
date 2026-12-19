@@ -2,8 +2,8 @@
 
 #include <esp_err.h>
 #include <string>
-#include <functional>
 #include <cstdint>
+
 #include "piece_table.h"
 
 // Document snapshot for safe background saves
@@ -15,39 +15,41 @@ struct DocSnapshot {
     uint64_t revision;
 };
 
-// Callback type for save completion
-using SaveCallback = std::function<void(esp_err_t)>;
-
 // Autosave manager - runs on storage task
 class AutosaveManager {
 public:
     static AutosaveManager& getInstance();
 
-    // Initialize autosave timer
+    // Initialize autosave manager
     esp_err_t init();
 
-    // Queue a save request (non-blocking)
-    esp_err_t queueSave(const DocSnapshot& snapshot, SaveCallback callback);
+    // Save the document. The new text goes to "autosave.tmp" first. When the write is
+    // complete, the file gets the name "autosave.new" and replaces "manuscript.md". A failed
+    // write leaves no partial file that a recovery can mistake for a complete file.
+    // The function makes a snapshot when the document reached a milestone (500 words more or
+    // fewer than at the last snapshot).
+    esp_err_t save(const DocSnapshot& snapshot);
 
-    // Manual save (Ctrl+S) - forces immediate save + snapshot
+    // Save at the request of the user (Ctrl+S), then make a snapshot when the document
+    // changed since the last snapshot.
     esp_err_t saveNow(const DocSnapshot& snapshot);
-
-    // Get last save status for HUD
-    bool isSaving() const { return saving_; }
 
 private:
     AutosaveManager() = default;
     ~AutosaveManager() = default;
 
-    bool saving_ = false;
+    // Save, then apply the snapshot policy of the caller
+    esp_err_t performSave(const DocSnapshot& snapshot, bool user_requested);
 
-    // Perform actual save operation
-    esp_err_t performSave(const DocSnapshot& snapshot);
-
-    // Create snapshot file (manuscript.md.~N)
+    // Rotate the snapshots and copy the manuscript to manuscript.md.~1
     esp_err_t createSnapshot(const std::string& project_path);
 
-    // Atomic save: tmp -> rename
+    // Write "autosave.tmp", then move it over "manuscript.md"
     esp_err_t atomicSave(const std::string& project_path, const PieceTableSnapshot& table);
     esp_err_t writeSnapshot(FILE* f, const PieceTableSnapshot& table);
+
+    // The project and the word count of the last snapshot. The count is a reference for the
+    // milestones. After the boot the first save of a project sets the reference.
+    std::string snapshot_project_;
+    size_t snapshot_words_ = 0;
 };

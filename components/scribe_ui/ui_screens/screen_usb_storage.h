@@ -17,6 +17,8 @@ public:
 
     void setBackCallback(BackCallback cb) { back_cb_ = cb; }
     void setConnected(bool connected);
+    // True while the firmware mounts the card again after USB drive mode
+    void setExiting(bool exiting);
 
 private:
     lv_obj_t* screen_ = nullptr;
@@ -28,6 +30,9 @@ private:
 
     BackCallback back_cb_;
     bool connected_ = false;
+    bool exiting_ = false;
+
+    void updateStatusLabel();
 
     void createWidgets();
 };

@@ -6,6 +6,11 @@
 
 struct cJSON;
 
+// The check mark of LVGL (LV_SYMBOL_OK), as UTF-8 text. The fonts of the user interface have
+// this glyph and no glyph for U+2713. The file `ui_app.cpp` checks that the text agrees with
+// `LV_SYMBOL_OK`.
+constexpr char kCheckMarkSymbol[] = "\xEF\x80\x8C";
+
 // Simple string store that loads assets/strings/en.json and provides lookups.
 class Strings {
 public:

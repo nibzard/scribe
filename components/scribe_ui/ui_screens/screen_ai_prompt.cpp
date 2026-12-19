@@ -1,5 +1,5 @@
 #include "screen_ai_prompt.h"
-#include "../../scribe_utils/strings.h"
+#include "../../scribe_utils/localization.h"
 #include "../theme/theme.h"
 #include <esp_log.h>
 
@@ -138,12 +138,11 @@ void ScreenAIPrompt::clearPrompt() {
     }
 }
 
-void ScreenAIPrompt::appendPromptChar(char c) {
-    if (!prompt_input_) {
+void ScreenAIPrompt::appendPromptText(const std::string& text) {
+    if (!prompt_input_ || text.empty()) {
         return;
     }
-    char buf[2] = {c, 0};
-    lv_textarea_add_text(prompt_input_, buf);
+    lv_textarea_add_text(prompt_input_, text.c_str());
 }
 
 void ScreenAIPrompt::backspacePrompt() {

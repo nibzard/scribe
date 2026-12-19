@@ -1,7 +1,8 @@
 #pragma once
 
-#include <string>
 #include <algorithm>
+#include <cctype>
+#include <string>
 
 inline std::string trim(std::string s) {
     s.erase(s.begin(), std::find_if(s.begin(), s.end(), [](unsigned char c) { return !std::isspace(c); }));

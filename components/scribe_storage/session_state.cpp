@@ -1,8 +1,10 @@
 #include "session_state.h"
 #include "storage_manager.h"
+#include "file_utils.h"
 #include <esp_log.h>
 #include <sys/stat.h>
 #include <cstdio>
+#include <cstring>
 #include <unistd.h>
 
 static const char* TAG = "SCRIBE_SESSION_STATE";
@@ -24,22 +26,21 @@ std::string SessionState::getStatePath(const std::string& project_id) {
 esp_err_t SessionState::saveEditorState(const std::string& project_id, const EditorState& state) {
     std::string path = getStatePath(project_id);
 
-    FILE* f = fopen(path.c_str(), "w");
-    if (!f) {
-        ESP_LOGE(TAG, "Failed to create state file: %s", path.c_str());
-        return ESP_FAIL;
+    // Write as simple JSON, through a temporary file
+    char json[160];
+    snprintf(json, sizeof(json),
+             "{\n"
+             "  \"cursor_pos\": %zu,\n"
+             "  \"scroll_offset\": %zu,\n"
+             "  \"last_edit_time\": %llu\n"
+             "}\n",
+             state.cursor_pos, state.scroll_offset, (unsigned long long)state.last_edit_time);
+
+    esp_err_t ret = scribe::writeFileAtomically(path, json, strlen(json));
+    if (ret != ESP_OK) {
+        ESP_LOGE(TAG, "Failed to write state file %s: %s", path.c_str(), esp_err_to_name(ret));
+        return ret;
     }
-
-    // Write as simple JSON
-    fprintf(f, "{\n");
-    fprintf(f, "  \"cursor_pos\": %zu,\n", state.cursor_pos);
-    fprintf(f, "  \"scroll_offset\": %zu,\n", state.scroll_offset);
-    fprintf(f, "  \"last_edit_time\": %llu\n", (unsigned long long)state.last_edit_time);
-    fprintf(f, "}\n");
-
-    fflush(f);
-    fsync(fileno(f));
-    fclose(f);
 
     ESP_LOGD(TAG, "Saved state for project %s: cursor=%zu", project_id.c_str(), state.cursor_pos);
     return ESP_OK;
@@ -48,30 +49,36 @@ esp_err_t SessionState::saveEditorState(const std::string& project_id, const Edi
 esp_err_t SessionState::loadEditorState(const std::string& project_id, EditorState& state) {
     std::string path = getStatePath(project_id);
 
-    FILE* f = fopen(path.c_str(), "r");
-    if (!f) {
+    std::string content;
+    if (scribe::readWholeFile(path, content) != ESP_OK) {
         ESP_LOGD(TAG, "No state file found for project %s", project_id.c_str());
         return ESP_ERR_NOT_FOUND;
     }
 
-    // Simple JSON parsing
-    char line[128];
-    while (fgets(line, sizeof(line), f)) {
+    // Simple JSON parsing, one line at a time
+    size_t start = 0;
+    while (start < content.size()) {
+        size_t end = content.find('\n', start);
+        if (end == std::string::npos) {
+            end = content.size();
+        }
+        const std::string line = content.substr(start, end - start);
+        start = end + 1;
+
         // Parse cursor_pos
-        if (strstr(line, "\"cursor_pos\"")) {
-            sscanf(line, "  \"cursor_pos\": %zu,", &state.cursor_pos);
+        if (line.find("\"cursor_pos\"") != std::string::npos) {
+            sscanf(line.c_str(), "  \"cursor_pos\": %zu,", &state.cursor_pos);
         }
         // Parse scroll_offset
-        else if (strstr(line, "\"scroll_offset\"")) {
-            sscanf(line, "  \"scroll_offset\": %zu,", &state.scroll_offset);
+        else if (line.find("\"scroll_offset\"") != std::string::npos) {
+            sscanf(line.c_str(), "  \"scroll_offset\": %zu,", &state.scroll_offset);
         }
         // Parse last_edit_time
-        else if (strstr(line, "\"last_edit_time\"")) {
-            sscanf(line, "  \"last_edit_time\": %llu", (unsigned long long*)&state.last_edit_time);
+        else if (line.find("\"last_edit_time\"") != std::string::npos) {
+            sscanf(line.c_str(), "  \"last_edit_time\": %llu",
+                   (unsigned long long*)&state.last_edit_time);
         }
     }
-
-    fclose(f);
     ESP_LOGI(TAG, "Loaded state for project %s: cursor=%zu", project_id.c_str(), state.cursor_pos);
     return ESP_OK;
 }

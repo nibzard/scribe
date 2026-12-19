@@ -2,34 +2,32 @@
 
 #include <lvgl.h>
 #include <string>
-#include <vector>
-#include "piece_table.h"
+#include <utility>
+#include "line_layout.h"
 
-// Custom TextView widget for efficient text rendering
-// Renders only visible viewport, handles cursor and selection
-
-class TextView {
+// Custom TextView widget for text rendering.
+// Shows the visible rows of the text, with cursor and selection.
+// LineLayout holds the word wrap. The view is also the row navigator of the editor, thus Up, Down,
+// PageUp, and PageDown move by the rows that the user sees.
+class TextView : public RowNavigator {
 public:
     TextView(lv_obj_t* parent);
-    ~TextView();
+    ~TextView() override;
 
     // LVGL object access
     lv_obj_t* obj() const { return obj_; }
 
-    // Set text content
+    // Set text content. Only the paragraphs that changed get a new word wrap.
     void setText(const std::string& text);
 
-    // Set text content from a piece table snapshot
-    void setSnapshot(const PieceTableSnapshot& snapshot);
-
-    // Get text content
+    // Text content
     std::string getText() const { return text_; }
 
-    // Cursor position
+    // Cursor position (byte offset)
     void setCursor(size_t pos);
     size_t getCursor() const { return cursor_pos_; }
 
-    // Selection
+    // Selection (byte offsets)
     void setSelection(size_t start, size_t end);
     void clearSelection();
     std::pair<size_t, size_t> getSelection() const {
@@ -49,25 +47,19 @@ public:
     void setContentInsets(int left, int top, int right, int bottom);
     void applyTheme();
 
-    // Get line info
-    size_t getLineCount() const { return line_cache_.size(); }
-    size_t posToLine(size_t pos) const;
+    // Rows
+    size_t getLineCount() const { return layout_.rowCount(); }
+    size_t posToLine(size_t pos) const { return layout_.posToRow(pos); }
     size_t lineToPos(size_t line) const;
 
-protected:
-    // Line info for rendering
-    struct LineInfo {
-        size_t start_pos;
-        size_t length;
-        int y_offset;  // Y position in pixels
-    };
+    // RowNavigator. The methods run on the LVGL task.
+    size_t moveByRows(const std::string& text, size_t pos, int rows, int32_t* goal_x) override;
+    int visibleRows() const override { return visible_lines_; }
 
-    lv_obj_t* obj_;
+protected:
+    lv_obj_t* obj_ = nullptr;
     std::string text_;
-    PieceTableSnapshot snapshot_;
-    std::string snapshot_text_cache_;
-    bool use_snapshot_ = false;
-    size_t total_length_ = 0;
+    LineLayout layout_;
     size_t cursor_pos_ = 0;
     size_t selection_start_ = 0;
     size_t selection_end_ = 0;
@@ -75,9 +67,9 @@ protected:
     // Rendering configuration
     const lv_font_t* font_ = LV_FONT_DEFAULT;
     int line_height_ = 20;
-    int viewport_width_ = 0;
-    int viewport_height_ = 0;
-    int char_width_ = 10;  // Approximate monospace width
+    int viewport_width_ = 0;   // Width for the text, without the insets
+    int viewport_height_ = 0;  // Height for the text, without the insets
+    int tab_width_ = 40;       // A tab has the width of four spaces
     int inset_left_ = 0;
     int inset_top_ = 0;
     int inset_right_ = 0;
@@ -88,16 +80,18 @@ protected:
     int visible_lines_ = 20;
     bool typewriter_mode_ = true;
 
-    // Line wrap cache
-    std::vector<LineInfo> line_cache_;
+    // Width of the ASCII characters in the current font. A negative value is not computed.
+    int32_t ascii_width_[128] = {};
 
-    // Helper methods
-    void updateLineCache();
-    void updateLineCacheFromSnapshot();
-    std::string getTextRange(size_t start, size_t end) const;
-    int measureTextWidth(const char* text, size_t length) const;
+    void configureLayout();
+    void updateLayout();
+    int measureText(const char* text, size_t length);
+    int rowTextX(const std::string& text, const VisualRow& row, size_t pos);
+    void drawRowText(lv_layer_t* layer, lv_draw_label_dsc_t* dsc, const VisualRow& row, int x, int y,
+                     int width);
+    int maxScroll() const;
     void invalidate();
-    
+
     // Allow LVGL draw callback to access internals for rendering
     friend void text_view_draw_cb(lv_event_t* e);
 };

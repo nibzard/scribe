@@ -1,0 +1,279 @@
+#include "file_utils.h"
+#include "piece_table.h"
+#include <esp_log.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#include <cerrno>
+#include <cstdio>
+#include <cstring>
+
+static const char* TAG = "SCRIBE_FILE";
+
+namespace scribe {
+
+esp_err_t readWholeFile(const std::string& path, std::string& out) {
+    out.clear();
+
+    FILE* f = fopen(path.c_str(), "rb");
+    if (!f) {
+        return (errno == ENOENT) ? ESP_ERR_NOT_FOUND : ESP_FAIL;
+    }
+
+    struct stat st;
+    if (fstat(fileno(f), &st) != 0) {
+        fclose(f);
+        return ESP_FAIL;
+    }
+
+    const size_t size = static_cast<size_t>(st.st_size);
+    out.resize(size);
+    const size_t read = (size > 0) ? fread(&out[0], 1, size, f) : 0;
+    fclose(f);
+
+    if (read != size) {
+        ESP_LOGE(TAG, "Read %u of %u bytes from %s", static_cast<unsigned>(read),
+                 static_cast<unsigned>(size), path.c_str());
+        out.clear();
+        return ESP_FAIL;
+    }
+    return ESP_OK;
+}
+
+bool pathExists(const std::string& path) {
+    struct stat st;
+    return stat(path.c_str(), &st) == 0;
+}
+
+esp_err_t moveFileOverwrite(const std::string& tmp_path, const std::string& final_path) {
+    struct stat st;
+    if (stat(tmp_path.c_str(), &st) != 0) {
+        return ESP_ERR_NOT_FOUND;
+    }
+
+    if (stat(final_path.c_str(), &st) != 0) {
+        // There is no old file. One rename puts the new file in place.
+        if (rename(tmp_path.c_str(), final_path.c_str()) != 0) {
+            ESP_LOGE(TAG, "Cannot rename %s to %s: errno %d", tmp_path.c_str(),
+                     final_path.c_str(), errno);
+            return ESP_FAIL;
+        }
+        return ESP_OK;
+    }
+
+    // The old file gets another name until the new file is in place.
+    const std::string old_path = final_path + ".old";
+    unlink(old_path.c_str());
+    if (rename(final_path.c_str(), old_path.c_str()) != 0) {
+        ESP_LOGE(TAG, "Cannot move %s to %s: errno %d", final_path.c_str(), old_path.c_str(),
+                 errno);
+        return ESP_FAIL;
+    }
+
+    if (rename(tmp_path.c_str(), final_path.c_str()) != 0) {
+        ESP_LOGE(TAG, "Cannot rename %s to %s: errno %d", tmp_path.c_str(), final_path.c_str(),
+                 errno);
+        // Put the old file back.
+        rename(old_path.c_str(), final_path.c_str());
+        return ESP_FAIL;
+    }
+
+    unlink(old_path.c_str());
+    return ESP_OK;
+}
+
+esp_err_t writeFileAtomically(const std::string& path, const char* data, size_t length) {
+    const std::string tmp_path = path + ".tmp";
+    FILE* f = fopen(tmp_path.c_str(), "wb");
+    if (!f) {
+        ESP_LOGE(TAG, "Cannot open %s: errno %d", tmp_path.c_str(), errno);
+        return ESP_FAIL;
+    }
+
+    esp_err_t ret = ESP_OK;
+    if (length > 0 && fwrite(data, 1, length, f) != length) {
+        ESP_LOGE(TAG, "Cannot write %u bytes to %s: errno %d", static_cast<unsigned>(length),
+                 tmp_path.c_str(), errno);
+        ret = ESP_FAIL;
+    }
+    if (ret == ESP_OK && fflush(f) != 0) {
+        ret = ESP_FAIL;
+    }
+    if (ret == ESP_OK && fsync(fileno(f)) != 0) {
+        ESP_LOGE(TAG, "fsync failed for %s: errno %d", tmp_path.c_str(), errno);
+        ret = ESP_FAIL;
+    }
+    const int close_ret = fclose(f);
+    if (ret == ESP_OK && close_ret != 0) {
+        ret = ESP_FAIL;
+    }
+
+    if (ret != ESP_OK) {
+        // A part of the new file is of no use. The old file is unchanged.
+        unlink(tmp_path.c_str());
+        return ret;
+    }
+
+    ret = moveFileOverwrite(tmp_path, path);
+    if (ret != ESP_OK) {
+        unlink(tmp_path.c_str());
+    }
+    return ret;
+}
+
+esp_err_t writeNewFile(const std::string& path, const char* data, size_t length) {
+    if (pathExists(path)) {
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    const std::string tmp_path = path + ".tmp";
+    FILE* f = fopen(tmp_path.c_str(), "wb");
+    if (!f) {
+        ESP_LOGE(TAG, "Cannot open %s: errno %d", tmp_path.c_str(), errno);
+        return ESP_FAIL;
+    }
+
+    esp_err_t ret = ESP_OK;
+    if (length > 0 && fwrite(data, 1, length, f) != length) {
+        ret = ESP_FAIL;
+    }
+    if (ret == ESP_OK && fflush(f) != 0) {
+        ret = ESP_FAIL;
+    }
+    if (ret == ESP_OK && fsync(fileno(f)) != 0) {
+        ret = ESP_FAIL;
+    }
+    const int close_ret = fclose(f);
+    if (ret == ESP_OK && close_ret != 0) {
+        ret = ESP_FAIL;
+    }
+
+    if (ret == ESP_OK && rename(tmp_path.c_str(), path.c_str()) != 0) {
+        ret = ESP_FAIL;
+    }
+    if (ret != ESP_OK) {
+        unlink(tmp_path.c_str());
+    }
+    return ret;
+}
+
+bool findNewFilePath(const std::string& base, const std::string& extension, std::string& out) {
+    for (int attempt = 1; attempt < 1000; attempt++) {
+        std::string path = base;
+        if (attempt > 1) {
+            path += "_" + std::to_string(attempt);
+        }
+        path += extension;
+        if (!pathExists(path)) {
+            out = path;
+            return true;
+        }
+    }
+    ESP_LOGE(TAG, "No free file name for %s", base.c_str());
+    return false;
+}
+
+esp_err_t copyFile(const std::string& from, const std::string& to) {
+    if (pathExists(to)) {
+        unlink(to.c_str());
+    }
+
+    const std::string tmp_path = to + ".tmp";
+    FILE* src = fopen(from.c_str(), "rb");
+    if (!src) {
+        return (errno == ENOENT) ? ESP_ERR_NOT_FOUND : ESP_FAIL;
+    }
+    FILE* dst = fopen(tmp_path.c_str(), "wb");
+    if (!dst) {
+        fclose(src);
+        return ESP_FAIL;
+    }
+
+    char buffer[4096];
+    esp_err_t ret = ESP_OK;
+    while (true) {
+        const size_t read = fread(buffer, 1, sizeof(buffer), src);
+        if (read > 0 && fwrite(buffer, 1, read, dst) != read) {
+            ESP_LOGE(TAG, "Cannot write %s: errno %d", tmp_path.c_str(), errno);
+            ret = ESP_FAIL;
+            break;
+        }
+        if (read < sizeof(buffer)) {
+            if (ferror(src)) {
+                ret = ESP_FAIL;
+            }
+            break;
+        }
+    }
+
+    if (ret == ESP_OK && fflush(dst) != 0) {
+        ret = ESP_FAIL;
+    }
+    if (ret == ESP_OK && fsync(fileno(dst)) != 0) {
+        ret = ESP_FAIL;
+    }
+    const int close_ret = fclose(dst);
+    if (ret == ESP_OK && close_ret != 0) {
+        ret = ESP_FAIL;
+    }
+    fclose(src);
+
+    if (ret == ESP_OK && rename(tmp_path.c_str(), to.c_str()) != 0) {
+        ret = ESP_FAIL;
+    }
+    if (ret != ESP_OK) {
+        unlink(tmp_path.c_str());
+    }
+    return ret;
+}
+
+bool filesAreEqual(const std::string& a, const std::string& b) {
+    FILE* fa = fopen(a.c_str(), "rb");
+    FILE* fb = fopen(b.c_str(), "rb");
+    if (!fa || !fb) {
+        if (fa) fclose(fa);
+        if (fb) fclose(fb);
+        return false;
+    }
+
+    char buf_a[4096];
+    char buf_b[4096];
+    bool equal = true;
+    while (equal) {
+        const size_t read_a = fread(buf_a, 1, sizeof(buf_a), fa);
+        const size_t read_b = fread(buf_b, 1, sizeof(buf_b), fb);
+        if (read_a != read_b || (read_a > 0 && memcmp(buf_a, buf_b, read_a) != 0)) {
+            equal = false;
+        } else if (read_a < sizeof(buf_a)) {
+            // End of both files
+            break;
+        }
+    }
+
+    fclose(fa);
+    fclose(fb);
+    return equal;
+}
+
+std::string snapshotText(const PieceTableSnapshot& table) {
+    if (!table.original_buffer || !table.add_buffer) {
+        return "";
+    }
+    const std::string& original = *table.original_buffer;
+    const std::string& add = *table.add_buffer;
+
+    std::string text;
+    text.reserve(table.total_length);
+    for (const auto& piece : table.pieces) {
+        const std::string& buffer = (piece.type == Piece::Type::ORIGINAL) ? original : add;
+        if (piece.start + piece.length > buffer.size()) {
+            ESP_LOGE(TAG, "A part of the snapshot is not in its buffer");
+            return "";
+        }
+        if (piece.length > 0) {
+            text.append(buffer.data() + piece.start, piece.length);
+        }
+    }
+    return text;
+}
+
+}  // namespace scribe

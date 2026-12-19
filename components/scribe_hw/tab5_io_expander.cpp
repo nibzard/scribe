@@ -1,6 +1,7 @@
 #include "tab5_io_expander.h"
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
+#include <mutex>
 
 namespace tab5 {
 
@@ -56,6 +57,7 @@ IOExpander& IOExpander::getInstance() {
 }
 
 esp_err_t IOExpander::init() {
+    std::lock_guard<std::mutex> lock(mutex_);
     if (initialized_) {
         return ESP_OK;
     }
@@ -103,11 +105,15 @@ esp_err_t IOExpander::writeRegisterArray(int index, const uint8_t* data, size_t 
 }
 
 esp_err_t IOExpander::updateOutput(int index, uint8_t mask, bool level) {
-    if (!initialized_) {
-        return ESP_ERR_INVALID_STATE;
-    }
     if (index < 0 || index > 1) {
         return ESP_ERR_INVALID_ARG;
+    }
+
+    // The cache is a copy of the output register. Two tasks that change different bits at
+    // the same time need one lock for the read, the change, and the write.
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (!initialized_) {
+        return ESP_ERR_INVALID_STATE;
     }
 
     uint8_t value = out_cache_[index];
@@ -129,6 +135,11 @@ esp_err_t IOExpander::readInput(int index, uint8_t* value) {
     if (!value) {
         return ESP_ERR_INVALID_ARG;
     }
+    if (index < 0 || index > 1) {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    std::lock_guard<std::mutex> lock(mutex_);
     I2CDevice& dev = (index == 0) ? io0_ : io1_;
     if (!dev.isInitialized()) {
         return ESP_ERR_INVALID_STATE;
@@ -187,9 +198,9 @@ esp_err_t IOExpander::setWifiAntennaExternal(bool external) {
     return updateOutput(0, kBitWifiAntennaSwitch, external);
 }
 
-bool IOExpander::isCharging() const {
+bool IOExpander::isCharging() {
     uint8_t input = 0;
-    if (const_cast<IOExpander*>(this)->readInput(1, &input) != ESP_OK) {
+    if (readInput(1, &input) != ESP_OK) {
         return false;
     }
     return (input & kBitChargeStatus) != 0;

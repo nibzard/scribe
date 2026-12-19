@@ -8,6 +8,10 @@ esp_err_t initUsbHidDevice();
 // Deinitialize TinyUSB HID device stack (allows re-init with different descriptors).
 esp_err_t deinitUsbHidDevice();
 
+// True between `initUsbHidDevice` and `deinitUsbHidDevice`. The USB drive mode uninstalls the
+// stack. Call `initUsbHidDevice` again before the next send.
+bool usbHidDeviceIsInstalled();
+
 // Send keyboard report via USB HID.
 // modifier: bitfield (CTRL=1, SHIFT=2, ALT=4, GUI=8)
 // keycode: up to 6 simultaneous keycodes (0 for none)

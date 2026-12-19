@@ -4,7 +4,8 @@
 #include <string>
 #include <functional>
 
-// Recovery screen - Shown when autosave.tmp or journal is found
+// Recovery screen - Shown when a complete saved text is on the card and the manuscript
+// does not have that text yet
 class ScreenRecovery {
 public:
     using RecoveryAction = std::function<void(bool restore)>;

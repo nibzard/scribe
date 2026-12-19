@@ -1,5 +1,6 @@
 #include "usb_hid_device.h"
 #include "sdkconfig.h"
+#include <atomic>
 #include <esp_log.h>
 
 #if defined(CONFIG_TINYUSB_HID_COUNT) && (CONFIG_TINYUSB_HID_COUNT > 0)
@@ -10,7 +11,8 @@
 
 static const char* TAG = "SCRIBE_USB_HID";
 
-static bool s_initialized = false;
+// The UI task and the storage task (USB drive mode) call the functions of this file
+static std::atomic<bool> s_initialized{false};
 
 #define TUSB_DESC_TOTAL_LEN (TUD_CONFIG_DESC_LEN + TUD_HID_DESC_LEN)
 
@@ -49,12 +51,23 @@ static const char* kHidStringDescriptor[] = {
     "Scribe HID Keyboard",
 };
 
-static const uint8_t kHidConfigurationDescriptor[] = {
+// The last value of the HID descriptor is the polling interval of the endpoint. Full-speed: the
+// interval in milliseconds. High-speed: the exponent of 125 microseconds, thus 4 gives 1 ms.
+// A high-speed interval of 10 gives 64 ms. The computer then takes at most 15 key reports in
+// one second.
+static const uint8_t kHidConfigFullSpeed[] = {
     // Configuration number, interface count, string index, total length, attributes, power in mA
     TUD_CONFIG_DESCRIPTOR(1, 1, 0, TUSB_DESC_TOTAL_LEN, TUSB_DESC_CONFIG_ATT_REMOTE_WAKEUP, 100),
     // Interface number, string index, boot protocol, report descriptor len, EP In address, size & polling interval
-    TUD_HID_DESCRIPTOR(0, 4, true, sizeof(kHidReportDescriptor), 0x81, 16, 10),
+    TUD_HID_DESCRIPTOR(0, 4, true, sizeof(kHidReportDescriptor), 0x81, 16, 8),
 };
+
+#if TUD_OPT_HIGH_SPEED
+static const uint8_t kHidConfigHighSpeed[] = {
+    TUD_CONFIG_DESCRIPTOR(1, 1, 0, TUSB_DESC_TOTAL_LEN, TUSB_DESC_CONFIG_ATT_REMOTE_WAKEUP, 100),
+    TUD_HID_DESCRIPTOR(0, 4, true, sizeof(kHidReportDescriptor), 0x81, 16, 4),
+};
+#endif
 
 extern "C" {
 
@@ -91,11 +104,11 @@ esp_err_t initUsbHidDevice() {
 
     tinyusb_config_t tusb_cfg = TINYUSB_DEFAULT_CONFIG();
     tusb_cfg.descriptor.device = &kHidDeviceDescriptor;
-    tusb_cfg.descriptor.full_speed_config = kHidConfigurationDescriptor;
+    tusb_cfg.descriptor.full_speed_config = kHidConfigFullSpeed;
     tusb_cfg.descriptor.string = kHidStringDescriptor;
     tusb_cfg.descriptor.string_count = sizeof(kHidStringDescriptor) / sizeof(kHidStringDescriptor[0]);
 #if TUD_OPT_HIGH_SPEED
-    tusb_cfg.descriptor.high_speed_config = kHidConfigurationDescriptor;
+    tusb_cfg.descriptor.high_speed_config = kHidConfigHighSpeed;
 #endif
 
     esp_err_t ret = tinyusb_driver_install(&tusb_cfg);
@@ -118,6 +131,10 @@ esp_err_t deinitUsbHidDevice() {
         return ESP_OK;
     }
     return ret;
+}
+
+bool usbHidDeviceIsInstalled() {
+    return s_initialized.load();
 }
 
 esp_err_t usbHidSendReport(uint8_t modifier, const uint8_t keycode[6]) {
@@ -153,5 +170,9 @@ esp_err_t deinitUsbHidDevice() {
 
 esp_err_t usbHidSendReport(uint8_t modifier, const uint8_t keycode[6]) {
     return ESP_ERR_NOT_SUPPORTED;
+}
+
+bool usbHidDeviceIsInstalled() {
+    return false;
 }
 #endif

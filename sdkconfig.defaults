@@ -1,9 +1,15 @@
 # Scribe Firmware - Default Configuration
 # Target: ESP32-P4
+#
+# This file holds the complete configuration of the device. A value in an existing
+# `sdkconfig` file wins over this file: delete `sdkconfig` when you change a value here.
 
+# Flash and partition table of the device (ESP32-P4 + M5Tab5).
+# `partitions.csv`: 12 MB for the application, 3 MB for data.
 CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
 CONFIG_ESPTOOLPY_FLASHSIZE="16MB"
-# Note: Partition table config is per-build (see sdkconfig.hardware / sdkconfig.wokwi)
+CONFIG_PARTITION_TABLE_CUSTOM=y
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
 
 # LVGL Configuration
 CONFIG_LV_FONT_MONTSERRAT_12=y
@@ -15,6 +21,9 @@ CONFIG_LV_FONT_MONTSERRAT_22=y
 CONFIG_LV_FONT_MONTSERRAT_24=y
 CONFIG_LV_FONT_MONTSERRAT_26=y
 CONFIG_LV_FONT_MONTSERRAT_28=y
+# The fonts with the characters that are not in ASCII (scribe_ui/theme/generated/*_latin.c)
+# have compressed bitmaps.
+CONFIG_LV_USE_FONT_COMPRESSED=y
 CONFIG_LV_USE_TINY_TTF=y
 CONFIG_LV_TINY_TTF_CACHE_GLYPH_CNT=256
 CONFIG_LV_TINY_TTF_CACHE_KERNING_CNT=256
@@ -63,4 +72,11 @@ CONFIG_TINYUSB_MSC_BUFSIZE=8192
 # FatFS
 CONFIG_FATFS_MAX_LFN=255
 CONFIG_FATFS_LFN_HEAP=y
+
+# TLS (Transport Layer Security)
+# The AI assistant and the GitHub backup check the certificate of the server with the
+# certificate bundle of ESP-IDF. An HTTPS request fails without the bundle.
+CONFIG_MBEDTLS_CERTIFICATE_BUNDLE=y
+CONFIG_MBEDTLS_CERTIFICATE_BUNDLE_DEFAULT_FULL=y
+
 CONFIG_ESP_MAIN_TASK_STACK_SIZE=8192

@@ -1,9 +1,12 @@
 #include "settings_store.h"
 #include "storage_manager.h"
+#include "file_utils.h"
 #include <cJSON.h>
 #include <esp_log.h>
+#include <cerrno>
+#include <cstdlib>
 #include <cstring>
-#include <errno.h>
+#include <unistd.h>
 
 static const char* TAG = "SCRIBE_SETTINGS_STORE";
 namespace {
@@ -16,6 +19,12 @@ constexpr int kMarginMin = 0;
 constexpr int kMarginMax = 2;
 constexpr int kBrightnessMin = 0;
 constexpr int kBrightnessMax = 100;
+// A number for each target of the backup, in settings.json
+constexpr int kBackupProviderRepository = 0;
+constexpr int kBackupProviderGist = 1;
+constexpr size_t kMaxBackupOwnerLength = 39;
+constexpr size_t kMaxBackupRepoLength = 100;
+constexpr size_t kMaxBackupBranchLength = 255;
 
 int normalizeAutosaveInterval(int value) {
     constexpr size_t kIntervalCount =
@@ -41,26 +50,26 @@ esp_err_t SettingsStore::init() {
 }
 
 esp_err_t SettingsStore::load(AppSettings& settings) {
-    FILE* f = fopen(SCRIBE_SETTINGS_JSON, "r");
-    if (!f) {
+    std::string content;
+    esp_err_t read_ret = scribe::readWholeFile(SCRIBE_SETTINGS_JSON, content);
+    if (read_ret == ESP_ERR_NOT_FOUND) {
         ESP_LOGW(TAG, "settings.json not found, creating defaults");
         settings = AppSettings();
         save(settings);
         return ESP_ERR_NOT_FOUND;
     }
-
-    fseek(f, 0, SEEK_END);
-    long size = ftell(f);
-    fseek(f, 0, SEEK_SET);
-
-    std::string content;
-    content.resize(size);
-    fread(&content[0], 1, size, f);
-    fclose(f);
+    if (read_ret != ESP_OK) {
+        ESP_LOGE(TAG, "Cannot read settings.json: %s", esp_err_to_name(read_ret));
+        settings = AppSettings();
+        return read_ret;
+    }
 
     cJSON* root = cJSON_Parse(content.c_str());
     if (!root) {
         ESP_LOGE(TAG, "Failed to parse settings.json, using defaults");
+        // Keep the damaged file. The user can look at it on a computer.
+        unlink(SCRIBE_SETTINGS_JSON ".bak");
+        rename(SCRIBE_SETTINGS_JSON, SCRIBE_SETTINGS_JSON ".bak");
         settings = AppSettings();
         return ESP_FAIL;
     }
@@ -182,6 +191,40 @@ esp_err_t SettingsStore::load(AppSettings& settings) {
         settings.backup_enabled = cJSON_IsTrue(backup);
     }
 
+    cJSON* backup_provider = cJSON_GetObjectItem(root, "backup_provider");
+    if (cJSON_IsNumber(backup_provider)) {
+        settings.backup_provider = backup_provider->valueint;
+    }
+    if (settings.backup_provider != kBackupProviderRepository &&
+        settings.backup_provider != kBackupProviderGist) {
+        settings.backup_provider = kBackupProviderRepository;
+    }
+
+    // A string of a wrong type or with a wrong length gets the default value.
+    cJSON* backup_owner = cJSON_GetObjectItem(root, "backup_repo_owner");
+    if (cJSON_IsString(backup_owner) && backup_owner->valuestring &&
+        strlen(backup_owner->valuestring) <= kMaxBackupOwnerLength) {
+        settings.backup_repo_owner = backup_owner->valuestring;
+    }
+    cJSON* backup_repo = cJSON_GetObjectItem(root, "backup_repo_name");
+    if (cJSON_IsString(backup_repo) && backup_repo->valuestring &&
+        strlen(backup_repo->valuestring) <= kMaxBackupRepoLength) {
+        settings.backup_repo_name = backup_repo->valuestring;
+    }
+    cJSON* backup_branch = cJSON_GetObjectItem(root, "backup_branch");
+    if (cJSON_IsString(backup_branch) && backup_branch->valuestring &&
+        strlen(backup_branch->valuestring) <= kMaxBackupBranchLength) {
+        settings.backup_branch = backup_branch->valuestring;
+    }
+    if (settings.backup_branch.empty()) {
+        settings.backup_branch = "main";
+    }
+    if (settings.backup_provider == kBackupProviderGist) {
+        // A Gist is not in a repository.
+        settings.backup_repo_owner.clear();
+        settings.backup_repo_name.clear();
+    }
+
     cJSON* autosave_interval = cJSON_GetObjectItem(root, "autosave_interval");
     if (cJSON_IsNumber(autosave_interval)) {
         settings.autosave_interval = autosave_interval->valueint;
@@ -199,10 +242,17 @@ esp_err_t SettingsStore::load(AppSettings& settings) {
 }
 
 esp_err_t SettingsStore::save(const AppSettings& settings) {
-    StorageManager::getInstance().ensureDirectories();
+    StorageManager& storage = StorageManager::getInstance();
+    if (!storage.isMounted() || storage.isSuspended()) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    esp_err_t dir_ret = storage.ensureDirectories();
+    if (dir_ret != ESP_OK) {
+        return dir_ret;
+    }
 
     cJSON* root = cJSON_CreateObject();
-    cJSON_AddNumberToObject(root, "version", 8);
+    cJSON_AddNumberToObject(root, "version", 9);
     const char* theme_id = settings.theme_id.empty() ? "dracula" : settings.theme_id.c_str();
     cJSON_AddStringToObject(root, "theme_id", theme_id);
     const char* editor_font = settings.editor_font_id.empty() ? "montserrat" : settings.editor_font_id.c_str();
@@ -217,6 +267,10 @@ esp_err_t SettingsStore::save(const AppSettings& settings) {
     cJSON_AddBoolToObject(root, "wifi_enabled", settings.wifi_enabled);
     cJSON_AddNumberToObject(root, "brightness", settings.brightness);
     cJSON_AddBoolToObject(root, "backup_enabled", settings.backup_enabled);
+    cJSON_AddNumberToObject(root, "backup_provider", settings.backup_provider);
+    cJSON_AddStringToObject(root, "backup_repo_owner", settings.backup_repo_owner.c_str());
+    cJSON_AddStringToObject(root, "backup_repo_name", settings.backup_repo_name.c_str());
+    cJSON_AddStringToObject(root, "backup_branch", settings.backup_branch.c_str());
     cJSON_AddNumberToObject(root, "autosave_interval", settings.autosave_interval);
 
     char* json_str = cJSON_Print(root);
@@ -225,17 +279,13 @@ esp_err_t SettingsStore::save(const AppSettings& settings) {
         return ESP_FAIL;
     }
 
-    FILE* f = fopen(SCRIBE_SETTINGS_JSON, "w");
-    if (!f) {
-        ESP_LOGE(TAG, "Failed to open settings.json for writing: %s", strerror(errno));
-        free(json_str);
-        return ESP_FAIL;
+    esp_err_t ret = scribe::writeFileAtomically(SCRIBE_SETTINGS_JSON, json_str, strlen(json_str));
+    free(json_str);
+    if (ret != ESP_OK) {
+        ESP_LOGE(TAG, "Cannot write settings.json: %s", esp_err_to_name(ret));
+        return ret;
     }
 
-    fwrite(json_str, 1, strlen(json_str), f);
-    fclose(f);
-    free(json_str);
-
-    ESP_LOGI(TAG, "Settings saved");
+    ESP_LOGD(TAG, "Settings saved");
     return ESP_OK;
 }

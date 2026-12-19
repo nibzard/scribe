@@ -1,9 +1,10 @@
 #pragma once
 
-#include <string>
-#include <vector>
+#include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <string>
+#include <vector>
 
 // Piece table editor for efficient edits and snapshots
 // Based on the piece table data structure used in VS Code, AbiWord, etc.
@@ -29,13 +30,17 @@ struct PieceTableSnapshot {
 
 class PieceTable {
 public:
+    // The piece list is rebuilt when it grows past this count. See maybeCompact().
+    static constexpr size_t kCompactThreshold = 256;
+
     PieceTable();
     ~PieceTable() = default;
 
     // Load initial document (sets original buffer)
     void load(const std::string& content);
 
-    // Insert text at position
+    // Insert text at position. Text that is added at the end of the document extends the last
+    // piece, so that typing does not add pieces.
     void insert(size_t pos, const std::string& text);
 
     // Delete range [start, end)
@@ -50,18 +55,21 @@ public:
     // Get document length
     size_t length() const { return total_length_; }
 
+    // Number of pieces
+    size_t pieceCount() const { return pieces_.size(); }
+
     // Get piece list (for snapshots)
     const std::vector<Piece>& getPieces() const { return pieces_; }
-
-    // Get buffer pointers (for snapshot serialization)
-    const std::string& getOriginalBuffer() const { return *original_buffer_; }
-    const std::string& getAddBuffer() const { return *add_buffer_; }
 
     // Snapshot for background serialization
     PieceTableSnapshot createSnapshot() const;
 
-    // Optimization: rebuild from current text (creates new single piece)
+    // Rebuild from the current text. The result is one piece.
     void compact();
+
+    // Compacts when the piece list has more than `max_pieces` pieces. Returns true when it
+    // compacted. Without a limit, each edit adds a piece, and edits become slower over time.
+    bool maybeCompact(size_t max_pieces = kCompactThreshold);
 
 private:
     // Original document buffer (immutable)

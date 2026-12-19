@@ -80,8 +80,9 @@ If no projects exist, the device auto-creates a new project named **Untitled** o
 - Project name
 - “Words today” + total word count
 - Battery indicator
-- Save state: `Saved ✓` or `Saving…`
-- Backup state (only if enabled): `Backup queued` / `Synced ✓`
+- Save state: `Saved` / `Saving…` / `Unsaved`
+- Backup state (only if enabled): `Backup: queued` / `Backup: syncing…` / `Backup: synced ✓` / `Backup: failed` / `Backup: conflict`
+- AI state: `AI: off` / `AI: on`
 
 **Invocation:**
 - Hold **Space** for 1 second (recommended)
@@ -92,7 +93,7 @@ Press **Esc** to open a centered menu (keyboard navigable).
 
 Menu items (top to bottom):
 1. Resume writing
-2. Switch project
+2. Projects (switch project)
 3. New project
 4. Find
 5. Export
@@ -109,7 +110,8 @@ Menu items (top to bottom):
 Actions:
 - Enter: open
 - Ctrl+N: new project
-- Delete: archive (moves to `/Archive`, never hard-deletes without confirmation)
+- Delete, or Ctrl+D / Cmd+D: archive. A dialog shows the name of the project. Enter confirms, and Esc cancels. The firmware moves the project to `/Archive`. It never deletes a project.
+- The firmware has no screen for a restore. To restore a project, copy its folder from `/Archive` to `/Projects` in USB drive mode. The device adds it to the library.
 
 ### 2.4 Find (simple, fast)
 - Minimal bar at bottom: `Find: ________`
@@ -129,13 +131,30 @@ Two export paths:
 
 Export screen always includes: “Nothing leaves your device unless you choose.”
 
+**Send to Computer rules:**
+- The device saves the document before it sends.
+- The computer must use the US keyboard layout.
+- Esc stops the sending. The device reports how many characters it sent.
+- A character with no key on a USB keyboard is not sent. The device reports the count at the end.
+
 ### 2.6 Settings (minimal)
-- Theme: Light / Dark
+The rows of the Settings screen, in order:
+- Theme: Light / Dark / Scribe Light / Scribe Dark / Dracula / Catppuccin Latte / Catppuccin Mocha / Solarized Light / Solarized Dark
+- Orientation: Auto (IMU, Inertial Measurement Unit) / Landscape / Portrait / Landscape (inverted) / Portrait (inverted)
 - Font size: Small / Medium / Large
-- Keyboard layout: US / UK / DE / FR / … (start with US only if needed; add later)
+- UI scale (percent)
+- Writing font: Montserrat / DejaVu Sans / Ubuntu. Each font shows the accented letters of the
+  languages that use the Latin alphabet.
+- Margins: Small / Medium / Large
+- Typewriter mode: Centered / Normal
+- Autosave interval: 1 / 2 / 3 / 5 / 10 / 15 / 30 / 60 minutes
+- Keyboard layout: US / UK / DE / FR / HR. A key types the character of the selected layout, with Caps Lock, dead keys, and AltGr (right Alt). A held key repeats after 0.5 s, then every 35 ms. Ctrl, Cmd, or Alt (without AltGr) turns a key into a shortcut; the key types no character.
 - Auto-sleep: Off / 5 min / 15 min / 30 min
+- Brightness. Also Ctrl+Shift+↑ and Ctrl+Shift+↓.
 - Advanced (collapsed):
-  - Wi‑Fi (on/off)
+  - Wi‑Fi (on/off, scan, password)
+  - Storage (status, format as FAT32)
+  - USB storage (the computer reads and writes the SD card)
   - Cloud backup (GitHub/Gist) setup
   - AI assistance setup
   - Diagnostics / logs export
@@ -148,18 +167,23 @@ Single screen with:
 - “How to export” (Send to Computer)
 
 ### 2.8 Recovery (only if needed)
-If recovery journal exists on boot:
-- “We recovered unsaved text from the last session.”
+A save writes the new text to a temporary file before it replaces `manuscript.md`. When the power fails after the new file is complete, the file stays on the card as `autosave.new`.
+
+On boot, and when a project opens, the firmware puts the files of a save that did not end in a known state. When a complete new text differs from the manuscript, the recovery screen shows:
+- Title: **Recovered text found**
+- **We recovered unsaved text from your last session.**
 - Actions:
-  - Restore recovered version
-  - Keep current version
-  - View differences (optional later)
+  - **Restore**: the recovered text becomes the manuscript. The manuscript that was on the card moves to `snapshots/manuscript.md.before_recovery`.
+  - **Keep current**: the manuscript stays. The recovered text moves to `snapshots/manuscript.md.recovered`.
+
+The recovery never offers a cut-off file (`autosave.tmp`). The firmware deletes that file.
 
 ---
 
-## 3. Exact on-screen copy (microcopy)
-This section defines **exact strings** for MVP. Use these as the source of truth.
-Implementation recommendation: store as `assets/strings/en.json` keyed by ID.
+## 3. Exact on-screen copy
+This section defines **exact strings** for MVP. The file `assets/strings/en.json` holds the complete list, and the firmware shows the text of that file. When the text here differs from the file, the file wins. Correct this section.
+A user can replace the file on the card (`/sdcard/Scribe/strings/en.json`).
+`{name}` is a value that the firmware puts in the text.
 
 ### 3.1 Boot + first run
 - `app.name` → **Scribe**
@@ -168,8 +192,10 @@ Implementation recommendation: store as `assets/strings/en.json` keyed by ID.
 - `first_run.dismiss` → **Press Enter to continue**
 
 ### 3.2 HUD
-- `hud.saved` → **Saved ✓**
+The HUD (heads-up display) shows for a short time: F1 or a hold of Space.
+- `hud.saved` → **Saved**
 - `hud.saving` → **Saving…**
+- `hud.unsaved` → **Unsaved**
 - `hud.project` → **Project**
 - `hud.words_today` → **Today**
 - `hud.words_total` → **Total**
@@ -178,13 +204,16 @@ Implementation recommendation: store as `assets/strings/en.json` keyed by ID.
 - `hud.backup_queued` → **Backup: queued**
 - `hud.backup_syncing` → **Backup: syncing…**
 - `hud.backup_synced` → **Backup: synced ✓**
+- `hud.backup_failed` → **Backup: failed**
+- `hud.backup_conflict` → **Backup: conflict**
 - `hud.ai_off` → **AI: off**
 - `hud.ai_on` → **AI: on**
 
 ### 3.3 Esc menu
+The items are in the order of the menu.
 - `menu.title` → **Menu**
 - `menu.resume` → **Resume writing**
-- `menu.switch_project` → **Switch project**
+- `menu.switch_project` → **Projects**
 - `menu.new_project` → **New project**
 - `menu.find` → **Find**
 - `menu.export` → **Export**
@@ -203,9 +232,14 @@ Implementation recommendation: store as `assets/strings/en.json` keyed by ID.
 - `new_project.error_exists` → **That name already exists. Try a different name.**
 
 ### 3.5 Switch project
-- `switch_project.title` → **Switch project**
-- `switch_project.search_hint` → **Type to search…**
+The screen has the name “Projects”.
+- `switch_project.title` → **Projects**
+- `switch_project.search_hint` → **Search projects...**
 - `switch_project.empty` → **No projects yet. Press Ctrl+N to create one.**
+- `switch_project.no_results` → **No matches.**
+- `switch_project.archive_title` → **Archive project?**
+- `switch_project.archive_body` → **Archive "{name}"?<br><br>The project will be moved to Archive and can be restored later.**
+- `switch_project.archive_hint` → **Enter: Archive  |  Esc: Cancel**
 
 ### 3.6 Find
 - `find.label` → **Find**
@@ -217,6 +251,7 @@ Implementation recommendation: store as `assets/strings/en.json` keyed by ID.
 - `find.close` → **Close (Esc)**
 
 ### 3.7 Export
+**Send to Computer:** the computer must use the US keyboard layout. The device does not send a character that has no key on a USB (Universal Serial Bus) keyboard, and it reports the count at the end.
 - `export.title` → **Export**
 - `export.send_to_computer` → **Send to Computer**
 - `export.to_sd_txt` → **Export to SD (.txt)**
@@ -225,29 +260,69 @@ Implementation recommendation: store as `assets/strings/en.json` keyed by ID.
 - `export.done` → **Export complete ✓**
 - `export.failed` → **Export failed. Try again.**
 - `export.send_instructions_title` → **Send to Computer**
-- `export.send_instructions_body` → **Open any app on your computer and place the cursor where you want the text. Then press Enter.**
+- `export.send_instructions_body` → **Open any app on your computer and place the cursor where you want the text. The computer must use the US keyboard layout. Then press Enter.**
 - `export.send_confirm` → **Press Enter to start**
 - `export.send_cancel` → **Press Esc to cancel**
-- `export.send_running` → **Sending… Press Esc to stop.**
+- `export.send_running` → **Sending…**
+- `export.send_progress` → **Sending… {percent}%**
+- `export.send_stop` → **Stop**
+- `export.send_stopped` → **Stopped. {sent} of {total} characters were sent.**
 - `export.send_done` → **Done ✓**
+- `export.send_empty` → **Nothing to send. The document is empty.**
+- `export.send_unavailable` → **Send to Computer needs a USB connection to the computer.**
+- `export.send_no_host` → **The computer does not see the device. Connect the USB cable, wait, then try again.**
+- `export.send_done_partial` → **Done. {count} characters have no key on a USB keyboard and were not sent.**
+- `export.privacy` → **Nothing leaves your device unless you choose.**
 
 ### 3.8 Settings
+The rows of the Settings screen, in order: Theme, Orientation, Font size, UI scale, Writing font, Margins, Typewriter mode, Autosave interval, Keyboard layout, Auto-sleep, Brightness, Advanced, Back.
+Advanced has: Wi‑Fi, Storage, USB storage, Cloud backup, AI assistance, Diagnostics, Back.
 - `settings.title` → **Settings**
 - `settings.theme` → **Theme**
 - `settings.theme_light` → **Light**
 - `settings.theme_dark` → **Dark**
+- `settings.theme_scribe_light` → **Scribe Light**
+- `settings.theme_scribe_dark` → **Scribe Dark**
+- `settings.theme_dracula` → **Dracula**
+- `settings.theme_catppuccin_latte` → **Catppuccin Latte**
+- `settings.theme_catppuccin_mocha` → **Catppuccin Mocha**
+- `settings.theme_solarized_light` → **Solarized Light**
+- `settings.theme_solarized_dark` → **Solarized Dark**
+- `settings.orientation` → **Orientation**
+- `settings.orientation_auto` → **Auto (IMU)**
+- `settings.orientation_landscape` → **Landscape**
+- `settings.orientation_portrait` → **Portrait**
+- `settings.orientation_landscape_inverted` → **Landscape (inverted)**
+- `settings.orientation_portrait_inverted` → **Portrait (inverted)**
+- `settings.orientation_restart` → **Restarting to apply orientation…**
 - `settings.font_size` → **Font size**
+- `settings.margin` → **Margins**
+- `settings.margin_small` → **Small**
+- `settings.margin_medium` → **Medium**
+- `settings.margin_large` → **Large**
+- `settings.typewriter_mode` → **Typewriter mode**
+- `settings.typewriter_centered` → **Centered**
+- `settings.typewriter_normal` → **Normal**
+- `settings.ui_scale` → **UI scale**
+- `settings.editor_font` → **Writing font**
+- `settings.font_montserrat` → **Montserrat**
+- `settings.font_dejavu` → **DejaVu Sans**
+- `settings.font_ubuntu` → **Ubuntu**
 - `settings.font_small` → **Small**
 - `settings.font_medium` → **Medium**
 - `settings.font_large` → **Large**
 - `settings.keyboard_layout` → **Keyboard layout**
 - `settings.auto_sleep` → **Auto-sleep**
+- `settings.autosave_interval` → **Autosave interval**
+- `settings.brightness` → **Brightness**
 - `settings.auto_sleep_off` → **Off**
 - `settings.auto_sleep_5` → **5 minutes**
 - `settings.auto_sleep_15` → **15 minutes**
 - `settings.auto_sleep_30` → **30 minutes**
 - `settings.advanced` → **Advanced**
-- `settings.wifi` → **Wi‑Fi**
+- `settings.storage` → **Storage**
+- `settings.usb_storage` → **USB storage**
+- `settings.wifi` → **Wi-Fi**
 - `settings.wifi_on` → **On**
 - `settings.wifi_off` → **Off**
 - `settings.backup` → **Cloud backup**
@@ -258,33 +333,81 @@ Implementation recommendation: store as `assets/strings/en.json` keyed by ID.
 ### 3.9 Backup setup (Advanced)
 (Shown only when user enters setup. Keep calm and explicit.)
 
+**Screen:** the state of the backup, the target, the time of the last sync, the row of the token, the two rows of the targets, then the buttons.
 - `backup.title` → **Cloud backup**
-- `backup.off_desc` → **Your writing is always saved locally. Cloud backup is optional.**
-- `backup.choose` → **Choose a backup**
+- `backup.token` → **GitHub token**
+- `backup.token_set` → **Token set**
+- `backup.token_not_set` → **No token**
+- `backup.token_scopes` → **The device stores the token only on this device. A classic token needs the scope repo for a repository, or gist for a Gist.**
+- `backup.token_placeholder` → **ghp_xxxxxxxxxxxxxxxxxxxx**
+- `backup.token_invalid` → **The token is not valid. A token has 20 to 256 letters, numbers, and underscores.**
+- `backup.token_error_storage` → **The device cannot store the token.**
+- `backup.token_saved_toast` → **Token saved.**
 - `backup.github` → **GitHub repository**
 - `backup.gist` → **GitHub Gist**
-- `backup.token_prompt` → **Paste your GitHub token**
-- `backup.token_hint` → **We store your token only on this device.**
-- `backup.token_saved` → **Token saved ✓**
-- `backup.token_invalid` → **Token looks invalid. Please try again.**
-- `backup.sync_now` → **Sync now**
+- `backup.target` → **Target: {info}**
+- `backup.target_gist` → **Target: secret Gist**
+- `backup.target_missing` → **Target: not set**
+- `backup.state_off` → **Cloud backup is off.**
+- `backup.state_no_token` → **The backup is not set. Enter a GitHub token to begin.**
+- `backup.state_no_target` → **The token is set. Choose a target for the backup.**
+- `backup.state_ready` → **Backup is on.**
+- `backup.state_queued` → **Backup queued. The device sends it in a moment.**
+- `backup.state_queued_offline` → **Backup queued. The device sends it when it is online.**
+- `backup.state_syncing` → **Syncing…**
+- `backup.state_failed_auth` → **GitHub does not accept the token. Enter a new token.**
+- `backup.state_failed_not_found` → **GitHub cannot find the repository or the branch. Check the target.**
+- `backup.state_failed_large` → **The document is too large for a backup. The limit is 1 MB.**
+- `backup.state_failed_limited` → **GitHub limits the requests. The device tries again later.**
+- `backup.state_failed_other` → **Sync failed. The device tries again later.**
+- `backup.state_conflict` → **The file changed on GitHub. The device saved its copy as a second file.**
 - `backup.last_synced` → **Last synced: {time}**
 - `backup.sync_success` → **Synced ✓**
-- `backup.sync_failed` → **Sync failed. We’ll try again when online.**
+- `backup.sync_now` → **Sync now**
+- `backup.queued_toast` → **Backup queued.**
+- `backup.up_to_date` → **Everything is backed up.**
+- `backup.not_configured_toast` → **The backup is not complete. Enter a token and choose a target.**
+- `backup.configured_toast` → **Backup is on.**
+- `backup.enable` → **Enable backup**
 - `backup.disable` → **Disable backup**
-- `backup.disable_confirm` → **Disable cloud backup?**
+- `backup.disable_confirm` → **Disable cloud backup? The device keeps the token and the target.**
 - `backup.disable_yes` → **Disable**
 - `backup.disable_no` → **Cancel**
+- `backup.repo_title` → **GitHub repository**
+- `backup.repo_owner` → **Owner**
+- `backup.repo_name` → **Repository**
+- `backup.repo_branch` → **Branch**
+- `backup.repo_owner_placeholder` → **username**
+- `backup.repo_name_placeholder` → **my-writing-backup**
+- `backup.repo_branch_placeholder` → **main**
+- `backup.repo_error_owner` → **The owner name has letters, numbers, and hyphens only.**
+- `backup.repo_error_name` → **The repository name has letters, numbers, hyphens, underscores, and dots only.**
+- `backup.repo_error_branch` → **The branch name is not valid. For example: main, or drafts/first-draft.**
+**Rules:**
+1. The row of the token comes first. The user enters the token, then selects a target.
+2. The switch “Enable backup” shows only when the device has a token and a target. “Sync now” shows only when the backup is on.
+3. The field of the token hides the token.
+4. “Disable backup” keeps the token and the target.
+5. One target serves all projects. The target is a global setting in `settings.json`.
 
 ### 3.10 AI setup + Magic Bar (Advanced / opt-in)
+**Flow:** Cmd+P / Win+P opens the prompt. Enter sends, and Esc cancels. The answer shows in the Magic Bar as a preview. Enter inserts the suggestion, and Esc discards it.
+The request sends the prompt, the selected text (or the line at the cursor), and the full page to the AI (artificial intelligence) service.
 - `ai.title` → **AI assistance**
-- `ai.off_desc` → **AI is optional. When you use it, selected text is sent to an AI service to generate suggestions.**
+- `ai.off_desc` → **AI is optional. When you use it, your prompt, selected text, and the full page are sent to an AI service to generate suggestions.**
 - `ai.enable` → **Enable AI**
 - `ai.disable` → **Disable AI**
 - `ai.key_prompt` → **Paste your API key**
 - `ai.key_hint` → **Stored only on this device.**
+- `ai.key_placeholder` → **sk-...**
 - `ai.key_saved` → **Key saved ✓**
 - `ai.key_invalid` → **Key looks invalid. Please try again.**
+- `ai.status_enabled` → **AI enabled**
+- `ai.status_disabled` → **AI is off**
+- `ai.prompt_title` → **Ask AI**
+- `ai.prompt_placeholder` → **Ask AI to rewrite, continue, or summarize...**
+- `ai.prompt_hint` → **Enter to send | Esc to cancel**
+- `ai.prompt_empty` → **Type a prompt first.**
 - `ai.magic_bar_placeholder` → **Ask AI to rewrite, continue, or summarize…**
 - `ai.generating` → **Thinking…**
 - `ai.preview_title` → **Suggestion**
@@ -292,8 +415,16 @@ Implementation recommendation: store as `assets/strings/en.json` keyed by ID.
 - `ai.reject` → **Discard (Esc)**
 - `ai.offline` → **AI is unavailable offline.**
 - `ai.error` → **AI request failed. Try again later.**
+- `ai.status_idle` → **Press Enter to generate suggestion**
+- `ai.status_ready` → **Suggestion ready - Insert or Discard**
+- `ai.disabled_hint` → **AI is off. Add an API key in Settings to turn it on.**
+- `ai.error_auth` → **The AI service does not accept the key. Check the key in Settings.**
+- `ai.error_busy` → **The AI service is busy. Try again in a moment.**
+- `ai.error_storage` → **The device cannot store the key. Try again.**
+- `ai.state_not_stored` → **The device cannot store this setting. It is different after a restart.**
 
 ### 3.11 Storage + recovery
+The recovery offers only a complete file (`autosave.new`). It never offers a file that a failure cut off (`autosave.tmp`).
 - `storage.sd_missing_title` → **No storage found**
 - `storage.sd_missing_body` → **Insert a microSD card to save your writing.**
 - `storage.sd_missing_action` → **Press Enter to retry**
@@ -302,7 +433,31 @@ Implementation recommendation: store as `assets/strings/en.json` keyed by ID.
 - `storage.recovery_restore` → **Restore**
 - `storage.recovery_keep` → **Keep current**
 - `storage.recovery_done` → **Recovered ✓**
-- `storage.write_error` → **Couldn’t save to storage. Your draft is still in memory.**
+- `storage.write_error` → **Couldn't save to storage. Your draft is still in memory.**
+- `storage.read_error` → **Couldn't read the file from the SD card. Nothing was changed.**
+- `storage.project_missing` → **This project is not on the SD card.**
+- `storage.manuscript_missing` → **The manuscript is not on the SD card. The project is empty until the next save.**
+- `storage.no_project` → **No project is open. Your text is in the memory only; it is not saved.**
+- `storage.title` → **Storage**
+- `storage.status_ready` → **SD card ready**
+- `storage.status_unavailable` → **SD card not usable**
+- `storage.requires_fat32` → **Card must be formatted as FAT32.**
+- `storage.free_space_fmt` → **Free space: %lu MB**
+- `storage.format` → **Format SD (FAT32)**
+- `storage.format_title` → **Format SD card?**
+- `storage.format_step1` → **This will erase everything on the card. If you have important files, remove the card and back it up first.**
+- `storage.format_step2` → **Final check: press Enter to format the SD card now. Esc cancels.**
+- `storage.format_hint` → **Enter to continue | Esc to cancel**
+- `storage.formatting` → **Formatting SD card…**
+- `storage.formatting_detail` → **Do not remove the card.**
+- `storage.verify` → **Verifying card…**
+- `storage.verify_detail` → **Checking write access.**
+- `storage.format_ready_detail` → **Storage verified. You can save now.**
+- `storage.format_start_failed` → **Couldn't start format.**
+- `storage.format_done` → **SD card formatted ✓**
+- `storage.format_failed` → **SD format failed**
+- `storage.mounting` → **Reading SD card…**
+- `storage.loose_text_blocked` → **The text in the editor has no project, and this project has its own text. Use New Project for the text in the editor.**
 
 ### 3.12 Power + battery
 - `power.low_battery` → **Low battery. Please charge soon.**
@@ -310,6 +465,75 @@ Implementation recommendation: store as `assets/strings/en.json` keyed by ID.
 - `power.off_confirm` → **Power off now?**
 - `power.off_yes` → **Power off**
 - `power.off_no` → **Cancel**
+- `power.unsaved_warning` → **The file is not saved. Repeat the command to continue without the save.**
+
+### 3.13 Wi‑Fi
+- `wifi.status_disconnected` → **Not connected**
+- `wifi.status_connected` → **Connected to {ssid}**
+- `wifi.status_off` → **Wi-Fi is off**
+- `wifi.scan` → **Scan**
+- `wifi.scanning` → **Scanning...**
+- `wifi.no_networks` → **No networks found**
+- `wifi.list_off` → **Wi-Fi is off. Turn it on to scan.**
+- `wifi.connecting` → **Connecting to {ssid}...**
+- `wifi.password_title` → **Password for {ssid}**
+- `wifi.password_hint` → **Enter to connect | Esc to cancel**
+- `wifi.password_empty` → **(enter password)**
+- `wifi.net_secure` → **(password)**
+- `wifi.net_open` → **(open)**
+- `wifi.scan_busy` → **A scan or a connection is in progress. Try again in a moment.**
+- `wifi.scan_failed` → **The scan for networks did not start. Try again.**
+- `wifi.connect_failed` → **The device cannot connect to {ssid}. Check the password and the network.**
+- `wifi.password_invalid` → **The password must have 8 to 63 characters.**
+- `wifi.unavailable` → **Wi-Fi cannot start. Check the Wi-Fi module.**
+
+### 3.14 USB storage
+USB drive mode shares the SD (Secure Digital) card with a computer. The device reads the keys from `.env` when the drive mode ends. When each key of the file is on the device, the device asks whether it must delete the file. Section “Secrets handling” has the rule.
+- `usb_storage.title` → **USB storage**
+- `usb_storage.body` → **Share the SD card with your computer. Keep Scribe open while you copy files.<br><br>To import keys, place a .env file in /Scribe on the SD card.**
+- `usb_storage.status_connected` → **Connected to computer**
+- `usb_storage.status_disconnected` → **Waiting for USB connection**
+- `usb_storage.hint` → **Press Esc to return**
+- `usb_storage.env_imported` → **Imported keys from .env. Delete the file to keep the keys private.**
+- `usb_storage.env_partly` → **Some keys from .env are imported. One key is not valid.**
+- `usb_storage.env_none` → **No .env found**
+- `usb_storage.env_empty` → **No supported keys in .env**
+- `usb_storage.env_invalid` → **No key from .env is valid. Correct the file.**
+- `usb_storage.env_error` → **Couldn't read .env**
+- `usb_storage.env_delete_question` → **Delete .env from the card? The keys are on the device. The file shows them in plain text.**
+- `usb_storage.env_delete_keep` → **Keep the file**
+- `usb_storage.env_delete_confirm` → **Delete**
+- `usb_storage.env_deleted` → **The .env file is deleted.**
+- `usb_storage.env_delete_failed` → **Could not delete .env. Delete it on your computer.**
+
+### 3.15 Diagnostics
+The Diagnostics screen writes a text report to `/sdcard/Scribe/Logs/`. The report has no token and no key.
+- `diagnostics.title` → **Diagnostics**
+- `diagnostics.instruction` → **Press Enter to export logs | Esc to close**
+- `diagnostics.export` → **Export logs**
+- `diagnostics.export_done` → **Logs exported ✓**
+- `diagnostics.export_failed` → **Export failed. Try again.**
+
+### 3.16 Help
+- `help.title` → **Help**
+- `help.how_to_write_title` → **How to write**
+- `help.how_to_write_body` → **Start typing. The screen is your page.**
+- `help.shortcuts_title` → **Shortcuts**
+- `help.shortcuts_body` → **Esc - Menu<br>F1 / Hold Space - Status<br>Ctrl+S - Save<br>Ctrl+F - Find<br>Ctrl+E - Export<br>Ctrl+N - New project<br>Ctrl+O - Projects<br>Ctrl+M - Toggle mode<br>Ctrl+Shift+Up/Down - Brightness<br>Cmd+P / Win+P - AI prompt<br>Ctrl+Q - Power off<br>Ctrl+Z / Ctrl+Shift+Z - Undo/Redo<br>Ctrl+Y - Redo<br>Ctrl+C/X/V - Copy/Cut/Paste**
+- `help.saving_title` → **How saving works**
+- `help.saving_body` → **Your work is saved automatically. Press Ctrl+S to save manually and create snapshots.**
+- `help.export_title` → **How to export**
+- `help.export_body` → **Use Send to Computer to type your draft into any app on your computer. Or export to SD card.**
+- `help.close` → **Press Esc to close**
+
+### 3.17 Common words and editor messages
+- `common.back` → **Back**
+- `common.cancel` → **Cancel**
+- `common.save` → **Save**
+- `common.on` → **On**
+- `common.off` → **Off**
+- `project.untitled` → **Untitled**
+- `editor.clipboard_too_large` → **The selection is too large to copy.**
 
 ---
 
@@ -327,6 +551,7 @@ Implementation recommendation: store as `assets/strings/en.json` keyed by ID.
 | **Ctrl+E** | Export |
 | **Ctrl+,** | Settings |
 | **Ctrl+Q** | Power off (shows confirmation) |
+| **Ctrl+Shift+↑ / Ctrl+Shift+↓** | Brightness up / down |
 
 ### 4.2 Editor — Draft Mode (default)
 | Keys | Action |
@@ -339,11 +564,14 @@ Implementation recommendation: store as `assets/strings/en.json` keyed by ID.
 | **Page Up / Page Down** | Scroll by page |
 | **Backspace / Delete** | Delete char |
 | **Ctrl+Backspace / Ctrl+Delete** | Delete word |
-| **Ctrl+Z / Ctrl+Y** | Undo / redo |
+| **Ctrl+Z / Ctrl+Shift+Z** | Undo / redo |
+| **Ctrl+Y** | Redo |
+| **Ctrl+A** | Select all |
+| **Ctrl+C / Ctrl+X / Ctrl+V** | Copy / cut / paste (internal clipboard, shared by all projects) |
 | **Ctrl+F** | Find |
-| **Ctrl+S** | “Save now” reassurance (forces snapshot + HUD flash “Saved ✓”) |
+| **Ctrl+S** | “Save now” reassurance. The device saves at once. It makes a snapshot when the document changed since the last snapshot |
 | **Ctrl+M** | Toggle Draft / Revise |
-| **Cmd+P / Win+P** | AI prompt (only if AI enabled; otherwise shows “AI is off” toast) |
+| **Cmd+P / Win+P** | AI prompt (only if AI is enabled; otherwise a toast tells how to turn AI on) |
 
 ### 4.3 Editor — Revise Mode
 Everything in Draft Mode, plus:
@@ -353,6 +581,8 @@ Everything in Draft Mode, plus:
 | **Ctrl+G** | Go to heading/chapter (optional MVP2+) |
 | **Alt+↑ / Alt+↓** | Jump between headings (optional MVP2+) |
 
+**Status in 0.2:** `Ctrl+M` changes a flag in the editor. No code reads the flag, so Revise Mode has no extra key and no other behavior today.
+
 ### 4.4 Send to Computer (export mode)
 | Keys | Action |
 |---|---|
@@ -361,30 +591,36 @@ Everything in Draft Mode, plus:
 
 **Note:** While sending, keystrokes from the physical keyboard should not edit the document to avoid accidental changes.
 
+**More rules:**
+- The device saves the document before it starts.
+- The computer must use the US keyboard layout.
+- The device sends 80 characters per second at most.
+- The device types an ASCII character for a curly quotation mark, a long dash, and an ellipsis. It does not send a character that has no key, and it reports the count at the end.
+
 ---
 
 ## 5. Data model and storage
 ### 5.1 Storage layout on microSD
-All app data lives under `/Scribe/`.
+All app data lives under `/sdcard/Scribe/` on the microSD card.
 
 ```
-/Scribe/
-  library.json
-  settings.json
-  Projects/
-    <project_id>/
-      project.json
-      manuscript.md
-      autosave.tmp
-      journal/
-        2026-01-12T10-11-02Z.rec
-      snapshots/
-        manuscript.md.~1
-        manuscript.md.~2
-  Archive/
-    <project_id>/...
-  Logs/
-    scribe.log
+/sdcard/Scribe/
+  library.json          # Project list, last_open_project_id
+  settings.json         # Theme, fonts, autosave interval, Wi-Fi, AI, backup target
+  .env                  # Optional. The user puts keys and tokens here. USB drive mode imports it.
+  Projects/{id}/
+    project.json        # Name, time of creation, time of the last save
+    manuscript.md       # The document
+    snapshots/          # manuscript.md.~1 ... ~3, and the files of a recovery
+  Archive/{id}/...      # Archived projects
+  Logs/                 # Diagnostics report, state_{id}.json (cursor position)
+  Exports/              # Exported documents
+  strings/en.json       # Optional override of the UI strings
+
+Temporary files of a save, in the folder of the project:
+  autosave.tmp          # A write that is not complete. The firmware deletes it.
+  autosave.new          # A complete new text that did not replace the manuscript
+  manuscript.md.old     # The old manuscript, only while the new file comes in place
 ```
 
 ### 5.2 `library.json`
@@ -428,26 +664,37 @@ Per-project metadata.
 }
 ```
 
+The firmware writes the `backup` object and `last_synced_utc`, but no code reads them. The switch and the target of the backup are global settings in `settings.json`: `backup_enabled`, `backup_provider`, `backup_repo_owner`, `backup_repo_name`, `backup_branch`. The number of the Gist of a project is in NVS (non-volatile storage), namespace `scribe_backup`.
+
 ### 5.4 Document format
 - UTF‑8 plain text
 - Default extension: `.md`
 - No formatting UI; Markdown is optional “quiet support” for headings.
 
-### 5.5 Autosave + journaling
+### 5.5 Autosave, snapshots, and recovery
 Autosave must never corrupt the main file.
 
-**Autosave algorithm:**
-1. Write to `autosave.tmp` (full serialized document)
-2. `fsync`
-3. Atomic rename `autosave.tmp` → `manuscript.md`
-4. Rotate snapshots (`.~1`, `.~2`, `.~3`) on manual Save or on significant milestones (e.g., +500 words)
+**Autosave algorithm (implemented):**
+1. The UI task makes a snapshot of the piece list (`EditorCore::createSnapshot()`) and puts a `StorageRequest` in `g_storage_queue`. The UI task does no work on the card.
+2. The storage task writes the full document to `autosave.tmp`, then calls `fsync`. When the write fails, the task deletes the file. The old manuscript does not change.
+3. The complete file gets the name `autosave.new`. A recovery then knows that the file is complete.
+4. The old manuscript gets the name `manuscript.md.old`, `autosave.new` becomes `manuscript.md`, and the `.old` file is deleted. FAT cannot rename over an existing file.
 
-**Recovery journal (optional but recommended):**
-- Append-only record of edit operations (insert/delete with offsets)
-- Written frequently (e.g., every 1–2 seconds while typing)
-- On crash, replay onto last saved `manuscript.md`
+**When the device saves:**
+- After the autosave interval (1 to 60 minutes) with no edit.
+- Before a command that needs the text on the card: switch project, new project, archive of a project, export to the SD card, Send to Computer, USB drive mode, sleep, power off. The command waits for the save. When the save fails, the message “{unsaved_warning}” asks the user to repeat the command.
 
-**MVP approach:** autosave + snapshots + a single `autosave.tmp` is acceptable; journaling can be added if needed after testing.
+**Snapshots:**
+- The device keeps three snapshots: `snapshots/manuscript.md.~1`, `~2`, and `~3`. `~1` is the newest.
+- A save makes a new snapshot when the word count differs by 500 or more from the count at the last snapshot.
+- Ctrl+S makes a snapshot only when the document changed since the last snapshot. Repeated saves of the same text keep the history.
+
+**Recovery after a power loss:**
+- `autosave.tmp` is always a part of a write. The firmware deletes it.
+- `autosave.new` is always complete. When it differs from `manuscript.md`, the recovery screen offers it (section 2.8).
+- “Keep current” moves the recovered text to `snapshots/manuscript.md.recovered`. “Restore” moves the manuscript to `snapshots/manuscript.md.before_recovery`. No text is lost.
+
+**Edit journal:** the firmware has no edit journal. A complete `autosave.new` file and the snapshots cover the case of a failed save. An edit journal stays an option for later.
 
 ---
 
@@ -465,26 +712,33 @@ We use **one “UI thread”** as the owner of LVGL and editor state.
    - LVGL tick/handler  
    - Processes queued input events  
    - Updates editor state (single owner)  
-   - Triggers render invalidation  
-2. `input_task`  
+   - Triggers render invalidation
+2. `kbd_host`  
    - USB HID host keyboard read  
-   - Converts to `KeyEvent` and posts to `ui_queue`  
+   - Converts to `KeyEvent` and posts to `g_event_queue`
 3. `storage_task`  
-   - Receives `SaveRequest` with immutable document snapshot  
+   - Receives `StorageRequest` with immutable document snapshot  
    - Serializes snapshot to SD safely (tmp + rename + snapshot rotate)  
-4. `net_task` (optional in MVP1)  
-   - Wi‑Fi bring-up, time sync, connectivity state  
-5. `sync_task` (optional MVP3+)  
-   - Processes backup queue when online  
-6. `llm_task` (optional MVP4+)  
-   - Sends AI requests and streams deltas back to UI
+   - Also: export, library flush, mount, format, USB drive mode, power off
+4. `wifi_mgr`  
+   - Wi‑Fi scan, connect, reconnect. The system event task only posts messages to it.
+5. `backup_sync`  
+   - Processes the backup queue when online
+6. `ai_gen`  
+   - One task for each AI request. Sends the request and streams the text back to the UI
+7. `send_task`  
+   - Types the document to the computer (USB HID device mode)
+
+Other tasks: `imu_task` (IMU samples), `audio_play` (sound playback), `lvgl_tick` (simulator only). The main task reads the battery.
 
 ### 6.3 Event queues
-- `ui_queue`: input events + high-level commands (open menu, export, etc.)
-- `storage_queue`: save requests
-- `service_queue`: optional (net/sync/llm status updates)
+- `g_event_queue`: `Event` values for the UI task. Input events, commands, results of the storage task, battery events. The UI task is the only reader.
+- `g_storage_queue`: `StorageRequest` pointers for the storage task: save, export, export of logs, library flush, mount, format, verify card, USB drive mode enter and exit, power off.
+- `ai_event_queue_`: the deltas and the result of an AI request, for the UI task.
+- `wifi_event_queue_`: messages for the Wi‑Fi task.
+- `ui_call_queue_`: functions that another task wants to run on the UI task (`UIApp::runOnUi`).
 
-**Rule:** LVGL calls happen only on `ui_task`.
+**Rule:** LVGL calls happen only on `ui_task`. Another task posts an `Event` to `g_event_queue` or calls `UIApp::runOnUi`.
 
 ### 6.4 EditorCore design (piece table, snapshot-friendly)
 We use a **piece table** to:
@@ -506,10 +760,11 @@ We use a **piece table** to:
 - UI keeps typing with a new piece list; old snapshot remains valid.
 
 **Checkpoint/compact:**
-- When piece count exceeds threshold (e.g., 10k pieces) or on manual Save:
-  - background serialize to a new `original_buffer` (in PSRAM)
-  - reset `add_buffer`, rebuild single-piece list
-  - improves performance over long sessions
+- When the piece count is above 256, the table compacts itself (`PieceTable::maybeCompact`): the text goes to one buffer, and the list has one piece.
+- Without a limit, each edit adds a piece, and edits become slower over time.
+
+**Undo stack limits:**
+- 5000 commands and 512 KiB (kibibyte) of text. When a limit is passed, the stack discards the oldest half.
 
 ### 6.5 Rendering strategy (LVGL)
 Goal: render only what’s visible.
@@ -527,28 +782,34 @@ Goal: render only what’s visible.
 - USB HID host → keycodes → normalized `KeyEvent` (includes modifiers)
 - Implement a single keybinding dispatcher:
   - global shortcuts first
-  - then mode-specific shortcuts
+  - then editor shortcuts
   - then text insertion
 
 ### 6.7 “Send to Computer” export (USB HID device mode)
 When enabled, the device acts as a USB keyboard to the connected computer and “types” the chosen content.
 
 **Implementation notes:**
-- Use USB device stack (TinyUSB in ESP-IDF is typical)
-- Rate-limit keystroke injection to avoid host buffer overflow (e.g., 60–120 chars/sec)
-- Provide cancel at any time (Esc)
-- In export mode, disable normal editing input
+- The device uses the USB device stack of TinyUSB with a HID-only descriptor.
+- The device sends 80 characters per second at most, thus the computer loses no keystroke.
+- Esc stops the sending at any time.
+- In export mode, the keys of the keyboard do not edit the document.
+- The firmware saves the document before it sends. The send starts when the computer sees the device.
+- The computer must use the US keyboard layout. The device types an ASCII character for a curly quotation mark, a long dash, and an ellipsis. It does not send a character that has no key, and it reports the count at the end.
 
 **Risk / spike:** confirm Tab5 can run USB host (keyboard) and USB device (export) as designed with its port topology; if not, we can:
 - require keyboard unplug for export
 - or provide SD export as primary fallback
 
 ### 6.8 Optional: Cloud backup (MVP3+)
-- Backup is a background queue, never blocks writing
-- Primary approach: GitHub Contents API (or Gist) with token stored on device
+- Backup is a background queue and never blocks writing. The storage task gives each saved text to the task of the backup.
+- Targets: a file in a GitHub repository (Contents API) or a secret Gist. The target is a global setting. The token is in NVS.
+- Path in a repository: `Projects/<project_id>/manuscript.md` on the selected branch.
+- Timing: the upload starts 15 seconds after the last change. A document that keeps changing goes up 5 minutes after its first change. After a network error, the device tries again after 30 seconds, and the wait doubles each time up to 30 minutes. After an error that a new attempt cannot correct soon (bad token, missing repository), the device waits 15 minutes.
+- Limits: 1 MB (megabyte) per document, and 16 projects in the queue.
 - Conflict behavior:
-  - if SHA mismatch, upload `manuscript.conflict-YYYYMMDD-HHMM.md`
-  - keep local as truth
+  - The device reads the SHA (secure hash algorithm) of the file on GitHub before it replaces the file. GitHub refuses a change that has an old SHA.
+  - On a conflict, the device writes `manuscript.conflict-YYYYMMDD-HHMM.md` in the same folder, and the HUD shows `Backup: conflict`.
+  - The local text stays as the truth.
 
 ### 6.9 Optional: AI (MVP4+)
 Integrate AI through the **OpenAI Responses API** with **streaming** for a live “suggestion preview.”
@@ -558,96 +819,55 @@ References (official docs):
 
 **AI UX rules:**
 - AI is opt‑in, off by default
-- AI operates on selection (or a small window around cursor)
+- AI operates on the selection, or on the line at the cursor when there is no selection
 - Output is always a preview with **Insert (Enter)** / **Discard (Esc)**
 
-**Request shape (example concept):**
+**Request shape (implemented):**
+- Endpoint `https://api.openai.com/v1/responses`, model `gpt-4o-mini`.
+- `stream: true`. The device parses the SSE (server-sent events) for text deltas and shows them in the Magic Bar.
 - input includes:
-  - user “style card” (short)
-  - selected text
-  - instruction (“rewrite clearer / continue in same voice…”)
-- `stream: true` and parse SSE events for text deltas
+  - the prompt of the user
+  - the selected text, or the line at the cursor when there is no selection
+  - the full page for context
 
-**Privacy copy:** always show once in setup: “Selected text is sent to the AI service to generate suggestions.”
+**Privacy copy:** the AI screen always shows `ai.off_desc`: “AI is optional. When you use it, your prompt, selected text, and the full page are sent to an AI service to generate suggestions.”
 
 ---
 
-## 7. Proposed repository and codebase layout
+## 7. Repository and codebase layout
 ESP-IDF structure with custom components.
 
 ```
-scribe-firmware/
-  CMakeLists.txt
-  sdkconfig.defaults
+scribe/
+  CMakeLists.txt               Project name, version, check of the configuration
+  sdkconfig.defaults           Complete configuration of the device
+  sdkconfig.hardware           No override today
+  sdkconfig.wokwi              CONFIG_SCRIBE_WOKWI_SIM=y (simulator)
+  partitions.csv               Partition table of the device and of the simulator
+  dependencies.lock            Managed component locks (do not hand-edit)
+  diagram.json, wokwi.toml     Wokwi simulator
   main/
-    app_main.cpp
-    app_build_info.h
-    app_event.h
-    app_queue.h
+    app_main.cpp               Entry point, tasks, event routing, save logic
+    app_event.h                Event and EventType values
+    app_build_info.h           Version
+    diagnostics_report.cpp     Text report of the Diagnostics screen
   components/
-    scribe_ui/
-      ui_app.cpp
-      ui_app.h
-      ui_screens/
-        screen_editor.cpp
-        screen_menu.cpp
-        screen_projects.cpp
-        screen_find.cpp
-        screen_export.cpp
-        screen_settings.cpp
-        screen_help.cpp
-        screen_recovery.cpp
-      widgets/
-        text_view.cpp
-        hud_overlay.cpp
-        toast.cpp
-      theme/
-        theme.cpp
-    scribe_input/
-      keyboard_host.cpp
-      keyboard_host.h
-      key_event.h
-      keymap.cpp
-    scribe_editor/
-      editor_core.cpp
-      editor_core.h
-      piece_table.cpp
-      piece_table.h
-      undo_stack.cpp
-      undo_stack.h
-      selection.h
-      word_count.cpp
-    scribe_storage/
-      storage_manager.cpp
-      storage_manager.h
-      project_library.cpp
-      project_library.h
-      autosave.cpp
-      snapshots.cpp
-      json_store.cpp
-    scribe_export/
-      send_to_computer.cpp
-      send_to_computer.h
-      export_sd.cpp
-    scribe_services/
-      power_manager.cpp
-      battery.cpp
-      rtc_time.cpp
-      wifi_manager.cpp         # optional MVP3+
-      github_backup.cpp        # optional MVP3+
-      openai_client.cpp        # optional MVP4+
-    scribe_secrets/
-      secrets_nvs.cpp
-      secrets_nvs.h
+    scribe_editor/             Piece table, editor core, undo stack, line layout
+    scribe_input/              Keyboard host, key map, key repeat, keybindings
+    scribe_ui/                 Screens, widgets, theme, dialogs, display, touch
+    scribe_storage/            SD card, library, settings, autosave, recovery
+    scribe_export/             Send to Computer, USB drive mode, SD export
+    scribe_services/           Power, battery, RTC, Wi-Fi, AI, backup, audio, IMU
+    scribe_secrets/            NVS storage of the token and the key
+    scribe_utils/              Strings, localization, UTF-8 helpers
+    scribe_hw/                 I2C devices of the M5Tab5
+    sensor_bmi270/             Vendor driver of the IMU
   assets/
-    strings/
-      en.json
-    fonts/
-    icons/
-  tools/
-    dump_logs.py
-    format_sd.py
-  README.md
+    strings/en.json            UI strings
+    fonts/                     Source fonts for the generator script
+  test/                        Host tests
+  tools/                      Generator of the fonts (generate_editor_fonts.js)
+  managed_components/          Managed components, for example LVGL
 ```
 
 ### Ownership boundaries
@@ -663,19 +883,26 @@ scribe-firmware/
 
 ## 8. Build, logging, and diagnostics
 ### Build
-- Pin ESP-IDF version in `README.md` and `sdkconfig.defaults`
-- Add `idf.py build`, `idf.py flash`, `idf.py monitor` instructions
-- Add a “simulated build” CI job (no hardware) for compilation + unit tests
+- ESP-IDF (Espressif IoT Development Framework) v5.5.2. `README.md` and `FLASH.md` name the version.
+- `sdkconfig.defaults` holds the complete configuration of the device. An existing `sdkconfig` file wins over every file in `SDKCONFIG_DEFAULTS`.
+- Device: `idf.py build`, `idf.py flash`, `idf.py monitor`.
+- Simulator (Wokwi): `idf.py -B build-wokwi -D SDKCONFIG=build-wokwi/sdkconfig -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.wokwi" build`. The simulator has its own configuration file. The build stops when the configuration file and `SDKCONFIG_DEFAULTS` do not agree.
+- Host tests: `make -C test run`. The CI (continuous integration) workflow builds them with CMake.
+- `partitions.csv` is the partition table of the device and of the simulator: 12 MB (megabytes) for the application and 3 MB for data.
 
 ### Logging
 - Unified log tag prefix: `SCRIBE_*`
-- Logs stored in `/Scribe/Logs/scribe.log` (rotate on size)
-- “Diagnostics” screen can export a zip: logs + library.json + settings.json (no secrets)
+- The logs go to the serial port. The firmware writes no log file.
+- `/sdcard/Scribe/Logs/` holds the cursor position of each project (`state_<id>.json`) and the diagnostics reports.
+- The “Diagnostics” screen writes a text report, `diagnostics-<date>_<time>.txt`, with the state of the device. The report has no token and no key.
 
 ### Secrets handling
-- Store tokens/keys in NVS (optionally encrypted NVS if enabled)
-- Never write secrets to logs
-- Provide “Wipe secrets” action in Advanced settings
+- Store tokens and keys in NVS (non-volatile storage).
+- Never write secrets to logs or to the diagnostics report.
+- `SecretsNVS::wipeAll()` removes all secrets. The firmware has no screen for this action today.
+- A `.env` file on the card (`/sdcard/Scribe/.env`) brings keys to the device: `OPENAI_API_KEY`, `GITHUB_TOKEN`, or `GITHUB_API_TOKEN`. The firmware reads the file and does not change it.
+- The file shows the keys in plain text. When each key of the file is on the device, the device asks after the import: “{env_delete_question}”. **Delete** removes the file from the card. **Keep the file** changes nothing. The firmware never removes the file without the command of the user. The user can also remove the file later in USB drive mode.
+- The device does not ask when a key of the file is not valid. The file stays, because the user must correct it.
 
 ---
 
@@ -683,18 +910,24 @@ scribe-firmware/
 ### Must-pass behaviors
 - Power cut during save does not corrupt `manuscript.md`
 - Autosave never blocks typing (no frame drops)
-- Recovery flow is correct when `autosave.tmp` exists
+- Recovery flow is correct when `autosave.new` exists (a complete file that did not replace the manuscript)
+- A cut-off `autosave.tmp` never replaces the manuscript
 - Word count stays consistent after long sessions
 - Send to Computer:
   - cancels instantly
   - does not insert extra characters
   - respects line breaks
+  - reports the characters that it cannot send
 
 ### Unit tests (hosted)
-- Piece table insert/delete correctness
-- Undo/redo correctness
-- Snapshot serialization correctness
-- Word count on typical edge cases
+- `test_piece_table`: insert and delete, snapshots, compaction, a small piece list while typing
+- `test_undo_stack`: undo and redo, the limits of the stack
+- `test_editor_core`: edit operations, UTF-8 (Unicode Transformation Format, 8-bit) characters, selection, movement by screen row, the piece list after random edits
+- `test_line_layout`: the rows of a wrapped line, and movement by row
+- `test_keybinding`: the shortcuts of the keyboard, and the repeat of a held key
+- `test_keymap`: the characters of each keyboard layout, dead keys, AltGr, Caps Lock
+- `test_key_report_tracker`: the keys that a report of the keyboard pressed and released, and the repeat of a held key
+- `test_fonts`: the generated fonts have each character that the keyboard layouts type, and each font has a Latin font
 
 ### On-device test scripts
 - 30-minute continuous typing soak test
@@ -731,12 +964,12 @@ scribe-firmware/
 - [x] Backup dialogs integration with GitHubBackup service
 - [x] Project switcher screen
 - [x] Find bar + next/prev
-- [x] Toast system ("Saved ✓", "AI is off", etc.)
+- [x] Toast system ("Token saved.", "Backup is on.", and so on)
 
 **Storage**
 - [x] Autosave timer + tmp + atomic rename
 - [x] Snapshot rotation on manual Save / milestone
-- [x] Recovery detection on boot (autosave.tmp or journal)
+- [x] Recovery detection on boot (a complete `autosave.new` after a failed save)
 - [x] Archive flow (soft delete with confirmation)
 
 **Power**
@@ -753,7 +986,7 @@ scribe-firmware/
 - [x] SD export `.txt` and `.md`
 - [x] "Send to Computer" (USB HID device typing) - requires TinyUSB
 - [x] Export progress + cancel
-- [x] Keyboard layout selection (US/UK/DE/FR)
+- [x] Keyboard layout selection (US/UK/DE/FR/HR)
 - [x] Help screen includes export instructions
 
 **Acceptance criteria**
@@ -782,8 +1015,8 @@ scribe-firmware/
 ### Quality & Testing
 - [x] Unit tests for piece table operations
 - [x] Unit tests for undo/redo functionality
-- [x] Recovery journal system for crash recovery
-- [x] Battery monitoring with ADC and charging detection
+- [x] Recovery after a failed save (there is no edit journal, see section 5.5)
+- [x] Battery monitoring with the INA226 power monitor and charging detection
 - [ ] Integration tests (requires hardware)
 - [ ] Performance tests (large documents)
 
@@ -797,8 +1030,8 @@ All software components are fully implemented and wired together, including:
 - Complete display driver abstraction with buffer management
 - Complete MIPI-DSI display driver with ST7789/ILI9341 panel support
 - Complete SPI interface for display communication
-- Complete recovery journal system with fine-grained edit logging
-- Complete battery monitoring with ADC and charging detection
+- Complete recovery of a save that a power loss stopped
+- Complete battery monitoring with the INA226 power monitor and charging detection
 - All screens and navigation
 
 Hardware integration notes:
@@ -807,17 +1040,14 @@ Hardware integration notes:
 - Orientation control is supported
 - Backlight control interface is provided
 - Display fallback chain: MIPI-DSI → Generic driver
-- Battery ADC uses configurable GPIO with voltage divider support
-- Journal files stored in `/Scribe/{project}/journal/` directory
-- Journal rotation at 64KB per file with periodic sync
+- Battery monitoring reads the INA226 power monitor over I2C (Inter-Integrated Circuit)
 
 Hardware testing and validation remaining:
 1. Verify GPIO pin assignments match Tab5 hardware (display, battery, USB)
 2. Adjust SPI frequency for optimal performance
 3. Fine-tune display timings if needed
-4. Calibrate voltage divider ratio for accurate battery readings
-5. Integration and performance tests (require hardware)
-6. Touch controller integration (if applicable)
+4. Integration and performance tests (require hardware)
+5. Touch controller check on the device (landscape and portrait)
 
 ---
 
@@ -835,4 +1065,4 @@ Hardware testing and validation remaining:
 - Confirm Tab5 USB port topology supports simultaneous **USB host keyboard** + **USB device export** (or define fallback UX)
 - Confirm best LVGL text rendering approach on MIPI-DSI driver for lowest latency
 - Determine maximum practical document size for smooth editing (target: 500k–2M chars)
-- Decide whether journaling is needed beyond autosave.tmp after soak tests
+- Decide whether an edit journal is needed in addition to the complete `autosave.new` file, after soak tests

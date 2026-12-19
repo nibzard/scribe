@@ -20,6 +20,8 @@ public:
 
     void setExportCallback(ExportCallback cb) { export_cb_ = cb; }
     void setCloseCallback(CloseCallback cb) { close_cb_ = cb; }
+    // The user touched **Stop** while the device sends the text to the computer
+    void setStopSendCallback(CloseCallback cb) { stop_send_cb_ = cb; }
 
     void moveSelection(int delta);
     void selectCurrent();
@@ -27,9 +29,14 @@ public:
 
     void updateProgress();
     void showComplete(const char* message);
+    // Change the message during a send. The Stop button stays visible
+    void showProgress(const char* message);
     void showSendInstructions();
     void showSendRunning();
     void showSendDone();
+    // The send ended and did not type the full text. The screen shows the message and a
+    // **Back** button, because the keyboard can be off.
+    void showSendEnded(const char* message);
     bool isSendInstructions() const { return mode_ == Mode::SendInstructions; }
     bool isSendRunning() const { return mode_ == Mode::SendRunning; }
 
@@ -48,6 +55,11 @@ private:
     lv_obj_t* instructions_body_ = nullptr;
     lv_obj_t* instructions_confirm_ = nullptr;
     lv_obj_t* instructions_cancel_ = nullptr;
+    lv_obj_t* action_btn_ = nullptr;
+    lv_obj_t* action_btn_label_ = nullptr;
+    // False: the button stops the send (**Stop**). True: the button goes back to the list
+    // (**Back**).
+    bool action_btn_is_back_ = false;
 
     int selected_index_ = 0;
     std::vector<std::string> types_;
@@ -56,8 +68,10 @@ private:
 
     ExportCallback export_cb_;
     CloseCallback close_cb_;
+    CloseCallback stop_send_cb_;
 
     void createWidgets();
     void updateSelection();
     void setMode(Mode mode);
+    void showActionButton(bool is_back);
 };

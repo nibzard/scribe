@@ -1,5 +1,5 @@
 #include "screen_export.h"
-#include "../../scribe_utils/strings.h"
+#include "../../scribe_utils/localization.h"
 #include "../theme/theme.h"
 #include <esp_log.h>
 
@@ -73,8 +73,11 @@ void ScreenExport::createWidgets() {
     lv_obj_set_style_text_color(privacy_label_, colors.text_secondary, 0);
     lv_obj_set_style_text_font(privacy_label_, Theme::getUIFont(Theme::UiFontRole::Small), 0);
 
-    // Progress label (hidden initially)
+    // Progress label (hidden initially). A result message can have two lines.
     progress_label_ = lv_label_create(screen_);
+    lv_label_set_long_mode(progress_label_, LV_LABEL_LONG_MODE_WRAP);
+    lv_obj_set_width(progress_label_, Theme::fitWidth(440, 40));
+    lv_obj_set_style_text_align(progress_label_, LV_TEXT_ALIGN_CENTER, 0);
     lv_label_set_text(progress_label_, "");
     lv_obj_align(progress_label_, LV_ALIGN_BOTTOM_MID, 0, -Theme::scalePx(20));
     lv_obj_add_flag(progress_label_, LV_OBJ_FLAG_HIDDEN);
@@ -105,6 +108,35 @@ void ScreenExport::createWidgets() {
     lv_obj_add_flag(instructions_cancel_, LV_OBJ_FLAG_HIDDEN);
     lv_obj_set_style_text_color(instructions_cancel_, colors.text_secondary, 0);
     lv_obj_set_style_text_font(instructions_cancel_, Theme::getUIFont(Theme::UiFontRole::Small), 0);
+
+    // Action button. The USB keyboard is off while the device types on the computer, thus
+    // the user needs a touch target to stop the send and to go back to the list.
+    action_btn_ = lv_button_create(screen_);
+    lv_obj_set_size(action_btn_, Theme::scalePx(200), Theme::scalePx(56));
+    lv_obj_align(action_btn_, LV_ALIGN_CENTER, 0, 0);
+    lv_obj_set_style_text_font(action_btn_, Theme::getUIFont(Theme::UiFontRole::Body), 0);
+    lv_obj_set_user_data(action_btn_, this);
+    lv_obj_add_event_cb(
+        action_btn_,
+        [](lv_event_t* e) {
+            lv_obj_t* target = lv_event_get_target_obj(e);
+            auto* self = static_cast<ScreenExport*>(lv_obj_get_user_data(target));
+            if (!self || self->mode_ != Mode::SendRunning) {
+                return;
+            }
+            if (self->action_btn_is_back_) {
+                if (self->close_cb_) {
+                    self->close_cb_();
+                }
+            } else if (self->stop_send_cb_) {
+                self->stop_send_cb_();
+            }
+        },
+        LV_EVENT_CLICKED, nullptr);
+    action_btn_label_ = lv_label_create(action_btn_);
+    lv_label_set_text(action_btn_label_, Strings::getInstance().get("export.send_stop"));
+    lv_obj_center(action_btn_label_);
+    lv_obj_add_flag(action_btn_, LV_OBJ_FLAG_HIDDEN);
 }
 
 void ScreenExport::show() {
@@ -140,6 +172,7 @@ void ScreenExport::show() {
             if (progress_label_) {
                 lv_obj_set_style_text_color(progress_label_, colors.text, 0);
                 lv_obj_set_style_text_font(progress_label_, Theme::getUIFont(Theme::UiFontRole::Body), 0);
+                lv_obj_set_width(progress_label_, Theme::fitWidth(440, 40));
                 lv_obj_align(progress_label_, LV_ALIGN_BOTTOM_MID, 0, -Theme::scalePx(20));
             }
             if (instructions_body_) {
@@ -157,6 +190,11 @@ void ScreenExport::show() {
                 lv_obj_set_style_text_color(instructions_cancel_, colors.text_secondary, 0);
                 lv_obj_set_style_text_font(instructions_cancel_, Theme::getUIFont(Theme::UiFontRole::Small), 0);
                 lv_obj_align(instructions_cancel_, LV_ALIGN_TOP_MID, 0, Theme::scalePx(220));
+            }
+            if (action_btn_) {
+                lv_obj_set_size(action_btn_, Theme::scalePx(200), Theme::scalePx(56));
+                lv_obj_align(action_btn_, LV_ALIGN_CENTER, 0, 0);
+                lv_obj_set_style_text_font(action_btn_, Theme::getUIFont(Theme::UiFontRole::Body), 0);
             }
         }
         lv_screen_load(screen_);
@@ -208,6 +246,29 @@ void ScreenExport::showComplete(const char* message) {
         lv_label_set_text(progress_label_, message);
         lv_obj_clear_flag(progress_label_, LV_OBJ_FLAG_HIDDEN);
     }
+    // The list is open. The action button is for the sending mode only.
+    if (action_btn_) {
+        lv_obj_add_flag(action_btn_, LV_OBJ_FLAG_HIDDEN);
+    }
+}
+
+void ScreenExport::showActionButton(bool is_back) {
+    action_btn_is_back_ = is_back;
+    if (!action_btn_) {
+        return;
+    }
+    // The button shows **Stop** or **Back**
+    if (action_btn_label_) {
+        const char* key = is_back ? "common.back" : "export.send_stop";
+        lv_label_set_text(action_btn_label_, Strings::getInstance().get(key));
+    }
+    lv_obj_clear_flag(action_btn_, LV_OBJ_FLAG_HIDDEN);
+}
+
+void ScreenExport::showProgress(const char* message) {
+    if (progress_label_) {
+        lv_label_set_text(progress_label_, message);
+    }
 }
 
 void ScreenExport::showSendInstructions() {
@@ -220,6 +281,7 @@ void ScreenExport::showSendRunning() {
         lv_label_set_text(progress_label_, Strings::getInstance().get("export.send_running"));
         lv_obj_clear_flag(progress_label_, LV_OBJ_FLAG_HIDDEN);
     }
+    showActionButton(false);
 }
 
 void ScreenExport::showSendDone() {
@@ -228,6 +290,16 @@ void ScreenExport::showSendDone() {
         lv_label_set_text(progress_label_, Strings::getInstance().get("export.send_done"));
         lv_obj_clear_flag(progress_label_, LV_OBJ_FLAG_HIDDEN);
     }
+    showActionButton(true);
+}
+
+void ScreenExport::showSendEnded(const char* message) {
+    setMode(Mode::SendRunning);
+    if (progress_label_) {
+        lv_label_set_text(progress_label_, message);
+        lv_obj_clear_flag(progress_label_, LV_OBJ_FLAG_HIDDEN);
+    }
+    showActionButton(true);
 }
 
 void ScreenExport::updateSelection() {
@@ -243,6 +315,10 @@ void ScreenExport::updateSelection() {
 
 void ScreenExport::setMode(Mode mode) {
     mode_ = mode;
+    action_btn_is_back_ = false;
+    if (action_btn_) {
+        lv_obj_add_flag(action_btn_, LV_OBJ_FLAG_HIDDEN);
+    }
     if (mode_ == Mode::List) {
         lv_label_set_text(title_label_, Strings::getInstance().get("export.title"));
         lv_obj_clear_flag(btn_list_, LV_OBJ_FLAG_HIDDEN);
@@ -264,8 +340,10 @@ void ScreenExport::setMode(Mode mode) {
     lv_obj_add_flag(progress_label_, LV_OBJ_FLAG_HIDDEN);
 
     if (mode_ == Mode::SendRunning) {
+        // The message of the result needs the space at the bottom of the screen
         lv_obj_add_flag(instructions_confirm_, LV_OBJ_FLAG_HIDDEN);
         lv_obj_add_flag(instructions_cancel_, LV_OBJ_FLAG_HIDDEN);
         lv_obj_add_flag(instructions_body_, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(privacy_label_, LV_OBJ_FLAG_HIDDEN);
     }
 }

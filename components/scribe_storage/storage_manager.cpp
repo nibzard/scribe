@@ -1,22 +1,33 @@
 #include "storage_manager.h"
 #include <esp_log.h>
 #include <esp_vfs_fat.h>
+#include <diskio_impl.h>
+#include <diskio_sdmmc.h>
+#include <ff.h>
+#include <sdmmc_cmd.h>
+#include <sys/stat.h>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <cerrno>
+#include <unistd.h>
 #if CONFIG_SCRIBE_WOKWI_SIM
-#include <driver/sdspi_host.h>
 #include <driver/spi_master.h>
 #include <driver/spi_common.h>
 #else
 #include "sd_pwr_ctrl_by_on_chip_ldo.h"
 #endif
-#include <sdmmc_cmd.h>
-#include <sys/stat.h>
-#include <cstdio>
-#include <dirent.h>
-#include <errno.h>
-#include <string.h>
-#include <unistd.h>
 
 static const char* TAG = "SCRIBE_STORAGE";
+
+namespace {
+
+constexpr char kSdcardPath[] = "/sdcard";
+constexpr size_t kMaxOpenFiles = 8;
+constexpr size_t kAllocationUnitSize = 16 * 1024;
+constexpr size_t kFormatWorkBufferSize = 4096;
+
+}  // namespace
 
 StorageManager& StorageManager::getInstance() {
     static StorageManager instance;
@@ -27,7 +38,7 @@ esp_err_t StorageManager::init() {
     esp_log_level_set(TAG, ESP_LOG_INFO);
 
     ESP_LOGI(TAG, "Initializing SD card...");
-    return mount(false);
+    return mountCard();
 }
 
 esp_err_t StorageManager::createDirectories() {
@@ -66,6 +77,8 @@ esp_err_t StorageManager::createDirectories() {
 }
 
 esp_err_t StorageManager::ensureDirectories() {
+    // The function does not check `suspended_`: the format of a card runs while the storage
+    // is suspended, and the verification after the format calls this function.
     if (!mounted_) {
         ESP_LOGE(TAG, "SD card not mounted; cannot ensure directories");
         return ESP_ERR_INVALID_STATE;
@@ -73,91 +86,23 @@ esp_err_t StorageManager::ensureDirectories() {
     return createDirectories();
 }
 
-esp_err_t StorageManager::unmount() {
-    if (!mounted_) return ESP_ERR_INVALID_STATE;
-
-    esp_err_t ret = esp_vfs_fat_sdcard_unmount("/sdcard", card_);
-    if (ret == ESP_OK) {
-        mounted_ = false;
-        ESP_LOGI(TAG, "SD card unmounted");
-    }
-
-#if CONFIG_SCRIBE_WOKWI_SIM
-    if (bus_initialized_) {
-        spi_bus_free(slot_config_.host_id);
-        bus_initialized_ = false;
-    }
-#endif
-    return ret;
-}
-
-esp_err_t StorageManager::mountCard() {
-    if (mounted_) {
-        return ESP_ERR_INVALID_STATE;
-    }
-    return mount(false);
-}
-
-esp_err_t StorageManager::formatCard() {
-    esp_log_level_set(TAG, ESP_LOG_INFO);
-
-    esp_vfs_fat_mount_config_t cfg = VFS_FAT_MOUNT_DEFAULT_CONFIG();
-    cfg.format_if_mount_failed = false;
-    cfg.max_files = 5;
-    cfg.allocation_unit_size = 16 * 1024;
-
-    if (!mounted_) {
-        // Attempt mount with format fallback so we can obtain card handle.
-        ESP_LOGW(TAG, "Formatting SD card (mount with format fallback)");
-        esp_err_t ret = mount(true);
-        if (ret != ESP_OK) {
-            return ret;
-        }
+// Initialize the host and probe the card. The steps are the steps of
+// `esp_vfs_fat_sdmmc_mount` in ESP-IDF, without the file system.
+esp_err_t StorageManager::initCard() {
+    if (card_ready_) {
+        return ESP_OK;
     }
 
     if (!card_) {
-        ESP_LOGE(TAG, "SD card handle is null; cannot format");
-        return ESP_ERR_INVALID_STATE;
+        card_ = static_cast<sdmmc_card_t*>(malloc(sizeof(sdmmc_card_t)));
+        if (!card_) {
+            return ESP_ERR_NO_MEM;
+        }
     }
 
-    ESP_LOGW(TAG, "Formatting SD card (forced)");
-    esp_err_t ret = esp_vfs_fat_sdcard_format_cfg("/sdcard", card_, &cfg);
-    if (ret != ESP_OK) {
-        ESP_LOGE(TAG, "Failed to format SD card: %s", esp_err_to_name(ret));
-        return ret;
-    }
+    esp_err_t ret = ESP_OK;
 
-    // Remount to refresh VFS state.
-    ret = unmount();
-    if (ret != ESP_OK) {
-        ESP_LOGE(TAG, "Failed to unmount after format: %s", esp_err_to_name(ret));
-        return ret;
-    }
-
-    ret = mount(false);
-    if (ret != ESP_OK) {
-        ESP_LOGE(TAG, "Failed to remount after format: %s", esp_err_to_name(ret));
-        return ret;
-    }
-
-    return ESP_OK;
-}
-
-esp_err_t StorageManager::mount(bool format_if_mount_failed) {
-    if (mounted_) {
-        return ESP_ERR_INVALID_STATE;
-    }
-
-    esp_vfs_fat_sdmmc_mount_config_t mount_config = VFS_FAT_MOUNT_DEFAULT_CONFIG();
-    mount_config.format_if_mount_failed = format_if_mount_failed;
-    mount_config.max_files = 5;
-    mount_config.allocation_unit_size = 16 * 1024;
-
-    sdmmc_card_t* card = nullptr;
 #if CONFIG_SCRIBE_WOKWI_SIM
-    sdmmc_host_t host = SDSPI_HOST_DEFAULT();
-    host.slot = slot_config_.host_id;
-
     if (!bus_initialized_) {
         spi_bus_config_t bus_cfg = {};
         bus_cfg.mosi_io_num = static_cast<gpio_num_t>(PIN_SD_CMD);
@@ -167,7 +112,7 @@ esp_err_t StorageManager::mount(bool format_if_mount_failed) {
         bus_cfg.quadhd_io_num = GPIO_NUM_NC;
         bus_cfg.max_transfer_sz = 16 * 1024;
 
-        esp_err_t ret = spi_bus_initialize(slot_config_.host_id, &bus_cfg, SPI_DMA_CH_AUTO);
+        ret = spi_bus_initialize(slot_config_.host_id, &bus_cfg, SPI_DMA_CH_AUTO);
         if (ret != ESP_OK) {
             ESP_LOGE(TAG, "Failed to initialize SPI bus: %s", esp_err_to_name(ret));
             return ret;
@@ -175,29 +120,55 @@ esp_err_t StorageManager::mount(bool format_if_mount_failed) {
         bus_initialized_ = true;
     }
 
-    esp_err_t ret = esp_vfs_fat_sdspi_mount(
-        "/sdcard",
-        &host,
-        &slot_config_,
-        &mount_config,
-        &card);
-#else
-    sdmmc_host_t host = SDMMC_HOST_DEFAULT();
-    host.slot = SDMMC_HOST_SLOT_0;
-    host.max_freq_khz = SDMMC_FREQ_HIGHSPEED;
-
-    sd_pwr_ctrl_ldo_config_t ldo_config = {
-        .ldo_chan_id = SDMMC_LDO_CHAN,
-    };
-    static sd_pwr_ctrl_handle_t pwr_ctrl_handle = NULL;
-    if (!pwr_ctrl_handle) {
-        esp_err_t ldo_ret = sd_pwr_ctrl_new_on_chip_ldo(&ldo_config, &pwr_ctrl_handle);
-        if (ldo_ret != ESP_OK) {
-            ESP_LOGE(TAG, "Failed to init SDMMC LDO: %s", esp_err_to_name(ldo_ret));
-            return ldo_ret;
-        }
+    if (device_initialized_) {
+        // The last probe of the card failed. Start again from a clean host, as ESP-IDF does.
+        sdspi_host_remove_device(device_slot_);
+        device_initialized_ = false;
     }
-    host.pwr_ctrl_handle = pwr_ctrl_handle;
+
+    host_ = SDSPI_HOST_DEFAULT();
+    host_.slot = slot_config_.host_id;
+
+    if (host_.init) {
+        ret = host_.init();
+    }
+    if (ret == ESP_OK) {
+        ret = sdspi_host_init_device(&slot_config_, &device_slot_);
+    }
+    if (ret == ESP_OK) {
+        device_initialized_ = true;
+        host_.slot = device_slot_;
+        ret = sdmmc_card_init(&host_, card_);
+    }
+#else
+    if (host_initialized_) {
+        // The last probe of the card failed. Start again from a clean host, as ESP-IDF does.
+        if (host_.flags & SDMMC_HOST_FLAG_DEINIT_ARG) {
+            if (host_.deinit_p) {
+                host_.deinit_p(host_.slot);
+            }
+        } else if (host_.deinit) {
+            host_.deinit();
+        }
+        host_initialized_ = false;
+    }
+
+    host_ = SDMMC_HOST_DEFAULT();
+    host_.slot = SDMMC_HOST_SLOT_0;
+    host_.max_freq_khz = SDMMC_FREQ_HIGHSPEED;
+
+    if (!pwr_ctrl_handle_) {
+        sd_pwr_ctrl_ldo_config_t ldo_config = {};
+        ldo_config.ldo_chan_id = SDMMC_LDO_CHAN;
+        sd_pwr_ctrl_handle_t handle = nullptr;
+        ret = sd_pwr_ctrl_new_on_chip_ldo(&ldo_config, &handle);
+        if (ret != ESP_OK) {
+            ESP_LOGE(TAG, "Failed to init SDMMC LDO: %s", esp_err_to_name(ret));
+            return ret;
+        }
+        pwr_ctrl_handle_ = handle;
+    }
+    host_.pwr_ctrl_handle = static_cast<sd_pwr_ctrl_handle_t>(pwr_ctrl_handle_);
 
     sdmmc_slot_config_t slot_config = SDMMC_SLOT_CONFIG_DEFAULT();
     slot_config.width = SDMMC_BUS_WIDTH;
@@ -208,29 +179,81 @@ esp_err_t StorageManager::mount(bool format_if_mount_failed) {
     slot_config.d2 = static_cast<gpio_num_t>(PIN_SD_D2);
     slot_config.d3 = static_cast<gpio_num_t>(PIN_SD_D3);
 
-    esp_err_t ret = esp_vfs_fat_sdmmc_mount(
-        "/sdcard",
-        &host,
-        &slot_config,
-        &mount_config,
-        &card);
+    if (host_.init) {
+        ret = host_.init();
+    }
+    if (ret == ESP_OK) {
+        ret = sdmmc_host_init_slot(host_.slot, &slot_config);
+    }
+    if (ret == ESP_OK) {
+        host_initialized_ = true;
+        ret = sdmmc_card_init(&host_, card_);
+    }
 #endif
 
     if (ret != ESP_OK) {
-        ESP_LOGE(TAG, "Failed to mount SD card: %s", esp_err_to_name(ret));
-#if CONFIG_SCRIBE_WOKWI_SIM
-        if (bus_initialized_) {
-            spi_bus_free(slot_config_.host_id);
-            bus_initialized_ = false;
-        }
-#endif
+        ESP_LOGE(TAG, "The SD card is not ready: %s", esp_err_to_name(ret));
         return ret;
     }
 
-    card_ = card;
+    card_ready_ = true;
     sdmmc_card_print_info(stdout, card_);
-    mounted_ = true;
+    return ESP_OK;
+}
 
+void StorageManager::releaseFileSystem() {
+    if (fat_drive_ == FF_DRV_NOT_USED) {
+        return;
+    }
+    char drv[3] = {static_cast<char>('0' + fat_drive_), ':', 0};
+    f_mount(nullptr, drv, 0);
+    esp_vfs_fat_unregister_path(kSdcardPath);
+    ff_diskio_unregister(fat_drive_);
+    fat_drive_ = FF_DRV_NOT_USED;
+    fat_fs_ = nullptr;
+}
+
+// Mount the file system on the ready card. The steps are the steps of `mount_to_vfs_fat` in
+// ESP-IDF.
+esp_err_t StorageManager::mountFileSystem(bool format_if_mount_failed) {
+    BYTE pdrv = FF_DRV_NOT_USED;
+    if (ff_diskio_get_drive(&pdrv) != ESP_OK || pdrv == FF_DRV_NOT_USED) {
+        ESP_LOGE(TAG, "FatFS has no free drive number");
+        return ESP_ERR_NO_MEM;
+    }
+    ff_diskio_register_sdmmc(pdrv, card_);
+    ff_sdmmc_set_disk_status_check(pdrv, false);
+
+    char drv[3] = {static_cast<char>('0' + pdrv), ':', 0};
+    esp_vfs_fat_conf_t conf = {};
+    conf.base_path = kSdcardPath;
+    conf.fat_drive = drv;
+    conf.max_files = kMaxOpenFiles;
+
+    FATFS* fs = nullptr;
+    esp_err_t ret = esp_vfs_fat_register_cfg(&conf, &fs);
+    if (ret != ESP_OK) {
+        ESP_LOGE(TAG, "Cannot register %s: %s", kSdcardPath, esp_err_to_name(ret));
+        ff_diskio_unregister(pdrv);
+        return ret;
+    }
+    fat_drive_ = pdrv;
+    fat_fs_ = fs;
+
+    FRESULT res = f_mount(fs, drv, 1);
+    if (res != FR_OK) {
+        ESP_LOGW(TAG, "The file system is not available (%d)", static_cast<int>(res));
+        bool format = format_if_mount_failed && (res == FR_NO_FILESYSTEM || res == FR_INT_ERR);
+        ret = format ? formatFileSystem() : ESP_FAIL;
+        if (ret != ESP_OK) {
+            // The card can be missing or changed. Probe it again at the next mount.
+            releaseFileSystem();
+            card_ready_ = false;
+            return ret;
+        }
+    }
+
+    mounted_ = true;
     ret = createDirectories();
     if (ret != ESP_OK) {
         ESP_LOGE(TAG, "Failed to create directories: %s", esp_err_to_name(ret));
@@ -238,17 +261,135 @@ esp_err_t StorageManager::mount(bool format_if_mount_failed) {
         return ret;
     }
 
-    ESP_LOGI(TAG, "SD card mounted at /sdcard");
+    refreshFreeSpace();
+
+    ESP_LOGI(TAG, "SD card mounted at %s", kSdcardPath);
     return ESP_OK;
 }
 
-size_t StorageManager::getFreeSpace() const {
+esp_err_t StorageManager::mountCard() {
+    if (mounted_) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    if (!card_ready_) {
+        esp_err_t ret = initCard();
+        if (ret != ESP_OK) {
+            return ret;
+        }
+    }
+    return mountFileSystem(false);
+}
+
+esp_err_t StorageManager::unmount() {
+    if (!mounted_) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    mounted_ = false;
+
+    // `f_mount` with opt = 0 releases the volume. The files are closed, so their data is on
+    // the card.
+    char drv[3] = {static_cast<char>('0' + fat_drive_), ':', 0};
+    FRESULT res = f_mount(nullptr, drv, 0);
+    esp_err_t ret = esp_vfs_fat_unregister_path(kSdcardPath);
+    ff_diskio_unregister(fat_drive_);
+    fat_drive_ = FF_DRV_NOT_USED;
+    fat_fs_ = nullptr;
+
+    if (res != FR_OK || ret != ESP_OK) {
+        ESP_LOGW(TAG, "The release of the file system reported an error: FatFS %d, %s",
+                 static_cast<int>(res), esp_err_to_name(ret));
+        return ESP_FAIL;
+    }
+
+    ESP_LOGI(TAG, "SD card released. The card and its host stay ready");
+    return ESP_OK;
+}
+
+esp_err_t StorageManager::formatFileSystem() {
+    // The volume is not mounted. `fat_drive_` and `fat_fs_` are valid.
+    void* workbuf = ff_memalloc(kFormatWorkBufferSize);
+    if (!workbuf) {
+        return ESP_ERR_NO_MEM;
+    }
+
+    // One partition for the complete card, as ESP-IDF creates when it formats a card at a
+    // mount.
+    LBA_t partition_list[] = {100, 0, 0, 0};
+    FRESULT res = f_fdisk(fat_drive_, partition_list, workbuf);
+    if (res == FR_OK) {
+        size_t sector_size = card_->csd.sector_size;
+        size_t unit = kAllocationUnitSize;
+        if (unit < sector_size) {
+            unit = sector_size;
+        }
+        if (unit > 128 * sector_size) {
+            unit = 128 * sector_size;
+        }
+        char drv[3] = {static_cast<char>('0' + fat_drive_), ':', 0};
+        const MKFS_PARM opt = {(BYTE)FM_ANY, 2, 0, 0, static_cast<DWORD>(unit)};
+        res = f_mkfs(drv, &opt, workbuf, kFormatWorkBufferSize);
+    }
+    ff_memfree(workbuf);
+
+    if (res != FR_OK) {
+        ESP_LOGE(TAG, "Cannot format the card (%d)", static_cast<int>(res));
+        return ESP_FAIL;
+    }
+
+    char drv[3] = {static_cast<char>('0' + fat_drive_), ':', 0};
+    res = f_mount(static_cast<FATFS*>(fat_fs_), drv, 1);
+    if (res != FR_OK) {
+        ESP_LOGE(TAG, "The file system is not available after the format (%d)", static_cast<int>(res));
+        return ESP_FAIL;
+    }
+    return ESP_OK;
+}
+
+esp_err_t StorageManager::formatCard() {
+    if (!mounted_) {
+        if (!card_ready_) {
+            esp_err_t ret = initCard();
+            if (ret != ESP_OK) {
+                return ret;
+            }
+        }
+        // The fallback gives a file system to a card without one.
+        esp_err_t ret = mountFileSystem(true);
+        if (ret != ESP_OK) {
+            return ret;
+        }
+    }
+
+    // Format the mounted card: release the volume, format, and mount again.
+    mounted_ = false;
+    char drv[3] = {static_cast<char>('0' + fat_drive_), ':', 0};
+    f_mount(nullptr, drv, 0);
+
+    esp_err_t ret = formatFileSystem();
+    if (ret != ESP_OK) {
+        releaseFileSystem();
+        card_ready_ = false;
+        return ret;
+    }
+
+    mounted_ = true;
+    ret = createDirectories();
+    if (ret != ESP_OK) {
+        ESP_LOGE(TAG, "Failed to create directories: %s", esp_err_to_name(ret));
+        unmount();
+        return ret;
+    }
+    return ESP_OK;
+}
+
+void StorageManager::refreshFreeSpace() {
     uint64_t total = 0;
     uint64_t free = 0;
-    if (esp_vfs_fat_info("/sdcard", &total, &free) != ESP_OK) {
-        return 0;
+    if (!mounted_ || esp_vfs_fat_info(kSdcardPath, &total, &free) != ESP_OK) {
+        return;
     }
-    return free > SIZE_MAX ? SIZE_MAX : static_cast<size_t>(free);
+    free_space_.store(free > SIZE_MAX ? SIZE_MAX : static_cast<size_t>(free));
+    has_free_space_.store(true);
 }
 
 esp_err_t StorageManager::verifyCard(std::string* detail) {

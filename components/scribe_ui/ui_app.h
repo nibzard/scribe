@@ -3,14 +3,22 @@
 #include <esp_err.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/queue.h>
+#include <freertos/task.h>
 #include <lvgl.h>
+#include <atomic>
+#include <cstdint>
 #include <functional>
 #include <string>
 #include <vector>
 #include "key_event.h"
 #include "settings_store.h"
 #include "editor_core.h"
+#include "../scribe_services/ai_assist.h"
+#include "../scribe_services/github_backup.h"
 #include "../scribe_services/wifi_manager.h"
+#include "ui_screens/dialog_backup.h"
+#include "ui_screens/confirm_dialog.h"
+#include "../scribe_export/send_to_computer.h"
 
 // Forward declarations
 class EditorCore;
@@ -66,13 +74,50 @@ public:
     // Show new project dialog
     void showNewProject();
 
-    // Open a project by ID
-    void openProject(const std::string& id);
+    // Open a project by ID. The function returns false when the project is not on the card
+    // or when the card cannot be read.
+    bool openProject(const std::string& id);
 
-    // Override project open behavior (e.g., save-before-switch)
+    // Override the open of a project. With a callback, the app saves the open document
+    // first, then it calls `openProject`.
     void setProjectOpenRequestCallback(std::function<void(const std::string& id)> cb) {
-        project_open_request_cb_ = cb;
+        project_open_request_cb_ = std::move(cb);
     }
+
+    // The app gets this callback after the app opens a project, also when the app itself
+    // selects the project (the project of the last session). The callback runs on the UI
+    // task. The app sets the save state for the new document.
+    void setProjectOpenedCallback(std::function<void(const std::string& id)> cb) {
+        project_opened_cb_ = std::move(cb);
+    }
+
+    // Archive a project (move its folder to the Archive folder). When the project is open,
+    // the function asks the app to save the document first. The app then calls
+    // `completeProjectArchive`.
+    void archiveProject(const std::string& id);
+    void completeProjectArchive(const std::string& id);
+    void setProjectArchiveRequestCallback(std::function<void(const std::string& id)> cb) {
+        project_archive_request_cb_ = std::move(cb);
+    }
+
+    // Read the open project from the card again. Call the function after USB drive mode,
+    // because a computer can change the files. The function returns true when the text in
+    // the editor is the text on the card. It returns false when text that is not on the
+    // card stays in the memory.
+    bool reloadCurrentProject();
+
+    // Close the open project. The editor is then empty. Call the function after a format of
+    // the card, or when the folder of the project is gone.
+    void detachCurrentProject();
+
+    // The card is available again, and its files can be different: the end of USB drive
+    // mode, or another card after a sleep. The storage task read the project list before
+    // the call. The function returns true when the text in the editor is the text on the
+    // card (see `reloadCurrentProject`).
+    bool handleCardAvailable();
+
+    // The card has a new file system. Forget the open project and the project list.
+    void handleStorageFormatted();
 
     // Show find bar
     void showFind();
@@ -92,6 +137,11 @@ public:
     // Show first run tip
     void showFirstRun();
 
+    // The project that opens at the boot: the project of the last session when its folder
+    // is on the card, else the most recent project that is on the card. The result is empty
+    // when the card has no project.
+    static std::string pickStartupProject();
+
     // Show diagnostics
     void showDiagnostics();
 
@@ -102,12 +152,66 @@ public:
     void showStorage();
     void showStoragePrompt();
     void setStorageFormatRequestCallback(std::function<bool()> cb) { storage_format_request_cb_ = cb; }
+
+    // The storage screen asks the app to mount the card when the card is not mounted: the
+    // card was not in the device at the boot, or the user changed the card. The mount runs
+    // on the storage task. The callback returns false when it cannot start the mount. The
+    // result comes with `handleStorageMountResult`.
+    void setStorageMountRequestCallback(std::function<bool()> cb) { storage_mount_request_cb_ = std::move(cb); }
+    void handleStorageMountResult(bool success);
     void handleStorageFormatUpdate(bool done, bool success, const std::string& status, const std::string& detail);
 
     // Show USB storage screen
     void showUsbStorage();
     void setUsbStorageConnected(bool connected);
-    void setUsbStorageRequestCallback(std::function<void(bool)> cb) { usb_storage_request_cb_ = cb; }
+    // True while the storage task mounts the card again after USB drive mode
+    void setUsbStorageExiting(bool exiting);
+    void setUsbStorageRequestCallback(std::function<void(bool)> cb) { usb_storage_request_cb_ = std::move(cb); }
+
+    // The app does the export on the storage task. The callback returns false when it
+    // cannot start the export. The result comes with `handleExportResult`.
+    using ExportRequestCallback = std::function<bool(const std::string& project_path,
+                                                     const std::string& content,
+                                                     const std::string& extension)>;
+    void setExportRequestCallback(ExportRequestCallback cb) { export_request_cb_ = std::move(cb); }
+    void handleExportResult(bool success);
+
+    // A command of the Export screen needs the open document on the card first: the device
+    // changes its USB mode, or it writes a file. With a callback, `handleExport` gives the
+    // command to the app. The app saves the document, then it calls `runExportCommand`. The
+    // callback returns false when it cannot take the command; the command then runs at once.
+    void setExportCommandRequestCallback(std::function<bool(const std::string& command)> cb) {
+        export_command_request_cb_ = std::move(cb);
+    }
+    // Run a command of the Export screen. "send_to_computer" shows the instructions.
+    // "sd_md" and "sd_txt" write the file on the card.
+    void runExportCommand(const std::string& command);
+
+    // The app writes the diagnostics report on the storage task
+    void setLogsExportRequestCallback(std::function<bool()> cb) { logs_export_request_cb_ = std::move(cb); }
+
+    // After the import of a ".env" file: the file shows the keys in plain text. The function
+    // shows a question with two answers. "Delete" gives the command to the app through the
+    // callback. The callback returns false when the command cannot start; the user then sees
+    // a message. The event `ENV_FILE_DELETED` brings the result of the storage task.
+    void setEnvDeleteRequestCallback(std::function<bool()> cb) { env_delete_request_cb_ = std::move(cb); }
+    void askDeleteEnvFile();
+
+    // The app saves the document now (the same path as Ctrl+S)
+    void setSaveRequestCallback(std::function<void()> cb) { save_request_cb_ = std::move(cb); }
+
+    // The app saves the document before the device enters sleep or powers off
+    void setSleepRequestCallback(std::function<void()> cb) { sleep_request_cb_ = std::move(cb); }
+    void setPowerOffRequestCallback(std::function<void()> cb) { power_off_request_cb_ = std::move(cb); }
+
+    // Run a function on the UI task. Tasks that do not own LVGL use this function to change
+    // the screen.
+    void runOnUi(std::function<void()> fn);
+
+    // Like `runOnUi`, but the caller waits for a free place in the queue, up to `timeout_ms`.
+    // The function returns false when the queue stays full. Use it for a result that the UI
+    // must receive. Do not call it from the UI task.
+    bool runOnUiWaiting(std::function<void()> fn, uint32_t timeout_ms);
 
     // Show WiFi settings
     void showWiFi();
@@ -134,8 +238,27 @@ public:
     // Update editor display
     void updateEditor();
 
-    // Save current project
-    esp_err_t saveCurrentProject();
+    // Show the state of the document in the HUD, when the HUD is visible. The function does
+    // not draw the text again.
+    void refreshHUD();
+
+    // Set the state of the document for the HUD: changes that are not on the card
+    void setUnsavedChanges(bool unsaved) { unsaved_changes_ = unsaved; }
+
+    // Write changed settings to the card now. Call the function before sleep, power off, and
+    // USB drive mode.
+    void flushSettings();
+
+    // A touch or another input of the user. The function resets the auto-sleep timer.
+    void noteUserInput();
+
+    // A count that changes with each new input of the user. The UI task uses it to know
+    // that a command is a new command, not the auto-repeat of a key.
+    uint32_t getInputGeneration() const { return input_generation_; }
+
+    // A number for the screen that is open. The number changes when the UI task opens or
+    // closes a screen.
+    int currentScreenId() const { return static_cast<int>(current_screen_); }
 
     // Input handling
     bool handleKeyEvent(const KeyEvent& event);
@@ -152,7 +275,11 @@ public:
     void setRecoveredContent(const std::string& project_id, const std::string& content);
     void setSaving(bool saving) { saving_ = saving; }
     bool isSaving() const { return saving_; }
+    bool isStorageFormatInProgress() const { return storage_format_in_progress_; }
     int getAutosaveIntervalMinutes() const { return settings_.autosave_interval; }
+
+    // The settings that are in use
+    const AppSettings& getSettings() const { return settings_; }
 
 private:
     UIApp() : running_(false), hud_visible_(false),
@@ -173,9 +300,19 @@ private:
     bool lvgl_ready_ = false;
     bool lvgl_port_enabled_ = false;
     bool export_in_progress_ = false;
+    // The number of the current "Send to Computer". A result of an earlier send has a
+    // different number.
+    uint32_t send_session_ = 0;
     bool recovery_select_restore_ = true;
     bool saving_ = false;
+    bool unsaved_changes_ = false;
     bool storage_format_in_progress_ = false;
+    bool storage_mount_in_progress_ = false;
+    bool settings_dirty_ = false;
+    TickType_t settings_dirty_since_ = 0;
+    uint32_t input_generation_ = 0;
+    // Time of the connection that the user started, in microseconds
+    int64_t wifi_connect_request_us_ = 0;
     size_t session_start_words_ = 0;
     size_t find_index_ = 0;
     std::string recovered_content_;
@@ -188,8 +325,21 @@ private:
     AppSettings settings_;
     int current_orientation_ = -1;
     std::function<void(const std::string& id)> project_open_request_cb_;
+    std::function<void(const std::string& id)> project_opened_cb_;
+    std::function<void(const std::string& id)> project_archive_request_cb_;
     std::function<bool()> storage_format_request_cb_;
+    std::function<bool()> storage_mount_request_cb_;
     std::function<void(bool)> usb_storage_request_cb_;
+    ExportRequestCallback export_request_cb_;
+    std::function<bool(const std::string& command)> export_command_request_cb_;
+    std::function<bool()> logs_export_request_cb_;
+    std::function<bool()> env_delete_request_cb_;
+    std::function<void()> save_request_cb_;
+    std::function<void()> sleep_request_cb_;
+    std::function<void()> power_off_request_cb_;
+
+    // Functions from other tasks that the UI task runs
+    QueueHandle_t ui_call_queue_ = nullptr;
 
     enum class ScreenType {
         Editor,
@@ -236,21 +386,43 @@ private:
     ScreenAIPrompt* ai_prompt_;
     ScreenMagicBar* magic_bar_;
     DialogPowerOff* power_off_dialog_;
+    // The dialogs of the cloud backup. They are on the top layer, above the backup screen.
+    TokenInputDialog* token_dialog_ = nullptr;
+    RepoConfigDialog* repo_dialog_ = nullptr;
+    // The question before the backup is turned off
+    ConfirmDialog* backup_confirm_dialog_ = nullptr;
+    // The question about the ".env" file after the import of its keys
+    ConfirmDialog* env_delete_dialog_ = nullptr;
+    // The target that the user chose. The setup of the backup continues with it after the
+    // dialog of the token.
+    BackupProvider pending_backup_provider_ = BackupProvider::GITHUB_REPO;
+    // True from the moment that the user selects a target until the setup ends
+    bool backup_setup_pending_ = false;
     lv_obj_t* toast_ = nullptr;
     lv_obj_t* toast_label_ = nullptr;
     lv_timer_t* toast_timer_ = nullptr;
 
+    // An event of the task of an AI request. The UI task deletes the event.
     struct AIEvent {
         enum class Type {
-            Delta,
-            Complete
+            Delta,      // A part of the text of the answer is in `text`
+            Complete    // The request ended. `error` is NONE when it succeeded
         };
         Type type;
+        // The number of the request that made the event
+        uint32_t request_id = 0;
         std::string text;
-        bool success = false;
+        AIError error = AIError::NONE;
     };
 
+    // The queue holds the events of one request. It is long, so that a busy UI task does not
+    // lose a part of the answer.
     QueueHandle_t ai_event_queue_ = nullptr;
+    // The number of the AI request that the UI task accepts. Each new request and each cancel
+    // gets the next number. An event of an older number is not valid anymore.
+    std::atomic<uint32_t> ai_request_id_{0};
+    // Start time of the AI request that runs, in milliseconds. 0 when no request runs.
+    int64_t ai_request_start_ms_ = 0;
 
     struct WiFiEvent;
 
@@ -259,17 +431,74 @@ private:
     // Helper methods
     void createProject(const std::string& name);
     void ensureProjectOpen();
-    void openProjectInternal(const std::string& id);
+    // The editor has text that has no project, and the card is available: make a project
+    // for the text. The app then saves the text.
+    void ensureProjectForLooseText();
+    // Make the first project when the device has no project and the user starts to type
+    void ensureFirstProject();
+    // Give the new project a name that no other project has
+    std::string uniqueProjectName() const;
+    void refreshProjectList();
+    // Read the project and load the manuscript. The function does not change the screen.
+    bool openProjectInternal(const std::string& id);
     void handleExport(const std::string& type);
+    // Write the open document to the exports folder. The storage task does the write.
+    void exportToCard(const char* extension);
     void startSendToComputer();
+    // Stop the send and go back to the list. The user pressed Esc or touched **Stop**.
+    void cancelSendToComputer();
+    // The send task reported the result of "Send to Computer". Runs on the UI task.
+    void handleSendResult(uint32_t session, const SendResult& result);
+    // The send task reported how many characters it typed. Runs on the UI task.
+    void updateSendProgress(uint32_t session, size_t sent, size_t total);
     void handleRecovery(bool restore);
+    // Set the changed settings for the card. The write comes 1 second after the last change.
+    void markSettingsDirty();
     void showAIPrompt();
     void hideAIPrompt();
     void submitAIPrompt();
     void startAIPromptRequest(const std::string& prompt);
-    void enqueueAIEvent(AIEvent* event);
+    // Put an event of an AI request in the queue of the UI task. Any task can call the
+    // function. It deletes the event when the request is not valid anymore.
+    void enqueueAIEvent(uint32_t request_id, AIEvent* event);
+    // Stop the AI request that runs, and discard its events. Runs on the UI task.
+    void cancelAIRequest();
     void clearAIEventQueue();
     void enqueueWiFiEvent(WiFiEvent* event);
+    // Set the Wi-Fi screen from the state of the Wi-Fi manager
+    void updateWiFiScreen();
+    // Show the state of the backup on the backup screen
+    void updateBackupScreen();
+    // The keys of the backup screen
+    void handleBackupKeyEvent(const KeyEvent& event);
+    // Put the text of the open document in the queue of the backup. Only the UI task calls the
+    // function: it reads the text of the editor.
+    //  - ESP_ERR_INVALID_STATE: no project is open, or the backup is off or has no target.
+    //  - ESP_ERR_INVALID_SIZE: the text is too large for a backup.
+    //  - ESP_ERR_NO_MEM: the device has no memory for a copy of the text.
+    esp_err_t queueCurrentDocumentForBackup();
+    // Set the target and the switch of the backup from the settings
+    void applyBackupSettings();
+    // The user selected a target on the backup screen. The backup needs a token first.
+    void configureBackup(BackupProvider provider);
+    // Open the dialog for a new GitHub token
+    void promptForBackupToken();
+    // A token is present. Continue the setup with the dialog of the repository, or with a Gist.
+    void finishBackupConfiguration();
+    // "Sync now": the upload starts without the quiet period
+    void syncBackupNow();
+    // The user selected the switch of the backup. A question comes before the backup is off.
+    void toggleBackupEnabled();
+    void setBackupEnabled(bool enabled);
+    // A dialog of the backup is open, or the question about the ".env" file: it gets each key
+    bool dialogVisible() const;
+    void handleDialogKey(const KeyEvent& event);
+    // "Delete" of the question about the ".env" file. The storage task removes the file.
+    void deleteEnvFile();
+    // Close the dialogs of the backup
+    void closeBackupDialogs();
+    // The Wi-Fi manager reported a change of the connection. Runs on the UI task.
+    void handleWiFiStatus(bool connected, const std::string& ssid);
     void handlePowerOffConfirm();
     void handlePowerOffCancel();
     void updateHUD();

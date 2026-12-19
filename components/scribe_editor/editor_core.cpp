@@ -1,32 +1,66 @@
 #include "editor_core.h"
+#include "utf8.h"
+
 #include <algorithm>
-#include <cctype>
-#include <cstdint>
-#include <sstream>
+
+namespace {
+
+size_t countNewlines(const std::string& text, size_t start, size_t end) {
+    size_t count = 0;
+    for (size_t i = start; i < end; i++) {
+        if (text[i] == '\n') count++;
+    }
+    return count;
+}
+
+// 0 = space, 1 = word character, 2 = punctuation
+int charClass(const std::string& text, size_t pos) {
+    const uint32_t cp = utf8::decodeAt(text, pos);
+    if (utf8::isSpace(cp)) return 0;
+    return utf8::isWordChar(cp) ? 1 : 2;
+}
+
+size_t countWords(const std::string& text, size_t start, size_t end) {
+    size_t count = 0;
+    bool in_word = false;
+    for (size_t i = start; i < end;) {
+        const size_t len = std::max<size_t>(1, utf8::charLengthAt(text, i));
+        if (utf8::isSpace(utf8::decodeAt(text, i))) {
+            in_word = false;
+        } else if (!in_word) {
+            in_word = true;
+            count++;
+        }
+        i += len;
+    }
+    return count;
+}
+
+}  // namespace
 
 EditorCore::EditorCore() : mode_(EditorMode::DRAFT) {
     cursor_ = Cursor{0, 0, 0};
 }
 
-void EditorCore::load(const std::string& content) {
-    piece_table_.load(content);
+void EditorCore::load(const std::string& text) {
+    piece_table_.load(text);
+    text_cache_ = text;
     cursor_ = Cursor{0, 0, 0};
     selection_ = Selection{0, 0};
     undo_stack_.clear();
-    revision_++;
-    updateCursorLineCol();
+    line_count_ = 1 + countNewlines(text, 0, text.size());
     updateWordCount();
-}
-
-std::string EditorCore::getText() const {
-    return piece_table_.getText();
+    anchor_valid_ = false;
+    goal_x_ = -1;
+    updateCursorLineCol();
+    revision_++;
 }
 
 std::string EditorCore::getSelectedText() const {
     if (!hasSelection()) {
         return "";
     }
-    return piece_table_.getTextRange(selection_.min(), selection_.max());
+    return text_cache_.substr(selection_.min(), selection_.length());
 }
 
 EditorSnapshot EditorCore::createSnapshot(const std::string& project_id) const {
@@ -39,89 +73,136 @@ EditorSnapshot EditorCore::createSnapshot(const std::string& project_id) const {
     };
 }
 
+// ============================================================================
+// Cursor movement
+// ============================================================================
+
 void EditorCore::moveCursor(size_t pos) {
-    if (pos > piece_table_.length()) pos = piece_table_.length();
-    cursor_.pos = pos;
+    if (pos > text_cache_.length()) pos = text_cache_.length();
+    // A position that a caller reads from storage can be inside a UTF-8 character.
+    cursor_.pos = utf8::charStart(text_cache_, pos);
     clearSelection();
+    goal_x_ = -1;
     updateCursorLineCol();
 }
 
 void EditorCore::moveCursorRelative(int delta) {
-    int64_t new_pos = static_cast<int64_t>(cursor_.pos) + delta;
-    if (new_pos < 0) {
-        new_pos = 0;
+    const std::string& text = text_cache_;
+    size_t pos = cursor_.pos;
+    if (delta < 0) {
+        for (int i = 0; i < -delta && pos > 0; i++) {
+            pos = utf8::prevCharStart(text, pos);
+        }
+    } else {
+        for (int i = 0; i < delta && pos < text.length(); i++) {
+            pos = utf8::nextCharStart(text, pos);
+        }
     }
-    size_t length = piece_table_.length();
-    if (new_pos > static_cast<int64_t>(length)) {
-        new_pos = static_cast<int64_t>(length);
-    }
-    moveCursor(static_cast<size_t>(new_pos));
+    moveCursor(pos);
 }
 
 void EditorCore::moveCursorLine(int delta) {
-    moveCursor(calculateLineMoveTarget(delta));
+    moveCursorVertical(delta, false);
+}
+
+void EditorCore::moveCursorPage(int direction) {
+    int rows = kFallbackPageRows;
+    if (row_navigator_) {
+        rows = row_navigator_->visibleRows() - 1;  // One row stays visible, for orientation
+        if (rows < 1) rows = 1;
+    }
+    moveCursorVertical(direction < 0 ? -rows : rows, false);
 }
 
 void EditorCore::moveCursorRelativeSelect(int delta) {
-    int64_t new_pos = static_cast<int64_t>(cursor_.pos) + delta;
-    if (new_pos < 0) {
-        new_pos = 0;
-    }
-    size_t length = piece_table_.length();
-    if (new_pos > static_cast<int64_t>(length)) {
-        new_pos = static_cast<int64_t>(length);
+    const std::string& text = text_cache_;
+    size_t pos = cursor_.pos;
+    if (delta < 0) {
+        for (int i = 0; i < -delta && pos > 0; i++) {
+            pos = utf8::prevCharStart(text, pos);
+        }
+    } else {
+        for (int i = 0; i < delta && pos < text.length(); i++) {
+            pos = utf8::nextCharStart(text, pos);
+        }
     }
 
     if (!hasSelection()) {
         selection_.start = cursor_.pos;
     }
-    selection_.end = static_cast<size_t>(new_pos);
-    cursor_.pos = selection_.end;
+    selection_.end = pos;
+    cursor_.pos = pos;
+    goal_x_ = -1;
     updateCursorLineCol();
 }
 
 void EditorCore::moveCursorLineSelect(int delta) {
-    size_t target_pos = calculateLineMoveTarget(delta);
-    if (!hasSelection()) {
-        selection_.start = cursor_.pos;
+    moveCursorVertical(delta, true);
+}
+
+void EditorCore::moveCursorPageSelect(int direction) {
+    int rows = kFallbackPageRows;
+    if (row_navigator_) {
+        rows = row_navigator_->visibleRows() - 1;
+        if (rows < 1) rows = 1;
     }
-    selection_.end = target_pos;
-    cursor_.pos = target_pos;
+    moveCursorVertical(direction < 0 ? -rows : rows, true);
+}
+
+void EditorCore::moveCursorVertical(int rows, bool extend_selection) {
+    size_t target;
+    if (row_navigator_) {
+        target = row_navigator_->moveByRows(text_cache_, cursor_.pos, rows, &goal_x_);
+    } else {
+        goal_x_ = -1;
+        target = calculateLineMoveTarget(rows);
+    }
+
+    const size_t origin = cursor_.pos;
+    cursor_.pos = std::min(target, text_cache_.length());
+    if (extend_selection) {
+        if (!hasSelection()) {
+            selection_.start = origin;
+        }
+        selection_.end = cursor_.pos;
+    } else {
+        selection_.start = selection_.end = cursor_.pos;
+    }
     updateCursorLineCol();
 }
 
-void EditorCore::moveCursorWord(int direction) {
-    std::string text = getText();
-    size_t pos = cursor_.pos;
-    auto is_word_char = [](char c) {
-        return std::isalnum(static_cast<unsigned char>(c)) || c == '_';
-    };
-
-    if (direction > 0) {  // Forward
-        while (pos < text.length() && is_word_char(text[pos])) pos++;
-        while (pos < text.length() && !is_word_char(text[pos]) && !std::isspace(static_cast<unsigned char>(text[pos]))) pos++;
-        while (pos < text.length() && std::isspace(static_cast<unsigned char>(text[pos]))) pos++;
-    } else {  // Backward
-        if (pos > 0) pos--;
-        while (pos > 0 && std::isspace(static_cast<unsigned char>(text[pos]))) pos--;
-        while (pos > 0 && !is_word_char(text[pos]) && !std::isspace(static_cast<unsigned char>(text[pos]))) pos--;
-        while (pos > 0 && is_word_char(text[pos - 1])) pos--;
+size_t EditorCore::wordBoundary(size_t pos, int direction) const {
+    const std::string& text = text_cache_;
+    const size_t length = text.length();
+    if (direction > 0) {
+        // Skip the word, then the punctuation, then the spaces.
+        while (pos < length && charClass(text, pos) == 1) pos = utf8::nextCharStart(text, pos);
+        while (pos < length && charClass(text, pos) == 2) pos = utf8::nextCharStart(text, pos);
+        while (pos < length && charClass(text, pos) == 0) pos = utf8::nextCharStart(text, pos);
+    } else {
+        if (pos == 0) return 0;
+        pos = utf8::prevCharStart(text, pos);
+        while (pos > 0 && charClass(text, pos) == 0) pos = utf8::prevCharStart(text, pos);
+        while (pos > 0 && charClass(text, pos) == 2) pos = utf8::prevCharStart(text, pos);
+        while (pos > 0 && charClass(text, utf8::prevCharStart(text, pos)) == 1) {
+            pos = utf8::prevCharStart(text, pos);
+        }
     }
+    return pos;
+}
 
-    moveCursor(pos);
+void EditorCore::moveCursorWord(int direction) {
+    moveCursor(wordBoundary(cursor_.pos, direction));
 }
 
 void EditorCore::moveCursorLineEnd() {
-    std::string text = getText();
-    size_t pos = cursor_.pos;
-    while (pos < text.length() && text[pos] != '\n') pos++;
-    moveCursor(pos);
+    const size_t pos = text_cache_.find('\n', cursor_.pos);
+    moveCursor(pos == std::string::npos ? text_cache_.length() : pos);
 }
 
 void EditorCore::moveCursorLineStart() {
-    std::string text = getText();
     size_t pos = cursor_.pos;
-    while (pos > 0 && text[pos-1] != '\n') pos--;
+    while (pos > 0 && text_cache_[pos - 1] != '\n') pos--;
     moveCursor(pos);
 }
 
@@ -130,70 +211,132 @@ void EditorCore::moveCursorDocumentStart() {
 }
 
 void EditorCore::moveCursorDocumentEnd() {
-    moveCursor(piece_table_.length());
+    moveCursor(text_cache_.length());
 }
 
+// ============================================================================
+// Selection
+// ============================================================================
+
 void EditorCore::selectRange(size_t start, size_t end) {
+    const size_t length = text_cache_.length();
+    if (start > length) start = length;
+    if (end > length) end = length;
+    // Both ends must be at the start of a character, else an edit splits a character.
+    start = utf8::charStart(text_cache_, start);
+    end = utf8::charStart(text_cache_, end);
     selection_.start = start;
     selection_.end = end;
     cursor_.pos = end;
+    goal_x_ = -1;
     updateCursorLineCol();
 }
 
 void EditorCore::selectWord() {
-    std::string text = getText();
-    size_t start = cursor_.pos;
-    size_t end = cursor_.pos;
-    auto is_word_char = [](char c) {
-        return std::isalnum(static_cast<unsigned char>(c)) || c == '_';
-    };
-
-    while (start > 0 && is_word_char(text[start - 1])) start--;
-    while (end < text.length() && is_word_char(text[end])) end++;
-
+    const std::string& text = text_cache_;
+    size_t start = utf8::charStart(text, cursor_.pos);
+    size_t end = start;
+    while (start > 0 && utf8::isWordChar(utf8::decodeAt(text, utf8::prevCharStart(text, start)))) {
+        start = utf8::prevCharStart(text, start);
+    }
+    while (end < text.length() && utf8::isWordChar(utf8::decodeAt(text, end))) {
+        end = utf8::nextCharStart(text, end);
+    }
     selectRange(start, end);
 }
 
 void EditorCore::selectAll() {
-    selectRange(0, piece_table_.length());
+    selectRange(0, text_cache_.length());
 }
 
 void EditorCore::clearSelection() {
     selection_.start = selection_.end = cursor_.pos;
 }
 
-void EditorCore::insert(const std::string& text) {
-    size_t pos = hasSelection() ? selection_.min() : cursor_.pos;
+// ============================================================================
+// Edits
+// ============================================================================
 
-    if (hasSelection()) {
-        std::string deleted = piece_table_.getTextRange(selection_.min(), selection_.max());
-        undo_stack_.push(Command{CommandType::DELETE, selection_.min(), deleted, deleted.length()});
-        piece_table_.remove(selection_.min(), selection_.max());
-        pos = selection_.min();
-        clearSelection();
+void EditorCore::editText(size_t pos, size_t removed_len, const std::string& inserted) {
+    if (removed_len == 0 && inserted.empty()) return;
+
+    // The word count changes only in the words that touch the edit.
+    const size_t old_words = windowWordCount(pos, removed_len);
+    const size_t removed_newlines = countNewlines(text_cache_, pos, pos + removed_len);
+
+    if (removed_len > 0) {
+        piece_table_.remove(pos, pos + removed_len);
+    }
+    if (!inserted.empty()) {
+        piece_table_.insert(pos, inserted);
+    }
+    piece_table_.maybeCompact();
+
+    text_cache_.replace(pos, removed_len, inserted);
+
+    const size_t new_words = windowWordCount(pos, inserted.length());
+    word_count_ = (word_count_ + new_words) - old_words;
+    const size_t inserted_newlines = countNewlines(inserted, 0, inserted.length());
+    line_count_ = (line_count_ + inserted_newlines) - removed_newlines;
+
+    // The line anchor moves with the text after the edit.
+    if (anchor_valid_) {
+        if (anchor_pos_ >= pos + removed_len) {
+            anchor_pos_ = (anchor_pos_ - removed_len) + inserted.length();
+            anchor_line_ = (anchor_line_ + inserted_newlines) - removed_newlines;
+        } else if (anchor_pos_ > pos) {
+            anchor_valid_ = false;
+        }
+    }
+    goal_x_ = -1;
+    revision_++;
+}
+
+void EditorCore::insert(const std::string& text) {
+    if (text.empty()) {
+        if (hasSelection()) {
+            deleteSelection();
+        }
+        return;
     }
 
-    piece_table_.insert(pos, text);
-    undo_stack_.push(Command{CommandType::INSERT, pos, text, text.length()});
+    const bool replaces = hasSelection();
+    const size_t pos = replaces ? selection_.min() : cursor_.pos;
+    const size_t removed_len = replaces ? selection_.length() : 0;
+    const std::string replaced = replaces ? text_cache_.substr(pos, removed_len) : std::string();
+
+    editText(pos, removed_len, text);
+
+    // The replacement of the selection is one undo step. A user sees "type over a word" as one
+    // action, thus one undo brings the word back.
+    if (replaces) {
+        undo_stack_.push(Command{CommandType::REPLACE, pos, text, removed_len, replaced});
+    } else {
+        undo_stack_.push(Command{CommandType::INSERT, pos, text, text.length(), std::string()});
+    }
 
     cursor_.pos = pos + text.length();
-    revision_++;
+    selection_.start = selection_.end = cursor_.pos;
     updateCursorLineCol();
-    updateWordCount();
 }
 
 void EditorCore::deleteSelection() {
     if (!hasSelection()) return;
+    removeRange(selection_.min(), selection_.max());
+}
 
-    std::string deleted = piece_table_.getTextRange(selection_.min(), selection_.max());
-    undo_stack_.push(Command{CommandType::DELETE, selection_.min(), deleted, deleted.length()});
-    piece_table_.remove(selection_.min(), selection_.max());
+void EditorCore::removeRange(size_t start, size_t end) {
+    if (end > text_cache_.length()) end = text_cache_.length();
+    if (start >= end) return;
 
-    cursor_.pos = selection_.min();
+    const size_t length = end - start;
+    const std::string deleted = text_cache_.substr(start, length);
+    editText(start, length, "");
+    undo_stack_.push(Command{CommandType::DELETE, start, deleted, length, std::string()});
+
+    cursor_.pos = start;
     clearSelection();
-    revision_++;
     updateCursorLineCol();
-    updateWordCount();
 }
 
 void EditorCore::deleteChar(int direction) {
@@ -202,22 +345,15 @@ void EditorCore::deleteChar(int direction) {
         return;
     }
 
-    if (direction < 0) {  // Backspace
+    const std::string& text = text_cache_;
+    if (direction < 0) {  // Backspace: remove the character before the cursor
         if (cursor_.pos == 0) return;
-        std::string text = getText();
-        std::string deleted = text.substr(cursor_.pos - 1, 1);
-        undo_stack_.push(Command{CommandType::DELETE, cursor_.pos - 1, deleted, 1});
-        piece_table_.remove(cursor_.pos - 1, cursor_.pos);
-        moveCursorRelative(-1);
-    } else {  // Delete
-        if (cursor_.pos >= piece_table_.length()) return;
-        std::string text = getText();
-        std::string deleted = text.substr(cursor_.pos, 1);
-        undo_stack_.push(Command{CommandType::DELETE, cursor_.pos, deleted, 1});
-        piece_table_.remove(cursor_.pos, cursor_.pos + 1);
+        const size_t start = utf8::prevCharStart(text, cursor_.pos);
+        removeRange(start, cursor_.pos);
+    } else {  // Delete: remove the character at the cursor
+        if (cursor_.pos >= text.length()) return;
+        removeRange(cursor_.pos, utf8::nextCharStart(text, cursor_.pos));
     }
-    revision_++;
-    updateWordCount();
 }
 
 void EditorCore::deleteWord(int direction) {
@@ -225,80 +361,63 @@ void EditorCore::deleteWord(int direction) {
         deleteSelection();
         return;
     }
-
-    size_t start = cursor_.pos;
-    size_t end = cursor_.pos;
-
-    std::string text = getText();
-    auto is_word_char = [](char c) {
-        return std::isalnum(static_cast<unsigned char>(c)) || c == '_';
-    };
-
-    if (direction < 0) {  // Ctrl+Backspace
-        if (start == 0) return;
-        start--;
-        while (start > 0 && std::isspace(static_cast<unsigned char>(text[start]))) start--;
-        while (start > 0 && !is_word_char(text[start]) && !std::isspace(static_cast<unsigned char>(text[start]))) start--;
-        while (start > 0 && is_word_char(text[start - 1])) start--;
-    } else {  // Ctrl+Delete
-        while (end < text.length() && is_word_char(text[end])) end++;
-        while (end < text.length() && !is_word_char(text[end]) && !std::isspace(static_cast<unsigned char>(text[end]))) end++;
-        while (end < text.length() && std::isspace(static_cast<unsigned char>(text[end]))) end++;
-    }
-
-    std::string deleted = piece_table_.getTextRange(start, end);
-    undo_stack_.push(Command{CommandType::DELETE, start, deleted, deleted.length()});
-    piece_table_.remove(start, end);
-
-    cursor_.pos = start;
-    revision_++;
-    updateCursorLineCol();
-    updateWordCount();
+    const size_t boundary = wordBoundary(cursor_.pos, direction);
+    if (boundary == cursor_.pos) return;
+    removeRange(std::min(boundary, cursor_.pos), std::max(boundary, cursor_.pos));
 }
+
+// ============================================================================
+// Undo and redo
+// ============================================================================
 
 void EditorCore::undo() {
     if (!canUndo()) return;
-    Command cmd = undo_stack_.undo();
+    const Command cmd = undo_stack_.undo();
 
     if (cmd.type == CommandType::INSERT) {
-        piece_table_.remove(cmd.position, cmd.position + cmd.length);
+        editText(cmd.position, cmd.length, "");
         cursor_.pos = cmd.position;
     } else if (cmd.type == CommandType::DELETE) {
-        piece_table_.insert(cmd.position, cmd.text);
+        editText(cmd.position, 0, cmd.text);
         cursor_.pos = cmd.position + cmd.length;
+    } else if (cmd.type == CommandType::REPLACE) {
+        editText(cmd.position, cmd.text.length(), cmd.replaced_text);
+        cursor_.pos = cmd.position + cmd.replaced_text.length();
     }
 
     clearSelection();
-    revision_++;
     updateCursorLineCol();
-    updateWordCount();
 }
 
 void EditorCore::redo() {
     if (!canRedo()) return;
-    Command cmd = undo_stack_.redo();
+    const Command cmd = undo_stack_.redo();
 
     if (cmd.type == CommandType::INSERT) {
-        piece_table_.insert(cmd.position, cmd.text);
+        editText(cmd.position, 0, cmd.text);
         cursor_.pos = cmd.position + cmd.length;
     } else if (cmd.type == CommandType::DELETE) {
-        piece_table_.remove(cmd.position, cmd.position + cmd.length);
+        editText(cmd.position, cmd.length, "");
         cursor_.pos = cmd.position;
+    } else if (cmd.type == CommandType::REPLACE) {
+        editText(cmd.position, cmd.length, cmd.text);
+        cursor_.pos = cmd.position + cmd.text.length();
     }
 
     clearSelection();
-    revision_++;
     updateCursorLineCol();
-    updateWordCount();
 }
+
+// ============================================================================
+// Find
+// ============================================================================
 
 std::vector<EditorCore::Match> EditorCore::find(const std::string& query) const {
     std::vector<Match> matches;
     if (query.empty()) return matches;
 
-    std::string text = getText();
     size_t pos = 0;
-    while ((pos = text.find(query, pos)) != std::string::npos) {
+    while ((pos = text_cache_.find(query, pos)) != std::string::npos) {
         matches.push_back({pos, pos + query.length()});
         pos += query.length();
     }
@@ -307,93 +426,94 @@ std::vector<EditorCore::Match> EditorCore::find(const std::string& query) const 
 
 size_t EditorCore::findNext(const std::string& query, size_t from) const {
     if (query.empty()) return from;
-    std::string text = getText();
-    size_t pos = text.find(query, from);
+    const size_t pos = text_cache_.find(query, from);
     return (pos != std::string::npos) ? pos : from;
 }
 
 size_t EditorCore::findPrev(const std::string& query, size_t from) const {
     if (query.empty()) return from;
-    std::string text = getText();
-    size_t pos = text.rfind(query, from);
+    const size_t pos = text_cache_.rfind(query, from);
     return (pos != std::string::npos) ? pos : from;
 }
 
 std::string EditorCore::getTextAroundCursor(size_t chars_before, size_t chars_after) const {
-    std::string text = getText();
     size_t start = (cursor_.pos > chars_before) ? cursor_.pos - chars_before : 0;
-    size_t end = std::min(cursor_.pos + chars_after, text.length());
-    return text.substr(start, end - start);
+    size_t end = std::min(cursor_.pos + chars_after, text_cache_.length());
+    return text_cache_.substr(start, end - start);
+}
+
+// ============================================================================
+// Counts and cursor line
+// ============================================================================
+
+size_t EditorCore::windowWordCount(size_t pos, size_t removed_len) const {
+    // The range starts at a space before `pos` and ends at a space after the edit. A word is a
+    // run of characters that are not spaces. Thus the range holds all the words that the edit can
+    // change, and no word crosses the ends of the range.
+    const std::string& text = text_cache_;
+    size_t start = pos;
+    while (start > 0 && !utf8::isSpace(utf8::decodeAt(text, utf8::prevCharStart(text, start)))) {
+        start = utf8::prevCharStart(text, start);
+    }
+    size_t end = pos + removed_len;
+    while (end < text.length() && !utf8::isSpace(utf8::decodeAt(text, end))) {
+        end = utf8::nextCharStart(text, end);
+    }
+    return countWords(text, start, end);
+}
+
+void EditorCore::updateWordCount() {
+    word_count_ = countWords(text_cache_, 0, text_cache_.length());
 }
 
 void EditorCore::updateCursorLineCol() {
-    std::string text = getText();
-    cursor_.line = 0;
-    cursor_.col = 0;
+    const std::string& text = text_cache_;
+    const size_t pos = std::min(cursor_.pos, text.length());
+    cursor_.pos = pos;
 
-    size_t pos = 0;
-    while (pos < cursor_.pos && pos < text.length()) {
-        if (text[pos] == '\n') {
-            cursor_.line++;
-            cursor_.col = 0;
-        } else {
-            cursor_.col++;
-        }
-        pos++;
+    // Count the newlines from the last computed position, not from the start of the text.
+    size_t line = 0;
+    if (anchor_valid_ && pos >= anchor_pos_) {
+        line = anchor_line_ + countNewlines(text, anchor_pos_, pos);
+    } else if (anchor_valid_) {
+        line = anchor_line_ - countNewlines(text, pos, anchor_pos_);
+    } else {
+        line = countNewlines(text, 0, pos);
     }
 
-    line_count_ = 1;
-    for (char c : text) {
-        if (c == '\n') line_count_++;
-    }
+    const size_t line_start = pos > 0 ? text.rfind('\n', pos - 1) + 1 : 0;
+    cursor_.line = line;
+    cursor_.col = utf8::countChars(text, line_start, pos);
+    anchor_pos_ = pos;
+    anchor_line_ = line;
+    anchor_valid_ = true;
 }
 
 size_t EditorCore::calculateLineMoveTarget(int delta) const {
     if (delta == 0) return cursor_.pos;
 
-    std::string text = getText();
-    if (text.empty()) {
-        return 0;
-    }
+    const std::string& text = text_cache_;
 
-    int64_t target_line = static_cast<int64_t>(cursor_.line) + delta;
-    if (target_line < 0) target_line = 0;
-    if (target_line >= static_cast<int64_t>(line_count_)) {
-        target_line = static_cast<int64_t>(line_count_ - 1);
-    }
-
-    size_t line_start = 0;
-    size_t line = 0;
-    for (size_t i = 0; i < text.length() && line < static_cast<size_t>(target_line); ++i) {
-        if (text[i] == '\n') {
-            line++;
-            line_start = i + 1;
+    // Start of the paragraph that is `delta` paragraphs away.
+    size_t line_start = cursor_.pos > 0 ? text.rfind('\n', cursor_.pos - 1) + 1 : 0;
+    if (delta > 0) {
+        for (int i = 0; i < delta; i++) {
+            const size_t nl = text.find('\n', line_start);
+            if (nl == std::string::npos) break;  // The cursor is on the last paragraph
+            line_start = nl + 1;
+        }
+    } else {
+        for (int i = 0; i < -delta && line_start > 0; i++) {
+            // The byte before a paragraph start is a newline. Search before that newline.
+            line_start = line_start >= 2 ? text.rfind('\n', line_start - 2) + 1 : 0;
         }
     }
 
-    size_t line_end = line_start;
-    while (line_end < text.length() && text[line_end] != '\n') {
-        line_end++;
+    const size_t line_end = std::min(text.find('\n', line_start), text.length());
+    const size_t target_col = std::min(cursor_.col, utf8::countChars(text, line_start, line_end));
+    size_t offset = 0;
+    for (size_t i = 0; i < target_col; i++) {
+        offset += std::max<size_t>(1, utf8::charLengthAt(text, line_start + offset));
     }
-
-    size_t target_col = std::min(cursor_.col, line_end - line_start);
-    return line_start + target_col;
-}
-
-void EditorCore::updateWordCount() {
-    std::string text = getText();
-    word_count_ = 0;
-    bool in_word = false;
-
-    for (char c : text) {
-        if (std::isspace(static_cast<unsigned char>(c))) {
-            if (in_word) {
-                word_count_++;
-                in_word = false;
-            }
-        } else {
-            in_word = true;
-        }
-    }
-    if (in_word) word_count_++;
+    return line_start + offset;
 }

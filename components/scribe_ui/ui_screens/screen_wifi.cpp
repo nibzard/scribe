@@ -1,5 +1,6 @@
 #include "screen_wifi.h"
-#include "../../scribe_utils/strings.h"
+#include "../../scribe_utils/localization.h"
+#include "utf8.h"
 #include "../theme/theme.h"
 #include <esp_log.h>
 
@@ -160,7 +161,9 @@ void ScreenWiFi::show() {
             lv_obj_set_style_text_font(back_btn_, Theme::getUIFont(Theme::UiFontRole::Body), 0);
         }
         lv_screen_load(screen_);
-        updateStatus(wifi_enabled_, wifi_connected_);
+        updateStatus(wifi_enabled_, wifi_connected_,
+                     connected_ssid_.empty() ? nullptr : connected_ssid_.c_str(),
+                     connecting_ssid_.empty() ? nullptr : connecting_ssid_.c_str());
         rebuildList();
     }
 }
@@ -171,9 +174,12 @@ void ScreenWiFi::hide() {
     }
 }
 
-void ScreenWiFi::updateStatus(bool enabled, bool connected, const char* ssid) {
+void ScreenWiFi::updateStatus(bool enabled, bool connected, const char* ssid,
+                              const char* connecting_ssid) {
     wifi_enabled_ = enabled;
     wifi_connected_ = connected;
+    connected_ssid_ = ssid ? ssid : "";
+    connecting_ssid_ = connecting_ssid ? connecting_ssid : "";
     if (!enabled) {
         scanning_ = false;
         if (password_visible_) {
@@ -195,19 +201,28 @@ void ScreenWiFi::updateStatus(bool enabled, bool connected, const char* ssid) {
         }
     }
 
-    if (ssid_label_) {
-        if (!enabled) {
-            lv_label_set_text(ssid_label_, Strings::getInstance().get("wifi.status_off"));
-        } else if (connected && ssid && ssid[0] != '\0') {
-            std::string text = Strings::getInstance().format("wifi.status_connected",
-                {{"ssid", ssid}});
-            lv_label_set_text(ssid_label_, text.c_str());
-        } else {
-            lv_label_set_text(ssid_label_, Strings::getInstance().get("wifi.status_disconnected"));
-        }
-    }
-
+    updateConnectionLabel();
     rebuildList();
+}
+
+void ScreenWiFi::updateConnectionLabel() {
+    if (!ssid_label_) {
+        return;
+    }
+    Strings& strings = Strings::getInstance();
+    if (scanning_) {
+        lv_label_set_text(ssid_label_, strings.get("wifi.scanning"));
+    } else if (!wifi_enabled_) {
+        lv_label_set_text(ssid_label_, strings.get("wifi.status_off"));
+    } else if (wifi_connected_) {
+        std::string text = strings.format("wifi.status_connected", {{"ssid", connected_ssid_}});
+        lv_label_set_text(ssid_label_, text.c_str());
+    } else if (!connecting_ssid_.empty()) {
+        std::string text = strings.format("wifi.connecting", {{"ssid", connecting_ssid_}});
+        lv_label_set_text(ssid_label_, text.c_str());
+    } else {
+        lv_label_set_text(ssid_label_, strings.get("wifi.status_disconnected"));
+    }
 }
 
 void ScreenWiFi::toggleWiFi(lv_obj_t* obj, lv_event_t* event) {
@@ -228,16 +243,14 @@ void ScreenWiFi::toggleWiFi(lv_obj_t* obj, lv_event_t* event) {
 void ScreenWiFi::setNetworks(const std::vector<WiFiNetwork>& networks) {
     networks_ = networks;
     scanning_ = false;
-    if (ssid_label_ && wifi_enabled_ && !wifi_connected_) {
-        lv_label_set_text(ssid_label_, Strings::getInstance().get("wifi.status_disconnected"));
-    }
+    updateConnectionLabel();
     rebuildList();
 }
 
 void ScreenWiFi::setScanning(bool scanning) {
     scanning_ = scanning;
-    if (!scanning_ && ssid_label_ && wifi_enabled_ && !wifi_connected_) {
-        lv_label_set_text(ssid_label_, Strings::getInstance().get("wifi.status_disconnected"));
+    if (!scanning_) {
+        updateConnectionLabel();
     }
     rebuildList();
 }
@@ -253,13 +266,13 @@ bool ScreenWiFi::handleKeyEvent(const KeyEvent& event) {
             return true;
         }
         if (event.key == KeyEvent::Key::ENTER) {
-            if (!pending_ssid_.empty() && connect_cb_) {
-                connect_cb_(pending_ssid_, password_);
-            }
-            if (ssid_label_ && !pending_ssid_.empty()) {
-                std::string msg = Strings::getInstance().format("wifi.connecting",
-                    {{"ssid", pending_ssid_}});
-                lv_label_set_text(ssid_label_, msg.c_str());
+            if (!pending_ssid_.empty()) {
+                // Without a callback, the screen shows the state that the user asked for.
+                const bool started = connect_cb_ ? connect_cb_(pending_ssid_, password_) : true;
+                if (started) {
+                    connecting_ssid_ = pending_ssid_;
+                    updateConnectionLabel();
+                }
             }
             hidePasswordPrompt();
             return true;
@@ -269,7 +282,7 @@ bool ScreenWiFi::handleKeyEvent(const KeyEvent& event) {
             return true;
         }
         if (event.isPrintable() && !event.ctrl && !event.alt && !event.meta) {
-            appendPasswordChar(event.char_code);
+            appendPasswordText(event.textString());
             return true;
         }
         return true;
@@ -352,9 +365,11 @@ void ScreenWiFi::rebuildList() {
     for (size_t i = 0; i < networks_.size(); ++i) {
         const auto& net = networks_[i];
         char buf[128];
-        const char* lock = net.secure ? LV_SYMBOL_OK : LV_SYMBOL_WIFI;
-        int rssi = net.rssi;
-        snprintf(buf, sizeof(buf), "%s  %s (%ddBm)", lock, net.ssid.c_str(), rssi);
+        // The font has no padlock. The text says whether the network needs a password.
+        Strings& strings = Strings::getInstance();
+        const char* kind = net.secure ? strings.get("wifi.net_secure") : strings.get("wifi.net_open");
+        snprintf(buf, sizeof(buf), "%s  %s (%ddBm) %s", LV_SYMBOL_WIFI, net.ssid.c_str(), net.rssi,
+                 kind);
         lv_obj_t* btn = lv_list_add_button(list_, LV_SYMBOL_LIST, buf);
         lv_obj_set_style_bg_color(btn, colors.selection, LV_PART_MAIN | LV_STATE_CHECKED);
         lv_obj_set_style_bg_opa(btn, LV_OPA_COVER, LV_PART_MAIN | LV_STATE_CHECKED);
@@ -412,13 +427,11 @@ void ScreenWiFi::selectCurrent() {
         showPasswordPrompt(net.ssid);
         return;
     }
-    if (connect_cb_) {
-        connect_cb_(net.ssid, "");
-    }
-    if (ssid_label_) {
-        std::string msg = Strings::getInstance().format("wifi.connecting",
-            {{"ssid", net.ssid}});
-        lv_label_set_text(ssid_label_, msg.c_str());
+    // Without a callback, the screen shows the state that the user asked for.
+    const bool started = connect_cb_ ? connect_cb_(net.ssid, "") : true;
+    if (started) {
+        connecting_ssid_ = net.ssid;
+        updateConnectionLabel();
     }
 }
 
@@ -496,20 +509,22 @@ void ScreenWiFi::hidePasswordPrompt() {
     password_.clear();
 }
 
-void ScreenWiFi::appendPasswordChar(char c) {
-    if (c == '\0') {
+void ScreenWiFi::appendPasswordText(const std::string& text) {
+    if (text.empty()) {
         return;
     }
-    if (password_.size() >= 63) {
+    // A WPA passphrase has 63 bytes at most.
+    if (password_.size() + text.size() > 63) {
         return;
     }
-    password_.push_back(c);
+    password_.append(text);
     updatePasswordLabel();
 }
 
 void ScreenWiFi::backspacePassword() {
     if (!password_.empty()) {
-        password_.pop_back();
+        // Remove one UTF-8 character
+        password_.resize(utf8::prevCharStart(password_, password_.size()));
         updatePasswordLabel();
     }
 }
@@ -522,6 +537,6 @@ void ScreenWiFi::updatePasswordLabel() {
         lv_label_set_text(password_value_, Strings::getInstance().get("wifi.password_empty"));
         return;
     }
-    std::string masked(password_.size(), '*');
+    std::string masked(utf8::countChars(password_, 0, password_.size()), '*');
     lv_label_set_text(password_value_, masked.c_str());
 }

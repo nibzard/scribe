@@ -5,7 +5,6 @@ idf_component_register(SRCS
     "wifi_manager.cpp"
     "github_backup.cpp"
     "ai_assist.cpp"
-    "audio_feedback.cpp"
     "audio_manager.cpp"
     "imu_manager.cpp"
     "env_importer.cpp"

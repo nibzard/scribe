@@ -260,19 +260,6 @@ esp_err_t AudioManager::setSpeakerVolume(uint8_t volume) {
     return ret;
 }
 
-esp_err_t AudioManager::record(std::vector<int16_t>& data, uint32_t duration_ms, float gain) {
-    if (!mic_ready_.load() || !s_record_dev) {
-        return ESP_ERR_INVALID_STATE;
-    }
-
-    const size_t total_samples =
-        static_cast<size_t>(kSampleRateHz) * kRecordChannels * duration_ms / 1000;
-    data.resize(total_samples);
-
-    esp_codec_dev_set_in_gain(s_record_dev, gain);
-    return esp_codec_dev_read(s_record_dev, data.data(), data.size() * sizeof(int16_t));
-}
-
 esp_err_t AudioManager::playBlocking(const std::vector<int16_t>& data) {
     if (!speaker_ready_.load() || !s_play_dev) {
         return ESP_ERR_INVALID_STATE;

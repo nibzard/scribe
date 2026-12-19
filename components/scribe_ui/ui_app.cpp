@@ -7,7 +7,7 @@
 #include "../scribe_export/send_to_computer.h"
 #include "../scribe_input/keymap.h"
 #include "../scribe_utils/string_utils.h"
-#include "../scribe_utils/strings.h"
+#include "../scribe_utils/localization.h"
 #include "ui_screens/screen_editor.h"
 #include "ui_screens/screen_menu.h"
 #include "ui_screens/screen_projects.h"
@@ -28,10 +28,13 @@
 #include "ui_screens/screen_ai_prompt.h"
 #include "ui_screens/screen_magic_bar.h"
 #include "ui_screens/dialog_power_off.h"
+#include "ui_screens/dialog_backup.h"
+#include "ui_screens/confirm_dialog.h"
 #include "theme/theme.h"
 #include "editor_core.h"
 #include "project_library.h"
 #include "storage_manager.h"
+#include "file_utils.h"
 #include "recovery.h"
 #include "session_state.h"
 #include "settings_store.h"
@@ -54,7 +57,10 @@
 #include <cmath>
 #include <cstring>
 #include <ctime>
+#include <new>
 #include <esp_system.h>
+#include <esp_timer.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 static const char* TAG = "SCRIBE_UI";
@@ -64,6 +70,30 @@ constexpr float kImuOrientationMinTiltG = 0.35f;
 constexpr float kImuOrientationMinDeltaG = 0.15f;
 constexpr bool kImuPortraitPositiveIsUpright = true;
 constexpr bool kImuLandscapePositiveIsUpright = false;
+// The settings file is written this time after the last change of a setting. A key that
+// repeats changes a setting every 35 ms.
+constexpr uint32_t kSettingsWriteDelayMs = 1000;
+// Longest time for one AI request, in milliseconds. The AI service limits each wait for data,
+// but a stream that sends data without an end can run longer.
+constexpr int64_t kAiRequestLimitMs = 120000;
+
+// The message for the user about an error of the AI service
+const char* aiErrorText(AIError error) {
+    Strings& strings = Strings::getInstance();
+    switch (error) {
+        case AIError::AUTH:
+            return strings.get("ai.error_auth");
+        case AIError::RATE_LIMITED:
+            return strings.get("ai.error_busy");
+        case AIError::OFFLINE:
+            return strings.get("ai.offline");
+        case AIError::DISABLED:
+        case AIError::NO_KEY:
+            return strings.get("ai.disabled_hint");
+        default:
+            return strings.get("ai.error");
+    }
+}
 
 std::string getLineAtCursor(const std::string& text, size_t cursor) {
     if (text.empty()) {
@@ -125,6 +155,31 @@ bool getImuOrientation(MIPIDSI::Orientation& orientation) {
     }
     return true;
 }
+
+// True when the key can change the text of the editor
+bool keyCanEditText(const KeyEvent& event) {
+    if (event.key == KeyEvent::Key::ENTER || event.key == KeyEvent::Key::TAB ||
+        event.key == KeyEvent::Key::BACKSPACE || event.key == KeyEvent::Key::DELETE) {
+        return true;
+    }
+    if (event.ctrl || event.meta) {
+        return event.key == KeyEvent::Key::V || event.key == KeyEvent::Key::X ||
+               event.key == KeyEvent::Key::Z || event.key == KeyEvent::Key::Y;
+    }
+    return event.isPrintable() && !event.alt;
+}
+
+constexpr bool sameText(const char* a, const char* b) {
+    while (*a != '\0' && *a == *b) {
+        ++a;
+        ++b;
+    }
+    return *a == *b;
+}
+
+// The strings replace a check mark with this symbol. The symbol must be the symbol of LVGL.
+static_assert(sameText(kCheckMarkSymbol, LV_SYMBOL_OK),
+              "kCheckMarkSymbol is not LV_SYMBOL_OK. Update it in localization.h.");
 
 int normalizeAutosaveIntervalSetting(int value) {
     constexpr size_t kIntervalCount =
@@ -194,14 +249,19 @@ esp_err_t UIApp::init() {
     lvgl_ready_ = true;
 #endif
 
-    ai_event_queue_ = xQueueCreate(16, sizeof(AIEvent*));
+    ai_event_queue_ = xQueueCreate(64, sizeof(AIEvent*));
     if (!ai_event_queue_) {
-        ESP_LOGW(TAG, "Failed to create AI event queue; AI streaming will be limited");
+        ESP_LOGE(TAG, "Failed to create the AI event queue; the AI suggestions are off");
     }
 
     wifi_event_queue_ = xQueueCreate(8, sizeof(WiFiEvent*));
     if (!wifi_event_queue_) {
         ESP_LOGW(TAG, "Failed to create WiFi event queue; WiFi UI updates may be delayed");
+    }
+
+    ui_call_queue_ = xQueueCreate(16, sizeof(std::function<void()>*));
+    if (!ui_call_queue_) {
+        ESP_LOGW(TAG, "Failed to create the UI call queue");
     }
 
     // Try to initialize MIPI-DSI display first
@@ -251,6 +311,16 @@ esp_err_t UIApp::init() {
             lv_indev_set_type(indev, LV_INDEV_TYPE_POINTER);
             lv_indev_set_read_cb(indev, read_cb);
             lv_indev_set_display(indev, MIPIDSI::getLVGLDisplay());
+            // A touch is an activity of the user. It resets the auto-sleep timer.
+            lv_indev_add_event_cb(
+                indev,
+                [](lv_event_t* e) {
+                    UIApp* app = static_cast<UIApp*>(lv_event_get_user_data(e));
+                    if (app) {
+                        app->noteUserInput();
+                    }
+                },
+                LV_EVENT_PRESSED, this);
         };
 
         bool touch_ready = false;
@@ -322,14 +392,16 @@ esp_err_t UIApp::init() {
     std::string strings_path = std::string(SCRIBE_BASE_PATH) + "/strings/en.json";
     Strings::getInstance().init(strings_path.c_str(), "assets/strings/en.json");
 
-    // Initialize services
+    // Initialize services. The main app started the cloud backup before the UI.
     GitHubBackup& backup = GitHubBackup::getInstance();
-    backup.init();
-    backup.setStatusCallback([this](BackupStatus status, const std::string& message) {
-        // Update HUD backup state based on status
-        if (hud_visible_) {
-            updateHUD();
-        }
+    backup.setStatusCallback([this](BackupStatus) {
+        // The function runs on the task of the backup. Only the UI task calls LVGL.
+        runOnUi([this]() {
+            updateBackupScreen();
+            if (hud_visible_) {
+                updateHUD();
+            }
+        });
     });
     WiFiManager& wifi = WiFiManager::getInstance();
     wifi.init();
@@ -389,9 +461,11 @@ esp_err_t UIApp::init() {
     backup_screen_ = new ScreenBackup();
     backup_screen_->init();
 
-    // Initialize backup dialogs
-    TokenInputDialog::getInstance().init();
-    RepoConfigDialog::getInstance().init();
+    // The dialogs of the backup are on the top layer. They make their parts when they open.
+    token_dialog_ = new TokenInputDialog();
+    repo_dialog_ = new RepoConfigDialog();
+    backup_confirm_dialog_ = new ConfirmDialog();
+    env_delete_dialog_ = new ConfirmDialog();
 
     // AI screens are lazy-initialized to avoid heavy UI setup on boot.
 
@@ -410,7 +484,14 @@ esp_err_t UIApp::init() {
         {strings.get("menu.export"), [this]() { showExport(); }},
         {strings.get("menu.settings"), [this]() { showSettings(); }},
         {strings.get("menu.help"), [this]() { showHelp(); }},
-        {strings.get("menu.sleep"), [this]() { PowerManager::getInstance().enterSleep(); }},
+        {strings.get("menu.sleep"), [this]() {
+             // The app saves the document before the device sleeps.
+             if (sleep_request_cb_) {
+                 sleep_request_cb_();
+             } else {
+                 PowerManager::getInstance().enterSleep();
+             }
+         }},
         {strings.get("menu.power_off"), [this]() { showPowerOffConfirmation(); }},
     };
     menu_screen_->setItems(menu_items.data(), menu_items.size());
@@ -424,16 +505,7 @@ esp_err_t UIApp::init() {
         }
     });
     projects_screen_->setArchiveCallback([this](const std::string& id) {
-        ProjectLibrary& lib = ProjectLibrary::getInstance();
-        if (lib.archiveProject(id) == ESP_OK) {
-            const auto& projects = lib.getProjects();
-            std::vector<ProjectListItem> items;
-            items.reserve(projects.size());
-            for (const auto& p : projects) {
-                items.push_back({p.id, p.name, p.last_opened_utc, p.total_words});
-            }
-            projects_screen_->setProjects(items);
-        }
+        archiveProject(id);
     });
 
     new_project_screen_->setCreateCallback([this](const std::string& name) {
@@ -444,6 +516,7 @@ esp_err_t UIApp::init() {
     });
 
     export_screen_->setCloseCallback([this]() { showEditor(); });
+    export_screen_->setStopSendCallback([this]() { cancelSendToComputer(); });
     export_screen_->setExportCallback([this](const std::string& type) {
         handleExport(type);
     });
@@ -505,13 +578,14 @@ esp_err_t UIApp::init() {
                 settings_.autosave_interval = stepAutosaveIntervalSetting(settings_.autosave_interval, value);
             }
         } else if (setting == "keyboard_layout") {
-            settings_.keyboard_layout = (settings_.keyboard_layout + value + 5) % 5;
+            settings_.keyboard_layout = (settings_.keyboard_layout + value +
+                                         kKeyboardLayoutCount) % kKeyboardLayoutCount;
         } else if (setting == "auto_sleep") {
             settings_.auto_sleep = std::max(0, std::min(3, settings_.auto_sleep + value));
         } else if (setting == "display_orientation") {
             settings_.display_orientation = (settings_.display_orientation + value + 5) % 5;
         }
-        SettingsStore::getInstance().save(settings_);
+        markSettingsDirty();
         applySettings();
     });
     settings_screen_->setNavigateCallback([this](const char* destination) {
@@ -588,12 +662,9 @@ esp_err_t UIApp::init() {
     wifi_screen_->setBackCallback([this]() { showAdvanced(); });
     wifi_screen_->setToggleCallback([this](bool enabled) {
         settings_.wifi_enabled = enabled;
-        SettingsStore::getInstance().save(settings_);
+        markSettingsDirty();
         applySettings();
-        WiFiManager& wifi = WiFiManager::getInstance();
-        std::string ssid = wifi.getSSID();
-        wifi_screen_->updateStatus(settings_.wifi_enabled, wifi.isConnected(),
-                                   ssid.empty() ? nullptr : ssid.c_str());
+        updateWiFiScreen();
     });
     wifi_screen_->setScanCallback([this]() {
         WiFiManager& wifi = WiFiManager::getInstance();
@@ -603,44 +674,45 @@ esp_err_t UIApp::init() {
             event->networks = networks;
             enqueueWiFiEvent(event);
         });
-        if (err != ESP_OK) {
-            ESP_LOGW(TAG, "WiFi scan start failed: %s", esp_err_to_name(err));
-            if (wifi_screen_) {
-                wifi_screen_->setScanning(false);
+        if (err == ESP_OK) {
+            return;
+        }
+        ESP_LOGW(TAG, "WiFi scan start failed: %s", esp_err_to_name(err));
+        if (wifi_screen_) {
+            wifi_screen_->setScanning(false);
+        }
+        // When the Wi-Fi is off, the list shows that state. No message is necessary.
+        if (err != ESP_ERR_INVALID_STATE) {
+            Strings& strings = Strings::getInstance();
+            showToast(strings.get(err == ESP_ERR_NOT_ALLOWED ? "wifi.scan_busy"
+                                                              : "wifi.scan_failed"));
+        }
+    });
+    wifi_screen_->setConnectCallback(
+        [this](const std::string& ssid, const std::string& password) -> bool {
+            WiFiManager& wifi = WiFiManager::getInstance();
+            esp_err_t err = wifi.connect(ssid, password);
+            if (err == ESP_OK) {
+                // The status callback reports the end of the attempt.
+                wifi_connect_request_us_ = esp_timer_get_time();
+                return true;
             }
-        }
-    });
-    wifi_screen_->setConnectCallback([this](const std::string& ssid, const std::string& password) {
-        WiFiManager& wifi = WiFiManager::getInstance();
-        esp_err_t err = wifi.connect(ssid, password);
-        if (err != ESP_OK) {
             ESP_LOGW(TAG, "WiFi connect failed: %s", esp_err_to_name(err));
-        }
-    });
+            Strings& strings = Strings::getInstance();
+            if (err == ESP_ERR_INVALID_ARG) {
+                showToast(strings.get("wifi.password_invalid"));
+            } else {
+                showToast(strings.format("wifi.connect_failed", {{"ssid", ssid}}).c_str());
+            }
+            return false;
+        });
     backup_screen_->setBackCallback([this]() { showAdvanced(); });
-
-    // Set up backup screen configure callback
-    backup_screen_->setConfigureCallback([this](BackupProvider provider) {
-        GitHubBackup& backup = GitHubBackup::getInstance();
-        if (!backup.isEnabled()) {
-            backup.setEnabled(true);
-        }
-        backup.configure(provider, "", "", "main");
-        // Show token input dialog if no token
-        if (backup.getToken().empty()) {
-            TokenInputDialog::getInstance().show(
-                [this](const std::string& token) {
-                    GitHubBackup::getInstance().setToken(token);
-                    backup_screen_->updateStatus(true);
-                },
-                [this]() {
-                    // Cancel - do nothing
-                }
-            );
-        } else {
-            backup_screen_->updateStatus(true);
-        }
-    });
+    // The row of the token comes first: the backup needs the token before a target.
+    backup_screen_->setTokenCallback([this]() { promptForBackupToken(); });
+    backup_screen_->setConfigureCallback(
+        [this](BackupProvider provider) { configureBackup(provider); });
+    backup_screen_->setSyncNowCallback([this]() { syncBackupNow(); });
+    backup_screen_->setToggleCallback([this]() { toggleBackupEnabled(); });
 
     // AI screen callback is set on first show (lazy init).
     diagnostics_screen_->setCloseCallback([this]() { showAdvanced(); });
@@ -709,15 +781,7 @@ void UIApp::showMenu() {
 void UIApp::showProjectSwitcher() {
     if (projects_screen_) {
         // Load project list
-        ProjectLibrary& lib = ProjectLibrary::getInstance();
-        const auto& projects = lib.getProjects();
-
-        std::vector<ProjectListItem> items;
-        for (const auto& p : projects) {
-            items.push_back({p.id, p.name, p.last_opened_utc, p.total_words});
-        }
-
-        projects_screen_->setProjects(items);
+        refreshProjectList();
         projects_screen_->setQuery("");
         projects_screen_->show();
     }
@@ -798,9 +862,38 @@ void UIApp::showAdvanced() {
 
 void UIApp::showStorage() {
     if (storage_screen_) {
+        if (!StorageManager::getInstance().isMounted() && storage_mount_request_cb_ &&
+            !storage_mount_in_progress_) {
+            // The card was not mounted at the boot, or the user changed it. Try again on the
+            // storage task: a mount that fails takes time.
+            Strings& strings = Strings::getInstance();
+            storage_mount_in_progress_ = true;
+            storage_screen_->setBusy(true, strings.get("storage.mounting"),
+                                     strings.get("storage.formatting_detail"));
+            if (!storage_mount_request_cb_()) {
+                storage_mount_in_progress_ = false;
+                storage_screen_->setBusy(false);
+            }
+        }
         storage_screen_->show();
     }
     current_screen_ = ScreenType::Storage;
+}
+
+void UIApp::handleStorageMountResult(bool success) {
+    storage_mount_in_progress_ = false;
+    if (storage_screen_) {
+        storage_screen_->setBusy(false);
+        storage_screen_->refreshStatus();
+    }
+    if (!success) {
+        return;
+    }
+    // The storage task read the project list from the card.
+    refreshProjectList();
+
+    // Text that the user wrote without a card gets a project now
+    ensureProjectForLooseText();
 }
 
 void UIApp::showUsbStorage() {
@@ -813,6 +906,12 @@ void UIApp::showUsbStorage() {
 void UIApp::setUsbStorageConnected(bool connected) {
     if (usb_storage_screen_) {
         usb_storage_screen_->setConnected(connected);
+    }
+}
+
+void UIApp::setUsbStorageExiting(bool exiting) {
+    if (usb_storage_screen_) {
+        usb_storage_screen_->setExiting(exiting);
     }
 }
 
@@ -841,6 +940,8 @@ void UIApp::handleStorageFormatUpdate(bool done, bool success, const std::string
     storage_screen_->setBusy(false);
 
     if (success) {
+        // The card is empty: the open project and the project list are not valid anymore.
+        handleStorageFormatted();
         storage_screen_->refreshStatus();
         if (!status.empty() || !detail.empty()) {
             storage_screen_->setStatusText(status.empty() ? nullptr : status.c_str(),
@@ -856,33 +957,286 @@ void UIApp::handleStorageFormatUpdate(bool done, bool success, const std::string
 
 void UIApp::showWiFi() {
     if (wifi_screen_) {
-        WiFiManager& wifi = WiFiManager::getInstance();
-        std::string ssid = wifi.getSSID();
-        wifi_screen_->updateStatus(settings_.wifi_enabled, wifi.isConnected(),
-                                   ssid.empty() ? nullptr : ssid.c_str());
+        updateWiFiScreen();
         wifi_screen_->show();
     }
     current_screen_ = ScreenType::WiFi;
 }
 
+void UIApp::updateWiFiScreen() {
+    if (!wifi_screen_) {
+        return;
+    }
+    WiFiManager& wifi = WiFiManager::getInstance();
+    // The switch shows the state of the Wi-Fi. The Wi-Fi cannot start when the device has
+    // no Wi-Fi module, or when the module does not answer.
+    const bool enabled = settings_.wifi_enabled && wifi.isEnabled();
+    const bool connected = enabled && wifi.isConnected();
+    std::string ssid = connected ? wifi.getSSID() : "";
+    std::string connecting =
+        (!connected && enabled && wifi.isConnecting()) ? wifi.getConnectingSSID() : "";
+    wifi_screen_->updateStatus(enabled, connected, ssid.c_str(), connecting.c_str());
+}
+
+void UIApp::handleWiFiStatus(bool connected, const std::string& ssid) {
+    // A failed attempt comes with the name of its network.
+    const bool attempt_failed = !connected && !ssid.empty();
+    if (connected || attempt_failed) {
+        wifi_connect_request_us_ = 0;
+    }
+    updateWiFiScreen();
+    // The text of the backup screen changes with "offline".
+    updateBackupScreen();
+    if (attempt_failed && wifi_connect_request_us_ != 0 && wifi_screen_) {
+        // The device tries the connection again in the background. The user gets a message
+        // only for the attempt that the user started, and only shortly after the start.
+        wifi_connect_request_us_ = 0;
+        std::string message =
+            Strings::getInstance().format("wifi.connect_failed", {{"ssid", ssid}});
+        showToast(message.c_str());
+    }
+}
+
 void UIApp::showBackup() {
+    // `show` reads the state of the backup: the screen shows the latest state.
     if (backup_screen_) {
-        // Initialize and update backup status
-        GitHubBackup& backup = GitHubBackup::getInstance();
-        backup.init();
-
-        bool has_token = !backup.getToken().empty();
-        std::string repo_info;
-        if (has_token) {
-            // Build repo info string
-            // TODO: Get actual repo info from backup configuration
-            repo_info = Strings::getInstance().get("backup.github");
-        }
-
-        backup_screen_->updateStatus(has_token, repo_info);
         backup_screen_->show();
     }
     current_screen_ = ScreenType::Backup;
+}
+
+void UIApp::updateBackupScreen() {
+    // Runs on the UI task.
+    if (backup_screen_) {
+        backup_screen_->updateStatus();
+    }
+}
+
+void UIApp::handleBackupKeyEvent(const KeyEvent& event) {
+    if (backup_screen_) {
+        backup_screen_->handleKeyEvent(event);
+    }
+}
+
+esp_err_t UIApp::queueCurrentDocumentForBackup() {
+    GitHubBackup& backup = GitHubBackup::getInstance();
+    if (!editor_ || current_project_id_.empty() || !backup.isEnabled() || !backup.isConfigured()) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    const std::string& text = editor_->textRef();
+    if (text.size() > GitHubBackup::kMaxContentBytes) {
+        return ESP_ERR_INVALID_SIZE;
+    }
+    // A copy is necessary: the editor changes its text after the call. The service compares the
+    // copy with the text of the last upload, and with the text that waits.
+    std::shared_ptr<const std::string> copy(new (std::nothrow) std::string(text));
+    if (!copy) {
+        return ESP_ERR_NO_MEM;
+    }
+    return backup.queueBackup(current_project_id_, copy);
+}
+
+void UIApp::applyBackupSettings() {
+    // The settings are the source of the target and of the switch. The token is in the secure
+    // storage of the device.
+    GitHubBackup& backup = GitHubBackup::getInstance();
+    const BackupProvider provider = settings_.backup_provider == 1
+                                        ? BackupProvider::GITHUB_GIST
+                                        : BackupProvider::GITHUB_REPO;
+    const esp_err_t ret =
+        backup.configure(provider, settings_.backup_repo_owner, settings_.backup_repo_name,
+                         settings_.backup_branch);
+    if (ret != ESP_OK) {
+        ESP_LOGW(TAG, "The target of the backup is not in use: %s", esp_err_to_name(ret));
+    }
+    backup.setEnabled(settings_.backup_enabled);
+}
+
+void UIApp::configureBackup(BackupProvider provider) {
+    GitHubBackup& backup = GitHubBackup::getInstance();
+    // The setup continues after the dialog of the token. Cancel in the dialog stops the setup.
+    backup_setup_pending_ = false;
+    pending_backup_provider_ = provider;
+    if (backup.hasToken()) {
+        finishBackupConfiguration();
+        return;
+    }
+    backup_setup_pending_ = true;
+    promptForBackupToken();
+}
+
+void UIApp::promptForBackupToken() {
+    if (!token_dialog_) {
+        return;
+    }
+    token_dialog_->show(
+        [this](const std::string& token) {
+            // The dialog stays open when the device cannot store the token.
+            const esp_err_t ret = GitHubBackup::getInstance().setToken(token);
+            if (ret != ESP_OK) {
+                ESP_LOGW(TAG, "The device cannot store the GitHub token: %s",
+                         esp_err_to_name(ret));
+                token_dialog_->showError(
+                    Strings::getInstance().get("backup.token_error_storage"));
+                return;
+            }
+            const bool setup_pending = backup_setup_pending_;
+            backup_setup_pending_ = false;
+            token_dialog_->hide();
+            updateBackupScreen();
+            if (hud_visible_) {
+                updateHUD();
+            }
+            if (setup_pending) {
+                finishBackupConfiguration();
+            } else {
+                showToast(Strings::getInstance().get("backup.token_saved_toast"));
+            }
+        },
+        [this]() {
+            // The dialog closed. A setup that waited for the token stops here.
+            backup_setup_pending_ = false;
+        });
+}
+
+void UIApp::finishBackupConfiguration() {
+    Strings& strings = Strings::getInstance();
+    if (pending_backup_provider_ == BackupProvider::GITHUB_GIST) {
+        // A Gist is not in a repository.
+        settings_.backup_provider = 1;
+        settings_.backup_repo_owner.clear();
+        settings_.backup_repo_name.clear();
+        settings_.backup_branch = "main";
+        setBackupEnabled(true);
+        showToast(strings.get("backup.configured_toast"));
+        return;
+    }
+
+    // A repository needs an owner, a name, and a branch. The dialog shows the values that the
+    // device has.
+    if (!repo_dialog_) {
+        return;
+    }
+    repo_dialog_->show(
+        settings_.backup_repo_owner, settings_.backup_repo_name, settings_.backup_branch,
+        [this](const std::string& owner, const std::string& repo, const std::string& branch) {
+            repo_dialog_->hide();
+            settings_.backup_provider = 0;
+            settings_.backup_repo_owner = owner;
+            settings_.backup_repo_name = repo;
+            settings_.backup_branch = branch;
+            setBackupEnabled(true);
+            showToast(Strings::getInstance().get("backup.configured_toast"));
+        });
+}
+
+void UIApp::syncBackupNow() {
+    GitHubBackup& backup = GitHubBackup::getInstance();
+    Strings& strings = Strings::getInstance();
+    // The latest text of the open document goes in the queue before the upload. The text of
+    // the other projects is in the queue from the saves.
+    const esp_err_t queued = queueCurrentDocumentForBackup();
+    if (queued != ESP_OK && queued != ESP_ERR_INVALID_SIZE && queued != ESP_ERR_INVALID_STATE) {
+        ESP_LOGW(TAG, "The text of the open document is not in the queue of the backup: %s",
+                 esp_err_to_name(queued));
+    }
+    // The status of the backup shows the progress.
+    const esp_err_t ret = backup.syncNow();
+    const char* message = nullptr;
+    if (ret == ESP_OK) {
+        message = strings.get("backup.queued_toast");
+    } else if (ret == ESP_ERR_NOT_FOUND) {
+        message = strings.get("backup.up_to_date");
+    } else {
+        message = strings.get("backup.not_configured_toast");
+    }
+    showToast(message);
+}
+
+void UIApp::toggleBackupEnabled() {
+    Strings& strings = Strings::getInstance();
+    if (GitHubBackup::getInstance().isEnabled()) {
+        // The text that waits for an upload is lost when the backup is off. A question comes
+        // first.
+        if (backup_confirm_dialog_) {
+            backup_confirm_dialog_->show(strings.get("backup.disable_confirm"),
+                                         strings.get("backup.disable_no"),
+                                         strings.get("backup.disable_yes"), [this]() {
+                                             setBackupEnabled(false);
+                                         });
+        }
+        return;
+    }
+    setBackupEnabled(true);
+}
+
+void UIApp::setBackupEnabled(bool enabled) {
+    settings_.backup_enabled = enabled;
+    markSettingsDirty();
+    applyBackupSettings();
+    if (enabled) {
+        // The open document is the first text that goes out.
+        queueCurrentDocumentForBackup();
+    }
+    updateBackupScreen();
+    if (hud_visible_) {
+        updateHUD();
+    }
+}
+
+bool UIApp::dialogVisible() const {
+    return (token_dialog_ && token_dialog_->isVisible()) ||
+           (repo_dialog_ && repo_dialog_->isVisible()) ||
+           (backup_confirm_dialog_ && backup_confirm_dialog_->isVisible()) ||
+           (env_delete_dialog_ && env_delete_dialog_->isVisible());
+}
+
+void UIApp::handleDialogKey(const KeyEvent& event) {
+    // The dialogs are never open at the same time. A dialog can open the next dialog from a
+    // callback: the event goes to one dialog only.
+    if (env_delete_dialog_ && env_delete_dialog_->isVisible()) {
+        env_delete_dialog_->handleKeyEvent(event);
+    } else if (backup_confirm_dialog_ && backup_confirm_dialog_->isVisible()) {
+        backup_confirm_dialog_->handleKeyEvent(event);
+    } else if (repo_dialog_ && repo_dialog_->isVisible()) {
+        repo_dialog_->handleKeyEvent(event);
+    } else if (token_dialog_ && token_dialog_->isVisible()) {
+        token_dialog_->handleKeyEvent(event);
+    }
+}
+
+void UIApp::closeBackupDialogs() {
+    backup_setup_pending_ = false;
+    if (token_dialog_) {
+        token_dialog_->hide();
+    }
+    if (repo_dialog_) {
+        repo_dialog_->hide();
+    }
+    if (backup_confirm_dialog_) {
+        backup_confirm_dialog_->hide();
+    }
+}
+
+void UIApp::askDeleteEnvFile() {
+    Strings& strings = Strings::getInstance();
+    // The dialog is on the top layer. The app calls the function after it shows the Advanced
+    // screen, where the question belongs.
+    if (!env_delete_dialog_) {
+        env_delete_dialog_ = new ConfirmDialog();
+    }
+    // "Keep the file" has the focus when the dialog opens: Enter alone changes nothing.
+    env_delete_dialog_->show(strings.get("usb_storage.env_delete_question"),
+                             strings.get("usb_storage.env_delete_keep"),
+                             strings.get("usb_storage.env_delete_confirm"),
+                             [this]() { deleteEnvFile(); });
+}
+
+void UIApp::deleteEnvFile() {
+    // The storage task removes the file. Its event shows the result.
+    if (!env_delete_request_cb_ || !env_delete_request_cb_()) {
+        showToast(Strings::getInstance().get("usb_storage.env_delete_failed"));
+    }
 }
 
 void UIApp::showAI() {
@@ -890,6 +1244,12 @@ void UIApp::showAI() {
         ai_screen_ = new ScreenAI();
         ai_screen_->init();
         ai_screen_->setBackCallback([this]() { showAdvanced(); });
+        // The HUD shows the state of the AI
+        ai_screen_->setStateCallback([this]() {
+            if (hud_visible_) {
+                updateHUD();
+            }
+        });
     }
     ai_screen_->show();
     current_screen_ = ScreenType::AI;
@@ -903,9 +1263,16 @@ void UIApp::hideMagicBar() {
     if (magic_bar_) {
         magic_bar_->hide();
     }
-    AIAssist::getInstance().cancel();
-    clearAIEventQueue();
+    cancelAIRequest();
     current_screen_ = ScreenType::Editor;
+}
+
+void UIApp::cancelAIRequest() {
+    // The new number makes the UI task discard the events that are on the way.
+    AIAssist::getInstance().cancel();
+    ++ai_request_id_;
+    ai_request_start_ms_ = 0;
+    clearAIEventQueue();
 }
 
 void UIApp::showAIPrompt() {
@@ -935,7 +1302,8 @@ void UIApp::showAIPrompt() {
 
     AIAssist& ai = AIAssist::getInstance();
     if (!ai.isEnabled()) {
-        showToast(Strings::getInstance().get("hud.ai_off"));
+        // The AI is off, or the device has no API key.
+        showToast(aiErrorText(ai.getAPIKey().empty() ? AIError::NO_KEY : AIError::DISABLED));
         return;
     }
 
@@ -975,13 +1343,9 @@ void UIApp::startAIPromptRequest(const std::string& prompt) {
     }
 
     AIAssist& ai = AIAssist::getInstance();
-    if (!ai.isEnabled()) {
-        showToast(Strings::getInstance().get("hud.ai_off"));
-        return;
-    }
-
-    ai.cancel();
-    clearAIEventQueue();
+    // The new request replaces the request that runs, if there is one.
+    cancelAIRequest();
+    const uint32_t request_id = ai_request_id_.load();
 
     std::string full_text = editor_->getText();
     std::string selected = editor_->getSelectedText();
@@ -995,46 +1359,106 @@ void UIApp::startAIPromptRequest(const std::string& prompt) {
     input.append("\n# FULL PAGE FOR CONTEXT\n");
     input.append(full_text);
 
+    // The functions of the request run on the task of the request. The number of the request
+    // is in each event, so that the UI task can discard the events of an old request.
+    AIError error = AIError::NONE;
+    esp_err_t ret = ai.requestSuggestion(
+        AIStyle::CUSTOM, input, request_id, error,
+        [this](uint32_t request_id, const char* delta) {
+            AIEvent* event = new (std::nothrow)
+                AIEvent{AIEvent::Type::Delta, request_id, delta ? delta : "", AIError::NONE};
+            if (event) {
+                enqueueAIEvent(request_id, event);
+            }
+        },
+        [this](uint32_t request_id, AIError error) {
+            AIEvent* event =
+                new (std::nothrow) AIEvent{AIEvent::Type::Complete, request_id, "", error};
+            if (event) {
+                enqueueAIEvent(request_id, event);
+            }
+        });
+    if (ret != ESP_OK) {
+        ESP_LOGW(TAG, "The AI request did not start: %s (%s)", esp_err_to_name(ret),
+                 aiErrorName(error));
+        showToast(aiErrorText(error));
+        return;
+    }
+
     magic_bar_->show();
     magic_bar_->startGenerating();
-
-    ai.requestSuggestion(AIStyle::CUSTOM, input,
-        [this](const char* delta) {
-            AIEvent* event = new AIEvent{
-                AIEvent::Type::Delta,
-                delta ? delta : "",
-                false
-            };
-            enqueueAIEvent(event);
-        },
-        [this](bool success, const std::string& error) {
-            AIEvent* event = new AIEvent{
-                AIEvent::Type::Complete,
-                error,
-                success
-            };
-            enqueueAIEvent(event);
-        }
-    );
+    ai_request_start_ms_ = esp_timer_get_time() / 1000;
 }
 
 void UIApp::processAsyncEvents() {
+    if (ui_call_queue_) {
+        std::function<void()>* item = nullptr;
+        while (xQueueReceive(ui_call_queue_, &item, 0) == pdTRUE) {
+            if (!item) {
+                continue;
+            }
+            std::function<void()> fn = std::move(*item);
+            delete item;
+            if (fn) {
+                fn();
+            }
+        }
+    }
+
+    // Write the settings to the card after the last change
+    if (settings_dirty_ &&
+        (xTaskGetTickCount() - settings_dirty_since_) >= pdMS_TO_TICKS(kSettingsWriteDelayMs)) {
+        flushSettings();
+    }
+
+    // A dialog of the backup belongs to the backup screen. Another screen can come over it,
+    // for example the question before the power off. The dialog closes then.
+    if (current_screen_ != ScreenType::Backup) {
+        closeBackupDialogs();
+    }
+
+    // The question about the ".env" file belongs to the Advanced screen. Another screen can
+    // come over it, for example the question before the power off. The question closes then.
+    // The user can delete the file later in USB drive mode.
+    if (env_delete_dialog_ && env_delete_dialog_->isVisible() &&
+        current_screen_ != ScreenType::Advanced) {
+        env_delete_dialog_->hide();
+    }
+
+    if (magic_bar_ && magic_bar_->isVisible() && current_screen_ != ScreenType::Editor) {
+        // The user opened another screen while the device asked the AI service. The suggestion
+        // goes into the document from the editor only, so the request has no use now.
+        magic_bar_->hide();
+        cancelAIRequest();
+    }
+
     if (ai_event_queue_) {
+        const uint32_t current_request = ai_request_id_.load();
         AIEvent* event = nullptr;
         while (xQueueReceive(ai_event_queue_, &event, 0) == pdTRUE) {
             if (!event) {
                 continue;
             }
-
-            if (magic_bar_ && magic_bar_->isVisible()) {
+            // The user cancelled an old request, or a new request replaced it.
+            const bool stale = event->request_id != current_request;
+            if (!stale && magic_bar_ && magic_bar_->isVisible()) {
                 if (event->type == AIEvent::Type::Delta) {
                     magic_bar_->onStreamDelta(event->text.c_str());
-                } else if (event->type == AIEvent::Type::Complete) {
-                    magic_bar_->onComplete(event->success, event->text);
+                } else {
+                    ai_request_start_ms_ = 0;
+                    magic_bar_->onComplete(event->error == AIError::NONE, aiErrorText(event->error));
                 }
             }
-
             delete event;
+        }
+
+        // A request must end, also when the service sends data without an end.
+        if (ai_request_start_ms_ != 0 && magic_bar_ && magic_bar_->isVisible() &&
+            esp_timer_get_time() / 1000 - ai_request_start_ms_ >= kAiRequestLimitMs) {
+            ESP_LOGW(TAG, "The AI request %lu did not end in time",
+                     static_cast<unsigned long>(current_request));
+            cancelAIRequest();
+            magic_bar_->onComplete(false, aiErrorText(AIError::NETWORK));
         }
     }
 
@@ -1049,8 +1473,7 @@ void UIApp::processAsyncEvents() {
                 if (event->type == WiFiEvent::Type::ScanResults) {
                     wifi_screen_->setNetworks(event->networks);
                 } else if (event->type == WiFiEvent::Type::Status) {
-                    const char* ssid = event->ssid.empty() ? nullptr : event->ssid.c_str();
-                    wifi_screen_->updateStatus(settings_.wifi_enabled, event->connected, ssid);
+                    handleWiFiStatus(event->connected, event->ssid);
                 }
             }
 
@@ -1059,13 +1482,83 @@ void UIApp::processAsyncEvents() {
     }
 }
 
-void UIApp::enqueueAIEvent(AIEvent* event) {
+void UIApp::runOnUi(std::function<void()> fn) {
+    if (!ui_call_queue_) {
+        return;
+    }
+    auto* item = new std::function<void()>(std::move(fn));
+    if (xQueueSend(ui_call_queue_, &item, 0) != pdTRUE) {
+        delete item;
+        ESP_LOGW(TAG, "The UI call queue is full. One call is not executed.");
+    }
+}
+
+bool UIApp::runOnUiWaiting(std::function<void()> fn, uint32_t timeout_ms) {
+    if (!ui_call_queue_) {
+        return false;
+    }
+    auto* item = new (std::nothrow) std::function<void()>(std::move(fn));
+    if (!item) {
+        return false;
+    }
+    TickType_t waited = 0;
+    const TickType_t timeout = pdMS_TO_TICKS(timeout_ms) + 1;
+    while (xQueueSend(ui_call_queue_, &item, 0) != pdTRUE) {
+        if (++waited > timeout) {
+            delete item;
+            ESP_LOGW(TAG, "The UI call queue is full. One result is not delivered.");
+            return false;
+        }
+        vTaskDelay(1);
+    }
+    return true;
+}
+
+void UIApp::markSettingsDirty() {
+    settings_dirty_ = true;
+    settings_dirty_since_ = xTaskGetTickCount();
+}
+
+void UIApp::flushSettings() {
+    if (!settings_dirty_) {
+        return;
+    }
+    if (SettingsStore::getInstance().save(settings_) == ESP_OK) {
+        settings_dirty_ = false;
+    } else {
+        // The card can be missing or busy. Try again later.
+        settings_dirty_since_ = xTaskGetTickCount();
+    }
+}
+
+void UIApp::noteUserInput() {
+    PowerManager::getInstance().resetActivityTimer();
+    ++input_generation_;
+}
+
+void UIApp::enqueueAIEvent(uint32_t request_id, AIEvent* event) {
     if (!event) {
         return;
     }
 
-    if (!ai_event_queue_ || xQueueSend(ai_event_queue_, &event, 0) != pdTRUE) {
+    if (request_id != ai_request_id_.load() || !ai_event_queue_) {
+        // The user cancelled the request, or a new request replaced it.
         delete event;
+        return;
+    }
+
+    // The UI task empties the queue every few milliseconds. Wait for a free place, so that a
+    // busy UI task does not make the device lose a part of the answer or its end.
+    const TickType_t limit = pdMS_TO_TICKS(event->type == AIEvent::Type::Complete ? 2000 : 100);
+    TickType_t waited = 0;
+    while (xQueueSend(ai_event_queue_, &event, 0) != pdTRUE) {
+        if (request_id != ai_request_id_.load() || waited >= limit) {
+            delete event;
+            ESP_LOGW(TAG, "The AI event queue stays full. One event is not delivered.");
+            return;
+        }
+        ++waited;
+        vTaskDelay(1);
     }
 }
 
@@ -1121,43 +1614,125 @@ void UIApp::updateEditor() {
     }
 }
 
+void UIApp::refreshHUD() {
+    if (hud_visible_) {
+        updateHUD();
+    }
+}
+
+std::string UIApp::pickStartupProject() {
+    // The function reads the card: call it when the UI task can wait for the card.
+    ProjectLibrary& lib = ProjectLibrary::getInstance();
+
+    // The project of the last session comes first
+    const std::string last_id = lib.getLastOpenedProjectId();
+    if (!last_id.empty()) {
+        ProjectInfo info;
+        if (lib.getProjectById(last_id, info) && lib.projectFolderExists(info)) {
+            return last_id;
+        }
+    }
+
+    // The project of the last session is gone. Open the most recent project.
+    const std::vector<ProjectInfo> projects = lib.getProjects();
+    for (const auto& info : projects) {
+        if (lib.projectFolderExists(info)) {
+            return info.id;
+        }
+    }
+    return std::string();
+}
+
 void UIApp::ensureProjectOpen() {
-    if (!current_project_id_.empty()) {
+    // The function opens a project that is on the card. It does not make a project. A new
+    // project comes from the New Project screen, or from `ensureFirstProject`.
+    if (!editor_ || !current_project_id_.empty()) {
+        return;
+    }
+    if (editor_->getLength() > 0) {
+        // The editor has text that has no project: the card was not usable when the user
+        // wrote the text. Do not replace the text with the text of another project.
+        return;
+    }
+
+    const std::string id = pickStartupProject();
+    if (!id.empty()) {
+        openProjectInternal(id);
+    }
+}
+
+void UIApp::ensureProjectForLooseText() {
+    if (!editor_ || !current_project_id_.empty() || editor_->getLength() == 0) {
+        return;
+    }
+    StorageManager& storage = StorageManager::getInstance();
+    if (!storage.isMounted() || storage.isSuspended() || storage_format_in_progress_) {
+        // The card cannot take a new project now. The text stays in the memory.
+        return;
+    }
+
+    ESP_LOGI(TAG, "The text in the editor has no project. Make a project for it");
+    ProjectLibrary& lib = ProjectLibrary::getInstance();
+    std::string new_id;
+    if (lib.createProject(uniqueProjectName(), new_id) != ESP_OK) {
+        showToast(Strings::getInstance().get("storage.write_error"));
+        return;
+    }
+    // `openProjectInternal` gives the text to the new project and asks the app to save it
+    if (openProjectInternal(new_id)) {
+        updateEditor();
+    }
+}
+
+void UIApp::ensureFirstProject() {
+    if (!editor_ || !current_project_id_.empty()) {
         return;
     }
 
     StorageManager& storage = StorageManager::getInstance();
-    if (!storage.isMounted()) {
-        ESP_LOGE(TAG, "Storage not mounted; skipping auto-create project");
+    if (!storage.isMounted() || storage.isSuspended() || storage_format_in_progress_) {
+        // The card cannot take a new project now. The text stays in the memory.
+        showToast(Strings::getInstance().get("storage.no_project"));
         return;
     }
 
+    ESP_LOGI(TAG, "The device has no project. Make the first project");
     ProjectLibrary& lib = ProjectLibrary::getInstance();
-    const auto& projects = lib.getProjects();
-    std::string base = Strings::getInstance().get("project.untitled");
+    std::string new_id;
+    if (lib.createProject(uniqueProjectName(), new_id) != ESP_OK) {
+        showToast(Strings::getInstance().get("storage.write_error"));
+        return;
+    }
+    openProjectInternal(new_id);
+}
+
+std::string UIApp::uniqueProjectName() const {
+    ProjectLibrary& lib = ProjectLibrary::getInstance();
+    const std::vector<ProjectInfo> projects = lib.getProjects();
+    const std::string base = Strings::getInstance().get("project.untitled");
     std::string name = base;
     int suffix = 1;
-
-    auto nameExists = [&](const std::string& candidate) {
-        for (const auto& project : projects) {
-            if (project.name == candidate) {
-                return true;
-            }
-        }
-        return false;
-    };
-
-    while (nameExists(name)) {
+    while (std::any_of(projects.begin(), projects.end(),
+                       [&name](const ProjectInfo& project) { return project.name == name; })) {
         ++suffix;
         name = base + " " + std::to_string(suffix);
     }
+    return name;
+}
 
-    std::string new_id;
-    if (lib.createProject(name, new_id) == ESP_OK) {
-        openProjectInternal(new_id);
-    } else {
-        ESP_LOGE(TAG, "Failed to auto-create project");
+void UIApp::refreshProjectList() {
+    if (!projects_screen_) {
+        return;
     }
+    ProjectLibrary& lib = ProjectLibrary::getInstance();
+    const std::vector<ProjectInfo> projects = lib.getProjects();
+
+    std::vector<ProjectListItem> items;
+    items.reserve(projects.size());
+    for (const auto& p : projects) {
+        items.push_back({p.id, p.name, p.last_opened_utc, p.total_words});
+    }
+    projects_screen_->setProjects(items);
 }
 
 void UIApp::createProject(const std::string& name) {
@@ -1182,152 +1757,425 @@ void UIApp::createProject(const std::string& name) {
         return;
     }
 
-    openProjectInternal(new_id);
+    if (project_open_request_cb_) {
+        // The app saves the open document first, then it opens the new project
+        project_open_request_cb_(new_id);
+    } else {
+        openProject(new_id);
+    }
 }
 
-void UIApp::openProject(const std::string& id) {
-    openProjectInternal(id);
+bool UIApp::openProject(const std::string& id) {
+    if (!openProjectInternal(id)) {
+        return false;
+    }
+    updateEditor();
+    showEditor();
+    return true;
 }
 
-void UIApp::openProjectInternal(const std::string& id) {
+bool UIApp::openProjectInternal(const std::string& id) {
+    if (!editor_) {
+        return false;
+    }
     ESP_LOGI(TAG, "Opening project: %s", id.c_str());
 
+    Strings& strings = Strings::getInstance();
     ProjectLibrary& lib = ProjectLibrary::getInstance();
-    const auto& projects = lib.getProjects();
 
-    // Find project info
-    for (const auto& p : projects) {
-        if (p.id == id) {
-            current_project_id_ = id;
-            current_project_name_ = p.name;
-            current_project_path_ = std::string(SCRIBE_BASE_PATH) + "/" + p.path;
-            if (!current_project_path_.empty() && current_project_path_.back() != '/') {
-                current_project_path_.push_back('/');
-            }
+    ProjectInfo info;
+    if (!lib.getProjectById(id, info) || !lib.projectFolderExists(info)) {
+        ESP_LOGW(TAG, "The project %s is not on the card", id.c_str());
+        showToast(strings.get("storage.project_missing"));
+        return false;
+    }
 
-            // Load manuscript content
-            std::string manuscript_path = current_project_path_ + "manuscript.md";
-            FILE* f = fopen(manuscript_path.c_str(), "r");
-            if (f) {
-                // Read file content
-                fseek(f, 0, SEEK_END);
-                long size = ftell(f);
-                fseek(f, 0, SEEK_SET);
+    // Put the files of the project in a known state before the manuscript is read
+    repairManuscript(id);
 
-                std::string content;
-                content.resize(size);
-                fread(&content[0], 1, size, f);
-                fclose(f);
+    std::string path = std::string(SCRIBE_BASE_PATH) + "/" + info.path;
+    if (!path.empty() && path.back() != '/') {
+        path.push_back('/');
+    }
 
-                if (editor_) {
-                    editor_->load(content);
-                }
-            } else {
-                // New or empty project
-                if (editor_) {
-                    editor_->load("");
-                }
-            }
+    std::string content;
+    esp_err_t err = scribe::readWholeFile(path + "manuscript.md", content);
+    if (err != ESP_OK && err != ESP_ERR_NOT_FOUND) {
+        // Do not replace a manuscript that the card cannot give back. The editor keeps the
+        // open document.
+        ESP_LOGE(TAG, "Cannot read the manuscript of %s: %s", id.c_str(), esp_err_to_name(err));
+        showToast(strings.get("storage.read_error"));
+        return false;
+    }
 
-            // Update library with last opened
-            lib.touchProjectOpened(id, getCurrentTimeISO());
-            session_start_words_ = editor_ ? editor_->getWordCount() : 0;
-
-            // Restore editor state
-            SessionState& session = SessionState::getInstance();
-            EditorState state;
-            if (session.loadEditorState(id, state) == ESP_OK && editor_) {
-                editor_->moveCursor(state.cursor_pos);
-            }
-
-            break;
+    // Text that the user wrote when the card was not usable has no project
+    std::string loose_text;
+    if (current_project_id_.empty() && editor_->getLength() > 0) {
+        loose_text = editor_->getText();
+        if (!content.empty()) {
+            // The project has its own text. The text in the editor must not replace it.
+            showToast(strings.get("storage.loose_text_blocked"));
+            return false;
         }
     }
 
+    current_project_id_ = id;
+    current_project_name_ = info.name;
+    current_project_path_ = path;
+    editor_->load(content);
+    unsaved_changes_ = false;
+
+    // The project is now the most recent one. The app writes the library from the storage
+    // task.
+    lib.touchProjectOpened(id, getCurrentTimeISO());
+    session_start_words_ = editor_->getWordCount();
+
+    // The app sets the save state for the new document and writes the library file.
+    if (project_opened_cb_) {
+        project_opened_cb_(id);
+    }
+
+    if (!loose_text.empty()) {
+        // The text that had no project is now the text of this project. The card does not
+        // have the text: the document is "unsaved" until the app saves it.
+        editor_->load(loose_text);
+        editor_->moveCursor(loose_text.size());
+        session_start_words_ = editor_->getWordCount();
+        unsaved_changes_ = true;
+        if (save_request_cb_) {
+            save_request_cb_();
+        }
+        return true;
+    }
+
+    if (err == ESP_ERR_NOT_FOUND) {
+        // There is no manuscript. The project is empty until the next save.
+        showToast(strings.get("storage.manuscript_missing"));
+        return true;
+    }
+
+    // Come back to the position of the last session
+    SessionState& session = SessionState::getInstance();
+    EditorState state;
+    if (session.loadEditorState(id, state) == ESP_OK) {
+        editor_->moveCursor(state.cursor_pos);
+    }
+    // The cloud backup gets the text that came from the card. The service starts no upload
+    // when this text is on GitHub already.
+    (void)queueCurrentDocumentForBackup();
+    return true;
+}
+
+void UIApp::archiveProject(const std::string& id) {
+    if (id == current_project_id_ && project_archive_request_cb_) {
+        // The app saves the open document first. Then it calls `completeProjectArchive`, so
+        // the archive has the latest text.
+        project_archive_request_cb_(id);
+        return;
+    }
+    completeProjectArchive(id);
+}
+
+void UIApp::completeProjectArchive(const std::string& id) {
+    ProjectLibrary& lib = ProjectLibrary::getInstance();
+    if (lib.archiveProject(id) != ESP_OK) {
+        showToast(Strings::getInstance().get("storage.write_error"));
+        return;
+    }
+
+    if (id == current_project_id_) {
+        // The folder of the project is in the archive now. The editor must not write to it
+        detachCurrentProject();
+    }
+    refreshProjectList();
+}
+
+void UIApp::detachCurrentProject() {
+    current_project_id_.clear();
+    current_project_name_.clear();
+    current_project_path_.clear();
+    session_start_words_ = 0;
+    unsaved_changes_ = false;
+    if (editor_) {
+        editor_->load("");
+    }
     updateEditor();
-    showEditor();
+}
+
+void UIApp::handleStorageFormatted() {
+    // The card has a new file system. The open project and the settings file on the card
+    // are gone. The storage task read the project list of the new card before the app
+    // reported the format.
+    if (!current_project_id_.empty()) {
+        // The folder of the open project is gone. The editor must not write to it.
+        detachCurrentProject();
+    }
+    refreshProjectList();
+
+    // The format removed the settings file. Write the settings from the memory to the card.
+    markSettingsDirty();
+
+    // Text that the user wrote without a project gets a project on the new card
+    ensureProjectForLooseText();
+}
+
+bool UIApp::handleCardAvailable() {
+    refreshProjectList();
+    ensureProjectForLooseText();
+    return reloadCurrentProject();
+}
+
+bool UIApp::reloadCurrentProject() {
+    // The function returns true when the text in the editor is the text on the card.
+    if (!editor_ || current_project_id_.empty()) {
+        return true;
+    }
+
+    ProjectLibrary& lib = ProjectLibrary::getInstance();
+    ProjectInfo info;
+    if (!lib.getProjectById(current_project_id_, info) || !lib.projectFolderExists(info)) {
+        // The computer deleted the project
+        detachCurrentProject();
+        showToast(Strings::getInstance().get("storage.project_missing"));
+        return true;
+    }
+
+    if (unsaved_changes_) {
+        // Text that is not on the card stays in the memory. The next save writes it.
+        return false;
+    }
+
+    std::string content;
+    esp_err_t err = scribe::readWholeFile(current_project_path_ + "manuscript.md", content);
+    if (err == ESP_ERR_NOT_FOUND) {
+        // The computer deleted the manuscript
+        content.clear();
+    } else if (err != ESP_OK) {
+        // Keep the text that is in the memory
+        showToast(Strings::getInstance().get("storage.read_error"));
+        return false;
+    }
+
+    if (content == editor_->getText()) {
+        return true;
+    }
+
+    const size_t cursor = editor_->getCursor().pos;
+    editor_->load(content);
+    editor_->moveCursor(cursor > content.size() ? content.size() : cursor);
+    updateEditor();
+    return true;
 }
 
 void UIApp::handleExport(const std::string& type) {
     ESP_LOGI(TAG, "Export: %s", type.c_str());
 
-    if (!editor_) {
-        export_screen_->showComplete(Strings::getInstance().get("export.failed"));
+    if (!editor_ || !export_screen_) {
         return;
     }
 
-    if (type == "send_to_computer") {
-        export_screen_->showSendInstructions();
+    const bool known = type == "send_to_computer" || type == "sd_md" || type == "sd_txt";
+    if (!known) {
         return;
-    } else if (type == "sd_md") {
-        // Export to SD as .md
-        if (current_project_path_.empty()) {
-            export_screen_->showComplete(Strings::getInstance().get("export.failed"));
-            return;
+    }
+
+    // The open document goes to the card before the device changes its USB mode, and before
+    // it writes a file. The app does the save, then it calls `runExportCommand`.
+    if (export_command_request_cb_ && export_command_request_cb_(type)) {
+        return;
+    }
+    runExportCommand(type);
+}
+
+void UIApp::runExportCommand(const std::string& command) {
+    if (!editor_ || !export_screen_) {
+        return;
+    }
+
+    if (command == "send_to_computer") {
+        // The user can leave the screen during the save. The instructions are then of no use.
+        if (current_screen_ == ScreenType::Export) {
+            export_screen_->showSendInstructions();
         }
-        export_screen_->updateProgress();
-        std::string content = editor_->getText();
-        esp_err_t ret = exportToSD(current_project_path_, content, ".md");
-        if (ret == ESP_OK) {
-            export_screen_->showComplete(Strings::getInstance().get("export.done"));
-        } else {
-            export_screen_->showComplete(Strings::getInstance().get("export.failed"));
-        }
-    } else if (type == "sd_txt") {
-        // Export to SD as .txt
-        if (current_project_path_.empty()) {
-            export_screen_->showComplete(Strings::getInstance().get("export.failed"));
-            return;
-        }
-        export_screen_->updateProgress();
-        std::string content = editor_->getText();
-        esp_err_t ret = exportToSD(current_project_path_, content, ".txt");
-        if (ret == ESP_OK) {
-            export_screen_->showComplete(Strings::getInstance().get("export.done"));
-        } else {
-            export_screen_->showComplete(Strings::getInstance().get("export.failed"));
-        }
+        return;
+    }
+
+    if (command == "sd_md") {
+        exportToCard(".md");
+    } else if (command == "sd_txt") {
+        exportToCard(".txt");
+    }
+}
+
+void UIApp::exportToCard(const char* extension) {
+    if (current_project_path_.empty() || !export_request_cb_) {
+        export_screen_->showComplete(Strings::getInstance().get("export.failed"));
+        return;
+    }
+    if (export_in_progress_) {
+        return;
+    }
+
+    export_screen_->updateProgress();
+    export_in_progress_ = true;
+
+    // The storage task writes the file. The SD card is slow: the write must not stop the UI.
+    if (!export_request_cb_(current_project_path_, editor_->getText(), extension)) {
+        export_in_progress_ = false;
+        export_screen_->showComplete(Strings::getInstance().get("export.failed"));
+    }
+}
+
+void UIApp::handleExportResult(bool success) {
+    if (!export_in_progress_) {
+        return;
+    }
+    export_in_progress_ = false;
+
+    const char* message = Strings::getInstance().get(success ? "export.done" : "export.failed");
+    if (export_screen_ && current_screen_ == ScreenType::Export) {
+        export_screen_->showComplete(message);
+    } else {
+        showToast(message);
     }
 }
 
 void UIApp::startSendToComputer() {
-    if (!editor_) {
-        export_screen_->showComplete(Strings::getInstance().get("export.failed"));
+    if (!editor_ || !export_screen_ || export_in_progress_) {
         return;
     }
 
-    std::string content = editor_->getText();
+    const std::string content = editor_->getText();
+    if (content.empty()) {
+        export_screen_->show();
+        export_screen_->showComplete(Strings::getInstance().get("export.send_empty"));
+        return;
+    }
+
     SendToComputer& sender = SendToComputer::getInstance();
     export_screen_->showSendRunning();
+    export_in_progress_ = true;
+    // A result with another number comes from an earlier send that the user stopped
+    ++send_session_;
+    const uint32_t session = send_session_;
 
-    esp_err_t ret = sender.start(content, [this](size_t sent, size_t total) {
-        if (sent >= total) {
-            export_in_progress_ = false;
+    // The sender reports from its own task. LVGL calls must run on the UI task. The result
+    // must arrive, thus the sender waits for a free place in the queue.
+    esp_err_t ret = sender.start(
+        content,
+        [this, session](const SendResult& result) {
+            runOnUiWaiting([this, session, result]() { handleSendResult(session, result); }, 2000);
+        },
+        [this, session](size_t sent, size_t total) {
+            // A progress message can get lost: the next one comes half a second later
+            runOnUi([this, session, sent, total]() { updateSendProgress(session, sent, total); });
+        });
+    if (ret == ESP_OK) {
+        return;
+    }
+
+    export_in_progress_ = false;
+    const char* key = (ret == ESP_ERR_NOT_SUPPORTED) ? "export.send_unavailable" : "export.failed";
+    export_screen_->show();
+    export_screen_->showComplete(Strings::getInstance().get(key));
+}
+
+void UIApp::cancelSendToComputer() {
+    if (!export_screen_) {
+        return;
+    }
+    if (export_in_progress_) {
+        SendToComputer::getInstance().stop();
+        export_in_progress_ = false;
+    }
+    export_screen_->show();
+}
+
+void UIApp::updateSendProgress(uint32_t session, size_t sent, size_t total) {
+    if (!export_in_progress_ || !export_screen_ || session != send_session_ ||
+        current_screen_ != ScreenType::Export) {
+        return;
+    }
+    Strings& strings = Strings::getInstance();
+    int percent = 0;
+    if (total > 0) {
+        percent = static_cast<int>((sent * 100) / total);
+    }
+    export_screen_->showProgress(strings.format("export.send_progress",
+                                                {{"percent", std::to_string(percent)}})
+                                     .c_str());
+}
+
+void UIApp::handleSendResult(uint32_t session, const SendResult& result) {
+    if (!export_screen_ || session != send_session_) {
+        // The result of an earlier send
+        return;
+    }
+    const bool active = export_in_progress_;
+    export_in_progress_ = false;
+
+    Strings& strings = Strings::getInstance();
+    if (result.error == SendError::Stopped) {
+        // The user stopped the send with Esc or **Stop**. The list is open already
+        if (active) {
+            export_screen_->show();
+        }
+        showToast(strings.format("export.send_stopped", {{"sent", std::to_string(result.sent)},
+                                                        {"total", std::to_string(result.total)}})
+                      .c_str());
+        return;
+    }
+    if (!active) {
+        // The user stopped this send already. The list is open
+        return;
+    }
+
+    if (result.complete) {
+        if (result.unsupported > 0) {
+            // A USB keyboard has no key for these characters, for example "ae" as one
+            // character or an emoji.
+            export_screen_->showSendEnded(strings.format("export.send_done_partial",
+                                                        {{"count", std::to_string(result.unsupported)}})
+                                             .c_str());
+        } else {
             export_screen_->showSendDone();
         }
-    });
-
-    if (ret == ESP_OK) {
-        export_in_progress_ = true;
-    } else {
-        export_in_progress_ = false;
-        export_screen_->showSendInstructions();
-        export_screen_->showComplete(Strings::getInstance().get("export.failed"));
+        return;
     }
+
+    const char* key = (result.error == SendError::NoHost) ? "export.send_no_host"
+                                                          : "export.failed";
+    // The screen stays in the sending mode. The keyboard can be off, thus the screen shows a
+    // **Back** button. Enter or Esc also goes back to the list.
+    export_screen_->showSendEnded(strings.get(key));
 }
 
 void UIApp::handleRecovery(bool restore) {
     ESP_LOGI(TAG, "Recovery: %s", restore ? "restore" : "keep current");
+    Strings& strings = Strings::getInstance();
 
-    if (restore && editor_) {
-        editor_->load(recovered_content_);
-        updateEditor();
-        session_start_words_ = editor_->getWordCount();
-        showToast(Strings::getInstance().get("storage.recovery_done"));
-    }
+    const std::string project_id = recovered_project_id_;
+    const bool can_restore = restore && editor_ && !recovered_content_.empty() &&
+                             project_id == current_project_id_;
 
-    if (!recovered_project_id_.empty()) {
-        RecoveryManager::cleanup(recovered_project_id_);
+    if (can_restore) {
+        // The manuscript on the card is not lost. It goes to the snapshots folder.
+        if (keepManuscriptBeforeRestore(project_id) == ESP_OK) {
+            editor_->load(recovered_content_);
+            session_start_words_ = editor_->getWordCount();
+            updateEditor();
+            showToast(strings.get("storage.recovery_done"));
+            // The app writes the recovered text to the card
+            if (save_request_cb_) {
+                save_request_cb_();
+            }
+        } else {
+            showToast(strings.get("storage.write_error"));
+        }
+    } else if (!project_id.empty()) {
+        // Keep the manuscript that is on the card. The recovered text goes to the snapshots
+        // folder, thus the user can read it on a computer.
+        discardRecoveredContent(project_id);
     }
 
     recovered_content_.clear();
@@ -1335,44 +2183,18 @@ void UIApp::handleRecovery(bool restore) {
     showEditor();
 }
 
-// Save current editor content to project
-esp_err_t UIApp::saveCurrentProject() {
-    if (!editor_ || current_project_id_.empty()) {
-        return ESP_ERR_INVALID_STATE;
-    }
-
-    std::string content = editor_->getText();
-    std::string manuscript_path = current_project_path_ + "manuscript.md";
-
-    // Write to temp file first
-    std::string tmp_path = current_project_path_ + "autosave.tmp";
-    FILE* f = fopen(tmp_path.c_str(), "w");
-    if (!f) {
-        ESP_LOGE(TAG, "Failed to create autosave.tmp");
-        return ESP_FAIL;
-    }
-
-    fwrite(content.c_str(), 1, content.length(), f);
-    fflush(f);
-    fsync(fileno(f));
-    fclose(f);
-
-    // Atomic rename
-    if (rename(tmp_path.c_str(), manuscript_path.c_str()) != 0) {
-        ESP_LOGE(TAG, "Failed to rename autosave.tmp");
-        return ESP_FAIL;
-    }
-
-    // Update project library word count
-    ProjectLibrary& lib = ProjectLibrary::getInstance();
-    lib.updateProjectSavedState(current_project_id_, editor_->getWordCount(), getCurrentTimeISO());
-
-    return ESP_OK;
-}
-
 bool UIApp::handleKeyEvent(const KeyEvent& event) {
+    if (!event.pressed || !event.repeat) {
+        // A repeat of a held key is not a new input of the user.
+        ++input_generation_;
+    }
     if (!event.pressed) {
         return false;
+    }
+    // The keyboard host repeats a key that the user holds. A screen gets only the repeats
+    // of text, cursor movement, and deletion. A command must not run many times.
+    if (event.repeat && !event.canRepeat()) {
+        return true;
     }
 
     PowerManager::getInstance().resetActivityTimer();
@@ -1391,13 +2213,14 @@ bool UIApp::handleKeyEvent(const KeyEvent& event) {
             return true;
         }
         if (event.isPrintable() && !event.ctrl && !event.alt && !event.meta) {
-            ai_prompt_->appendPromptChar(event.char_code);
+            ai_prompt_->appendPromptText(event.textString());
             return true;
         }
         return true;
     }
 
-    if (magic_bar_ && magic_bar_->isVisible()) {
+    // The bar is over the editor. A different screen gets its own keys.
+    if (magic_bar_ && magic_bar_->isVisible() && current_screen_ == ScreenType::Editor) {
         if (event.key == KeyEvent::Key::ESC) {
             magic_bar_->discardSuggestion();
             return true;
@@ -1410,7 +2233,24 @@ bool UIApp::handleKeyEvent(const KeyEvent& event) {
         }
     }
 
-    bool allow_global = true;
+    // A dialog covers the screen. It gets each key. The shortcuts of the brightness stay
+    // available, so that the user can read the dialog on a dark display.
+    if (dialogVisible()) {
+        if (event.ctrl && event.shift && event.key == KeyEvent::Key::UP) {
+            adjustBrightness(10);
+            return true;
+        }
+        if (event.ctrl && event.shift && event.key == KeyEvent::Key::DOWN) {
+            adjustBrightness(-10);
+            return true;
+        }
+        handleDialogKey(event);
+        return true;
+    }
+
+    // The global shortcuts must not open a different screen while the computer has the
+    // card, or while a format runs.
+    bool allow_global = (current_screen_ != ScreenType::UsbStorage) && !storage_format_in_progress_;
     if (current_screen_ == ScreenType::Export && export_screen_) {
         if (export_screen_->isSendInstructions() || export_in_progress_) {
             allow_global = false;
@@ -1516,8 +2356,8 @@ bool UIApp::handleKeyEvent(const KeyEvent& event) {
                 projects_screen_->backspaceQuery();
                 return true;
             }
-            if (event.isPrintable() && !event.ctrl && !event.alt) {
-                projects_screen_->appendQueryChar(event.char_code);
+            if (event.isPrintable() && !event.ctrl && !event.alt && !event.meta) {
+                projects_screen_->appendQueryText(event.textString());
                 return true;
             }
             return true;
@@ -1535,8 +2375,8 @@ bool UIApp::handleKeyEvent(const KeyEvent& event) {
                 new_project_screen_->clearError();
                 return true;
             }
-            if (event.isPrintable() && !event.ctrl && !event.alt) {
-                new_project_screen_->appendNameChar(event.char_code);
+            if (event.isPrintable() && !event.ctrl && !event.alt && !event.meta) {
+                new_project_screen_->appendNameText(event.textString());
                 new_project_screen_->clearError();
                 return true;
             }
@@ -1556,8 +2396,8 @@ bool UIApp::handleKeyEvent(const KeyEvent& event) {
                 updateFindMatches();
                 return true;
             }
-            if (event.isPrintable() && !event.ctrl && !event.alt) {
-                find_bar_->appendQueryChar(event.char_code);
+            if (event.isPrintable() && !event.ctrl && !event.alt && !event.meta) {
+                find_bar_->appendQueryText(event.textString());
                 updateFindMatches();
                 return true;
             }
@@ -1581,10 +2421,16 @@ bool UIApp::handleKeyEvent(const KeyEvent& event) {
                 }
                 return true;
             }
-            if (export_screen_->isSendRunning()) {
-                if (!export_in_progress_ && event.key == KeyEvent::Key::ENTER) {
-                    export_screen_->show();
+            if (export_in_progress_) {
+                // A send to the computer or an export to the card is in progress
+                if (event.key == KeyEvent::Key::ESC) {
+                    cancelSendToComputer();
                 }
+                return true;
+            }
+            if (export_screen_->isSendRunning()) {
+                // The send ended. Enter or Esc goes back to the list
+                export_screen_->show();
                 return true;
             }
             if (event.key == KeyEvent::Key::UP || (event.key == KeyEvent::Key::TAB && event.shift)) {
@@ -1717,20 +2563,26 @@ bool UIApp::handleKeyEvent(const KeyEvent& event) {
                 return true;
             }
             return true;
-        case ScreenType::Backup:
-        case ScreenType::AI:
         case ScreenType::Diagnostics:
             if (event.key == KeyEvent::Key::ESC) {
                 showAdvanced();
                 return true;
             }
-            if (current_screen_ == ScreenType::Diagnostics && event.key == KeyEvent::Key::ENTER) {
-                bool ok = diagnostics_screen_->exportLogs();
-                showToast(Strings::getInstance().get(ok
-                    ? "diagnostics.export_done"
-                    : "diagnostics.export_failed"));
-                return true;
+            if (event.key == KeyEvent::Key::ENTER) {
+                // The storage task writes the report. The result comes with LOGS_EXPORT_DONE.
+                if (!logs_export_request_cb_ || !logs_export_request_cb_()) {
+                    showToast(Strings::getInstance().get("diagnostics.export_failed"));
+                }
             }
+            return true;
+        case ScreenType::AI:
+            // The screen has a form: the keys type the API key and select the buttons.
+            if (ai_screen_) {
+                ai_screen_->handleKeyEvent(event);
+            }
+            return true;
+        case ScreenType::Backup:
+            handleBackupKeyEvent(event);
             return true;
         case ScreenType::WiFi:
             if (wifi_screen_ && wifi_screen_->handleKeyEvent(event)) {
@@ -1743,6 +2595,10 @@ bool UIApp::handleKeyEvent(const KeyEvent& event) {
             return true;
         case ScreenType::Editor:
         default:
+            // The first key that makes text opens the first project when there is none
+            if (editor_ && current_project_id_.empty() && keyCanEditText(event)) {
+                ensureFirstProject();
+            }
             return false;
     }
 }
@@ -1769,40 +2625,49 @@ void UIApp::updateHUD() {
         : current_project_name_);
     editor_screen_->setHUDWordCounts(today, total);
 
+    // The main task reads the battery. The HUD shows the last value: an I2C read for each
+    // key would stop the UI task.
     Battery& battery = Battery::getInstance();
-    battery.update();
     editor_screen_->setHUDBattery(battery.getPercentage(), battery.isCharging());
 
     Strings& strings = Strings::getInstance();
     if (saving_) {
         editor_screen_->setHUDSaveState(strings.get("hud.saving"));
+    } else if (unsaved_changes_) {
+        editor_screen_->setHUDSaveState(strings.get("hud.unsaved"));
     } else {
         editor_screen_->setHUDSaveState(strings.get("hud.saved"));
     }
 
-    if (settings_.backup_enabled) {
-        GitHubBackup& backup = GitHubBackup::getInstance();
-        BackupStatus status = backup.getStatus();
-        switch (status) {
-            case BackupStatus::IDLE:
-                editor_screen_->setHUDBackupState(strings.get("hud.backup_queued"));
+    // The backup is on only when the device has a token and a target.
+    GitHubBackup& backup = GitHubBackup::getInstance();
+    const char* backup_text = strings.get("hud.backup_off");
+    if (settings_.backup_enabled && backup.isConfigured()) {
+        switch (backup.getStatus()) {
+            case BackupStatus::QUEUED:
+                backup_text = strings.get("hud.backup_queued");
                 break;
             case BackupStatus::SYNCING:
-                editor_screen_->setHUDBackupState(strings.get("hud.backup_syncing"));
+                backup_text = strings.get("hud.backup_syncing");
                 break;
             case BackupStatus::SUCCESS:
-                editor_screen_->setHUDBackupState(strings.get("hud.backup_synced"));
+            case BackupStatus::CONFLICT:
+                // The device saved the copy of the device as a second file: the text is on
+                // GitHub.
+                backup_text = strings.get("hud.backup_synced");
                 break;
             case BackupStatus::FAILED:
-                editor_screen_->setHUDBackupState(strings.get("hud.backup_failed"));
+                backup_text = strings.get("hud.backup_failed");
                 break;
-            case BackupStatus::CONFLICT:
-                editor_screen_->setHUDBackupState(strings.get("hud.backup_conflict"));
+            case BackupStatus::IDLE:
+                // After the start of the device, the first upload comes with the next save,
+                // or with the open of a project.
+                backup_text = strings.get(backup.getLastSyncTime() > 0 ? "hud.backup_synced"
+                                                                     : "hud.backup_queued");
                 break;
         }
-    } else {
-        editor_screen_->setHUDBackupState(strings.get("hud.backup_off"));
     }
+    editor_screen_->setHUDBackupState(backup_text);
 
     AIAssist& ai = AIAssist::getInstance();
     editor_screen_->setHUDAIState(ai.isEnabled() ? strings.get("hud.ai_on") : strings.get("hud.ai_off"));
@@ -1863,6 +2728,9 @@ void UIApp::showToastInternal(const char* message, uint32_t duration_ms) {
         lv_obj_align(toast_, LV_ALIGN_BOTTOM_MID, 0, toast_offset);
         lv_obj_set_style_bg_opa(toast_, LV_OPA_80, 0);
         lv_obj_set_style_border_width(toast_, 0, 0);
+        // A message must not take a touch. The touch goes to the object below the message.
+        lv_obj_remove_flag(toast_, static_cast<lv_obj_flag_t>(LV_OBJ_FLAG_CLICKABLE |
+                                                             LV_OBJ_FLAG_CLICK_FOCUSABLE));
         lv_obj_add_flag(toast_, LV_OBJ_FLAG_HIDDEN);
 
         toast_label_ = lv_label_create(toast_);
@@ -1875,6 +2743,8 @@ void UIApp::showToastInternal(const char* message, uint32_t duration_ms) {
     lv_obj_set_style_text_color(toast_label_, colors.text, 0);
     lv_obj_set_style_text_font(toast_label_, Theme::getUIFont(Theme::UiFontRole::Body), 0);
     lv_label_set_text(toast_label_, message);
+    // A dialog that is open must not cover the message.
+    lv_obj_move_foreground(toast_);
     lv_obj_clear_flag(toast_, LV_OBJ_FLAG_HIDDEN);
 
     if (!toast_timer_) {
@@ -1911,7 +2781,16 @@ void UIApp::applySettings() {
     }
     MIPIDSI::setBacklight(settings_.brightness);
     setKeyboardLayout(intToLayout(settings_.keyboard_layout));
-    WiFiManager::getInstance().setEnabled(settings_.wifi_enabled);
+    WiFiManager& wifi = WiFiManager::getInstance();
+    wifi.setEnabled(settings_.wifi_enabled);
+    if (settings_.wifi_enabled && !wifi.isEnabled() && current_screen_ == ScreenType::WiFi) {
+        // The Wi-Fi did not start. The setting stays as it is: the device tries again at the
+        // next start.
+        showToast(Strings::getInstance().get("wifi.unavailable"));
+    }
+
+    // The target and the switch of the cloud backup come from the settings.
+    applyBackupSettings();
 
     AutoSleepTimeout timeout = AutoSleepTimeout::OFF;
     switch (settings_.auto_sleep) {
@@ -1950,7 +2829,7 @@ void UIApp::adjustBrightness(int delta) {
         return;
     }
     settings_.brightness = next;
-    SettingsStore::getInstance().save(settings_);
+    markSettingsDirty();
     MIPIDSI::setBacklight(settings_.brightness);
     if (settings_screen_) {
         settings_screen_->setSettings(settings_);
@@ -1961,13 +2840,15 @@ void UIApp::applyDisplayOrientation() {
     if (!MIPIDSI::getLVGLDisplay()) {
         return;
     }
+    // The numbers are the values of the setting "Display orientation". The mapping is the
+    // same as the mapping of the automatic orientation.
     MIPIDSI::Orientation orientation = MIPIDSI::Orientation::LANDSCAPE;
     if (settings_.display_orientation == 1) {
-        orientation = MIPIDSI::Orientation::LANDSCAPE_INVERTED;
+        orientation = MIPIDSI::Orientation::LANDSCAPE;
     } else if (settings_.display_orientation == 2) {
         orientation = MIPIDSI::Orientation::PORTRAIT;
     } else if (settings_.display_orientation == 3) {
-        orientation = MIPIDSI::Orientation::LANDSCAPE;
+        orientation = MIPIDSI::Orientation::LANDSCAPE_INVERTED;
     } else if (settings_.display_orientation == 4) {
         orientation = MIPIDSI::Orientation::PORTRAIT_INVERTED;
     } else {
@@ -2010,7 +2891,16 @@ void UIApp::handlePowerOffConfirm() {
     if (power_off_dialog_) {
         power_off_dialog_->hide();
     }
-    PowerManager::getInstance().powerOff();
+    // A held Enter key repeats. The repeats must not confirm the dialog again.
+    current_screen_ = ScreenType::Editor;
+
+    // The app saves the document, writes the settings, and unmounts the card. Then the
+    // power goes off.
+    if (power_off_request_cb_) {
+        power_off_request_cb_();
+    } else {
+        PowerManager::getInstance().powerOff();
+    }
 }
 
 void UIApp::handlePowerOffCancel() {

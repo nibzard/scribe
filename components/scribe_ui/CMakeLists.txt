@@ -2,6 +2,8 @@ file(GLOB GENERATED_FONTS "${CMAKE_CURRENT_LIST_DIR}/theme/generated/*.c")
 
 idf_component_register(SRCS
     "ui_app.cpp"
+    "key_input.cpp"
+    "ui_dialog.cpp"
     "display_driver.cpp"
     "mipi_dsi_display.cpp"
     "touch_gt911.cpp"
@@ -31,6 +33,8 @@ idf_component_register(SRCS
     "ui_screens/screen_ai_prompt.cpp"
     "ui_screens/screen_magic_bar.cpp"
     "ui_screens/dialog_power_off.cpp"
+    "ui_screens/dialog_backup.cpp"
+    "ui_screens/confirm_dialog.cpp"
     "theme/fonts.cpp"
     ${GENERATED_FONTS}
     INCLUDE_DIRS "."

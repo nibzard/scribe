@@ -2,6 +2,7 @@
 #include <esp_log.h>
 #include <esp_sleep.h>
 #include <driver/gpio.h>
+#include <cstring>
 #include "battery.h"
 #include "../scribe_hw/tab5_io_expander.h"
 #include "../scribe_ui/mipi_dsi_display.h"
@@ -11,6 +12,10 @@ static const char* TAG = "SCRIBE_POWER";
 // Hardware configuration
 #define WAKE_GPIO_MASK          (1ULL << 0)  // GPIO0 as wake source
 
+// The interrupt pin of the touch controller. The controller pulls the pin low during a
+// touch. The pin is the same for both touch controllers of the Tab5.
+constexpr gpio_num_t kTouchIntPin = GPIO_NUM_23;
+
 PowerManager& PowerManager::getInstance() {
     static PowerManager instance;
     return instance;
@@ -19,36 +24,41 @@ PowerManager& PowerManager::getInstance() {
 esp_err_t PowerManager::init() {
     ESP_LOGI(TAG, "Initializing power management...");
 
-    last_activity_time_ = xTaskGetTickCount();
+    last_activity_time_.store(xTaskGetTickCount());
 
-    updateBatteryStatus();
+    // The battery monitor hangs on the same I2C bus. Its first value is for the HUD.
+    Battery::getInstance().init();
 
     return ESP_OK;
-}
-
-void PowerManager::updateBatteryStatus() {
-    Battery& battery = Battery::getInstance();
-    battery.update();
-
-    battery_percentage_.store(battery.getPercentage());
-    charging_.store(battery.isCharging());
-
-    if (battery_callback_) {
-        battery_callback_(battery_percentage_.load(), charging_.load());
-    }
-
-    ESP_LOGD(TAG, "Battery: %d%%, Charging: %s", battery_percentage_.load(),
-             charging_.load() ? "yes" : "no");
 }
 
 esp_err_t PowerManager::configureWakeSources() {
-    // Configure GPIO0 as wake source using EXT1 (EXT0 not available on esp32p4)
-    esp_sleep_enable_ext1_wakeup(1ULL << GPIO_NUM_0, ESP_EXT1_WAKEUP_ANY_LOW);
+    // The power button (GPIO0) wakes the device. EXT1 is necessary: EXT0 is not available
+    // on the ESP32-P4.
+    esp_err_t ret = esp_sleep_enable_ext1_wakeup(1ULL << GPIO_NUM_0, ESP_EXT1_WAKEUP_ANY_LOW);
+    if (ret != ESP_OK) {
+        ESP_LOGW(TAG, "Cannot use the power button as a wake source: %s", esp_err_to_name(ret));
+    }
 
-    // Enable touch pad wake (for capacitive buttons)
-    // esp_sleep_enable_touchpad_wakeup();
+    // A touch on the screen also wakes the device. The touch controller pulls its interrupt
+    // pin low. A failure keeps the power button as the only wake source.
+    if (gpio_wakeup_enable(kTouchIntPin, GPIO_INTR_LOW_LEVEL) != ESP_OK ||
+        esp_sleep_enable_gpio_wakeup() != ESP_OK) {
+        ESP_LOGW(TAG, "A touch cannot wake the device. Use the power button.");
+        return ret;
+    }
+    gpio_sleep_set_pull_mode(kTouchIntPin, GPIO_PULLUP_ONLY);
+    touch_wake_enabled_ = true;
+    return ret;
+}
 
-    return ESP_OK;
+void PowerManager::disableTouchWakeSource() {
+    if (!touch_wake_enabled_) {
+        return;
+    }
+    touch_wake_enabled_ = false;
+    // The function puts back the configuration of the touch driver.
+    gpio_wakeup_disable(kTouchIntPin);
 }
 
 esp_err_t PowerManager::prepareForSleep() {
@@ -69,6 +79,9 @@ esp_err_t PowerManager::prepareForSleep() {
 
 esp_err_t PowerManager::resumeFromSleep() {
     ESP_LOGI(TAG, "Resuming from sleep...");
+
+    // The touch driver needs its own configuration of the interrupt pin
+    disableTouchWakeSource();
 
     // Wake display and restore backlight
     MIPIDSI::sleep(false);
@@ -91,7 +104,11 @@ esp_err_t PowerManager::enterSleep() {
     prepareForSleep();
 
     // Use light sleep for faster wake
-    esp_light_sleep_start();
+    esp_err_t ret = esp_light_sleep_start();
+    slept_ = (ret == ESP_OK);
+    if (!slept_) {
+        ESP_LOGW(TAG, "The device did not sleep: %s", esp_err_to_name(ret));
+    }
 
     return wake();
 }
@@ -105,7 +122,14 @@ esp_err_t PowerManager::wake() {
 
     resumeFromSleep();
     state_.store(PowerState::ACTIVE);
-    resetActivityTimer();
+
+    // When the device did not sleep (for example because a computer is connected), the
+    // display went off and on one time. The timer must not do this again each minute: the
+    // request stays latched until the user gives an input.
+    last_activity_time_.store(xTaskGetTickCount());
+    if (slept_) {
+        sleep_requested_.store(false);
+    }
 
     // Call wake callback
     if (wake_callback_) {
@@ -124,8 +148,7 @@ esp_err_t PowerManager::requestPowerOff() {
 esp_err_t PowerManager::powerOff() {
     ESP_LOGI(TAG, "Shutting down...");
 
-    // TODO: Ensure all file handles are closed
-    // TODO: Unmount SD card
+    // The caller saved the document, wrote the settings, and unmounted the SD card.
     // TODO: Turn off all peripherals
 
     tab5::IOExpander::getInstance().init();
@@ -138,7 +161,8 @@ esp_err_t PowerManager::powerOff() {
 }
 
 void PowerManager::resetActivityTimer() {
-    last_activity_time_ = xTaskGetTickCount();
+    last_activity_time_.store(xTaskGetTickCount());
+    sleep_requested_.store(false);
 }
 
 void PowerManager::activityTimerCallback(TimerHandle_t timer) {
@@ -151,13 +175,16 @@ void PowerManager::checkInactivitySleep() {
         return;
     }
 
-    if (auto_sleep_timeout_ == AutoSleepTimeout::OFF) {
+    if (auto_sleep_timeout_.load() == AutoSleepTimeout::OFF) {
+        return;
+    }
+    if (sleep_blocked_.load()) {
         return;
     }
 
     // Calculate timeout in ticks
     TickType_t timeout_ms = 0;
-    switch (auto_sleep_timeout_) {
+    switch (auto_sleep_timeout_.load()) {
         case AutoSleepTimeout::MIN_5:
             timeout_ms = 5 * 60 * 1000;
             break;
@@ -173,9 +200,21 @@ void PowerManager::checkInactivitySleep() {
 
     TickType_t elapsed_ms = (xTaskGetTickCount() - last_activity_time_) * portTICK_PERIOD_MS;
 
-    if (elapsed_ms >= timeout_ms) {
-        ESP_LOGI(TAG, "Inactivity timeout - entering sleep");
-        enterSleep();
+    if (elapsed_ms < timeout_ms) {
+        return;
+    }
+
+    ESP_LOGI(TAG, "Inactivity timeout");
+    if (!sleep_request_cb_) {
+        // This code runs in the timer task. `enterSleep` changes the display, thus only the
+        // UI task can call it. Without the callback there is no automatic sleep.
+        ESP_LOGW(TAG, "No callback for the sleep request. The device stays on.");
+        return;
+    }
+    // The UI task saves the document, then it enters sleep. Ask one time: the next user
+    // input makes the request possible again.
+    if (!sleep_requested_.exchange(true)) {
+        sleep_request_cb_();
     }
 }
 

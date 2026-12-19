@@ -22,9 +22,6 @@ public:
     esp_err_t setSpeakerVolume(uint8_t volume);
     uint8_t getSpeakerVolume() const { return speaker_volume_; }
 
-    // Record raw interleaved PCM samples (4-channel, 16-bit, 48 kHz).
-    esp_err_t record(std::vector<int16_t>& data, uint32_t duration_ms, float gain = 80.0f);
-
     // Play interleaved PCM samples (stereo, 16-bit, 48 kHz).
     esp_err_t play(const std::vector<int16_t>& data, bool async = true);
 

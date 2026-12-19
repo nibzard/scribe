@@ -24,8 +24,8 @@ public:
     // Get current content
     std::string getContent() const;
 
-    // Set editor core reference
-    void setEditorCore(EditorCore* editor) { editor_ = editor; }
+    // Set editor core reference. The screen gets the row navigation of the editor.
+    void setEditorCore(EditorCore* editor);
 
     // Update display (called after edits)
     void update();
@@ -62,6 +62,7 @@ private:
     EditorCore* editor_ = nullptr;
     bool hud_visible_ = false;
     uint64_t last_revision_ = 0;
+    bool revision_valid_ = false;  // False when the screen must get the text from the editor
     int text_margin_px_ = 0;
 
     void createWidgets();

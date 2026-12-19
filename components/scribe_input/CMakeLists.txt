@@ -1,6 +1,8 @@
 idf_component_register(SRCS
     "key_event.cpp"
     "keymap.cpp"
+    "key_report_tracker.cpp"
+    "key_repeater.cpp"
     "keyboard_host.cpp"
     "keyboard_host_control.cpp"
     "keybinding.cpp"
@@ -11,4 +13,5 @@ idf_component_register(SRCS
         usb_host_hid
         esp_timer
         esp_system
+        scribe_utils
 )

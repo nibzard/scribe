@@ -86,9 +86,9 @@ idf.py -p COM5 build flash
 
 - USB MSC mode: suspend storage writes, unmount /sdcard, then start TinyUSB MSC with the SD card handle; on USB detach, stop MSC, remount, and restart the keyboard host. Import .env from /sdcard/Scribe/.env after remount without modifying the file.
 - LVGL TinyTTF: on ESP32-P4 we hit a repeatable Store access fault in `lv_tlsf_free` during font cache eviction (backtrace via `TextView::setFont` -> `lv_text_get_next_line` -> `lv_cache`). Temporary workaround: disable TinyTTF usage in `components/scribe_ui/theme/fonts.cpp` (`kEnableTinyTtf=false`) to fall back to built-in fonts and avoid the cache path. Long-term: investigate TinyTTF/LVGL cache corruption on P4 and re-enable once stable.
-- Long-term font path: precompile editor fonts with `tools/generate_editor_fonts.ps1` (defaults: sizes 14,16,18,20,22,24,28,32,36,40,44,48,56,64,72; ASCII range 0x20-0x7F) which outputs to `components/scribe_ui/theme/generated` and is picked up by `components/scribe_ui/CMakeLists.txt`. Editor font selection now snaps to nearest precompiled size; UI continues using built-in LVGL Montserrat.
+- Long-term font path: precompile editor fonts with the font generator (defaults: sizes 14,16,18,20,22,24,28,32,36,40,44,48,56,64,72; ASCII range 0x20-0x7F) which outputs to `components/scribe_ui/theme/generated` and is picked up by `components/scribe_ui/CMakeLists.txt`. Editor font selection now snaps to nearest precompiled size; UI continues using built-in LVGL Montserrat. Since December 2026 the generator is `tools/generate_editor_fonts.js` (`tools/generate_editor_fonts.ps1` calls it), and it also makes the Latin fonts. See the notes of 2026-12-19.
 - Text rendering: LVGL draw tasks outlive the draw callback. When TextView uses snapshot mode, don't pass temporary `std::string` buffers to `lv_draw_label`; text must stay valid until the draw task runs. Fix was to cache full snapshot text in `TextView::snapshot_text_cache_` and draw using stable pointers into it (avoids invisible text when typing).
-- Font compression: `lv_font_conv` outputs compressed bitmaps by default (`bitmap_format=LV_FONT_FMT_TXT_COMPRESSED`), but LVGL only renders those if `CONFIG_LV_USE_FONT_COMPRESSED=y`. If text is invisible with precompiled fonts, either enable that config or regenerate fonts with `--no-compress` (current generator uses `--no-compress`).
+- Font compression: `lv_font_conv` outputs compressed bitmaps by default (`bitmap_format=LV_FONT_FMT_TXT_COMPRESSED`), but LVGL only renders those if `CONFIG_LV_USE_FONT_COMPRESSED=y`. If text is invisible with precompiled fonts, either enable that config or regenerate fonts with `--no-compress`. Since December 2026 the ASCII fonts are plain and the Latin fonts are compressed; `sdkconfig.defaults` sets `CONFIG_LV_USE_FONT_COMPRESSED=y`.
 
 ## Session Notes (2026-01-29)
 - LVGL spinner API in current lvgl uses `lv_spinner_create(parent)` then `lv_spinner_set_anim_params()`; the older 3-arg create call fails to compile.
@@ -98,3 +98,77 @@ idf.py -p COM5 build flash
 - Settings list rebuilds (e.g., after auto-sleep change) can reset scroll; call `lv_obj_scroll_to_view_recursive` for the selected row after updating selection to keep items visible in landscape.
 - Typewriter/Centered mode needs overscroll padding to keep the active line centered near the document end; allow scroll past content height by ~half the viewport (and optional negative scroll for top padding).
 
+
+## Session Notes (2026-12-19)
+Context: a code audit with a fix pass on Linux (ESP-IDF v5.5.2). The device was not on this
+machine, so the checks were the device build, the simulator build, and the host tests.
+- An existing `sdkconfig` file wins over every file in `SDKCONFIG_DEFAULTS`. ESP-IDF loads
+  the defaults files first and then merges the existing file. A change in a defaults file
+  has no effect until `sdkconfig` is deleted. kconfgen shows the order in its output:
+  "Loading defaults file ..." comes before the load of the existing file.
+- Give the simulator its own configuration file: `-D SDKCONFIG=build-wokwi/sdkconfig`. A
+  build directory keeps the `-D` values of its first configuration in `CMakeCache.txt`.
+  Without a separate file, one `sdkconfig` serves the device and the simulator, and the
+  second build runs the code of the other variant.
+- Put the partition table in `sdkconfig.defaults`, not only in `sdkconfig`. `sdkconfig` is
+  not in git, thus a new copy of the repository has no table and gets the default table.
+- Do not set `CONFIG_PARTITION_TABLE_FILENAME` in a defaults file. It is the name of the
+  generated output file. Set `CONFIG_PARTITION_TABLE_CUSTOM_FILENAME` to the source file.
+- `idf.py` has no `-j` option. Use `CMAKE_BUILD_PARALLEL_LEVEL=4 idf.py build` on a machine
+  with little memory. On Windows PowerShell, use `$env:CMAKE_BUILD_PARALLEL_LEVEL=4`.
+- An incremental build can miss a function that has no definition. A full build of a new
+  tree found `WiFiManager::setStatusCallback` without a definition. Run a full build before
+  a commit when headers changed: delete the build directory, or use a new `-B` directory.
+- A LVGL call in a callback of another task breaks the rule of one LVGL task. A callback
+  from the send task, the Wi-Fi manager, or the backup must post an event or use
+  `UIApp::runOnUi`. Look at each `std::function` that a service stores: who calls it?
+- A dialog needs a full-screen layer. Without the layer, a click goes through the dialog to
+  the screen behind it. Use `UiDialog::createOverlay` (`scribe_ui/ui_dialog.h`).
+- A fix that removes a file of the user needs the command of the user. Ask with
+  `ConfirmDialog`: Cancel has the focus when the dialog opens. Give the result of a file
+  operation through an event from the storage task, not from the dialog.
+- `make -C test run` runs the host tests in seconds. Add a test for each rule of the editor
+  and of the keyboard that this pass changed. The CI (continuous integration) workflow
+  builds the same tests with CMake: add a new test to `test/Makefile` and to
+  `test/CMakeLists.txt`.
+- A host test that reads files of the repository needs the path of the root when it compiles.
+  The working directory of a test changes: `make` runs it in `test/`, and ctest runs it in the
+  build directory. `test_fonts.cpp` gets the path from `SCRIBE_ROOT` (`test/Makefile` sets it
+  with `$(abspath ..)`, `test/CMakeLists.txt` with `target_compile_definitions`).
+- `idf.py` of ESP-IDF v5.5.2 has no option `--test-component`, and no function
+  `idf_component_test` is defined. The first branch of `test/CMakeLists.txt` is never used.
+  The host tests run with `make -C test run`, or with CMake and ctest as the CI workflow does.
+- A font with the characters of ASCII only shows a box for `š`, `é`, or `€`. Give each font a
+  fallback chain (`lv_font_t::fallback`): the Latin font of the same family at the nearest
+  size, then the Latin font of DejaVu Sans. LVGL puts a glyph of a fallback on the baseline of
+  the font of the label (`lv_draw_label.c`), thus the height of the line does not change. The
+  line height of the fallback font has no part in it.
+- `assets/fonts/montserrat.ttf` is the same weight as the Montserrat font that LVGL builds in
+  (Medium): the glyph descriptors of all ASCII glyphs are equal from 14 px to 48 px. Thus the
+  Latin fonts of Montserrat agree with the fonts of the user interface.
+- 47 Latin fonts without compression add about 4.9 MB to the binary; with compression
+  (`CONFIG_LV_USE_FONT_COMPRESSED=y`) they add about 2.0 MB. The application has 12 MB.
+- `components/scribe_ui/CMakeLists.txt` collects `theme/generated/*.c` with a glob that has no
+  `CONFIGURE_DEPENDS`. After you add a font file, run `idf.py reconfigure`. Without it, the
+  linker reports that the new font has no definition.
+- A check on the host needs no device: compile the LVGL sources of `managed_components` with
+  `-DLV_CONF_SKIP -include build/config/sdkconfig.h`, then link the real `fonts.cpp` and the
+  generated fonts. A check of the fallback chain ran 26,969 assertions: each font has each
+  character, an accented letter sits on the baseline of its letter, and the bitmaps that LVGL
+  decompresses are equal to the bitmaps of a plain font.
+- `lv_font_get_glyph_bitmap()` returns the `lv_draw_buf_t`. The pixels are in `draw_buf->data`.
+- g++ gives a global name of C++ that starts with `_` an internal linkage. Compile a stub of
+  `_binary_*_start` and `_binary_*_end` as C, or the linker does not find the stub.
+- A script must not delete its old output before it computed the new one. The font generator
+  stopped with "b is not iterable" after it deleted 94 files. It now writes to a temporary
+  directory and replaces the old files at the end.
+- The managed component `espp__display` adds `-Wno-deprecated-enum-enum-conversion` to each
+  target that uses it. The option caused 47 warnings in the C files of the project. The root
+  `CMakeLists.txt` keeps it for C++ files only (a generator expression).
+- Open questions: the Wokwi simulator was not run here (`wokwi-cli` is not installed), and
+  the flash size of the ESP32-P4 board in Wokwi without `flashSize` was not verified. The
+  fallback chain of the fonts was not seen on the display of a device. The three TTF files
+  (about 886 KB) stay in the binary while `kEnableTinyTtf` is false in `fonts.cpp`; they become
+  dead weight when TinyTTF is enabled again.
+  Research notes: `/notes/2026-12-19-scribe-sdkconfig-precedence.md`,
+  `/notes/2026-12-19-scribe-font-fallback.md`.

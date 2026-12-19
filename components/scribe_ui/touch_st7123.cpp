@@ -1,7 +1,6 @@
 #include "touch_st7123.h"
 #include "../scribe_hw/tab5_i2c.h"
 #include "../scribe_hw/tab5_io_expander.h"
-#include "mipi_dsi_display.h"
 #include <driver/gpio.h>
 #include <esp_log.h>
 #include <esp_lcd_io_i2c.h>
@@ -15,31 +14,7 @@ constexpr gpio_num_t kTouchIntPin = GPIO_NUM_23;
 constexpr uint32_t kTouchI2cAddr = 0x55;
 constexpr int kProbeTimeoutMs = 50;
 
-static void transformPoint(uint16_t& x, uint16_t& y) {
-    const auto& cfg = MIPIDSI::getConfig();
-    const uint16_t w = static_cast<uint16_t>(cfg.width);
-    const uint16_t h = static_cast<uint16_t>(cfg.height);
-    uint16_t orig_x = x;
-    uint16_t orig_y = y;
-
-    switch (MIPIDSI::getOrientation()) {
-        case MIPIDSI::Orientation::PORTRAIT:
-            break;
-        case MIPIDSI::Orientation::LANDSCAPE:
-            x = static_cast<uint16_t>(h - 1 - orig_y);
-            y = orig_x;
-            break;
-        case MIPIDSI::Orientation::PORTRAIT_INVERTED:
-            x = static_cast<uint16_t>(w - 1 - orig_x);
-            y = static_cast<uint16_t>(h - 1 - orig_y);
-            break;
-        case MIPIDSI::Orientation::LANDSCAPE_INVERTED:
-            x = orig_y;
-            y = static_cast<uint16_t>(w - 1 - orig_x);
-            break;
-    }
-}
-}
+}  // namespace
 
 TouchST7123& TouchST7123::getInstance() {
     static TouchST7123 instance;
@@ -135,19 +110,19 @@ bool TouchST7123::read(lv_indev_data_t* data) {
 
     esp_lcd_touch_read_data(touch_);
 
-    uint16_t x[1] = {0};
-    uint16_t y[1] = {0};
-    uint16_t strength[1] = {0};
+    esp_lcd_touch_point_data_t point[1] = {};
+    // The count is 0 when the panel has no touch
     uint8_t count = 0;
-    bool touched = esp_lcd_touch_get_coordinates(touch_, x, y, strength, &count, 1);
+    if (esp_lcd_touch_get_data(touch_, point, &count, 1) != ESP_OK) {
+        count = 0;
+    }
 
-    if (touched && count > 0) {
-        uint16_t tx = x[0];
-        uint16_t ty = y[0];
-        transformPoint(tx, ty);
+    if (count > 0) {
+        // The controller reports the point in the portrait frame of the panel (720 x 1280).
+        // LVGL turns the point by the rotation of the display. The driver must not turn it.
         data->state = LV_INDEV_STATE_PRESSED;
-        data->point.x = static_cast<int>(tx);
-        data->point.y = static_cast<int>(ty);
+        data->point.x = static_cast<int>(point[0].x);
+        data->point.y = static_cast<int>(point[0].y);
         last_point_ = data->point;
     } else {
         data->state = LV_INDEV_STATE_RELEASED;

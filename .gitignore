@@ -25,9 +25,8 @@ compile_commands.json
 *.o
 *.d
 *.dSYM
-test/test_piece_table
-test/test_undo_stack
-test/test_editor_core
+test/test_*
+!test/test_*.cpp
 
 # OS
 .DS_Store

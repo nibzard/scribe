@@ -1,7 +1,11 @@
 #include "battery.h"
 #include <esp_log.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/task.h>
 
 static const char* TAG = "SCRIBE_BATTERY";
+
+namespace {
 
 // Battery percentage calculation
 struct BatteryCurve {
@@ -10,7 +14,7 @@ struct BatteryCurve {
 };
 
 // Approximate LiPo discharge curve (per-cell for 2S pack)
-static const BatteryCurve battery_curve[] = {
+constexpr BatteryCurve kBatteryCurve[] = {
     {4.2f, 100},
     {4.0f, 90},
     {3.85f, 70},
@@ -20,6 +24,15 @@ static const BatteryCurve battery_curve[] = {
     {3.3f, 5},
     {3.0f, 0},
 };
+
+// The estimate for the time before the monitor gives a value
+constexpr float kEstimatedCellVoltage = 3.85f;
+
+// The device does not run below this voltage. A lower value means that the read failed or
+// that the monitor is off.
+constexpr float kMinimumPackVoltage = 5.0f;
+
+}  // namespace
 
 Battery& Battery::getInstance() {
     static Battery instance;
@@ -42,14 +55,20 @@ esp_err_t Battery::init() {
         cfg.mode = tab5::Ina226::Mode::ShuntAndBus;
         cfg.shunt_res = 0.005f;
         cfg.max_expected_current = 2.0f;
-        ina226_.configure(cfg);
+        if (ina226_.configure(cfg) != ESP_OK) {
+            ESP_LOGW(TAG, "The battery monitor has no configuration. Readings can be wrong.");
+        }
+        // The monitor averages 16 measurements. The first complete value comes after
+        // 16 x 1.1 ms + 1.1 ms.
+        vTaskDelay(pdMS_TO_TICKS(30));
     } else {
         ESP_LOGW(TAG, "INA226 not detected; battery readings will be estimated");
     }
 
     update();
 
-    ESP_LOGI(TAG, "Battery monitor initialized");
+    ESP_LOGI(TAG, "Battery monitor initialized: %d%% (%s)", getPercentage(),
+             hasMonitorValue() ? "measured" : "estimated");
     return ESP_OK;
 }
 
@@ -57,56 +76,87 @@ void Battery::deinit() {
     // No dynamic resources to release.
 }
 
-void Battery::update() {
-    voltage_ = readVoltage();
-    percentage_ = voltageToPercentage(voltage_);
-    charging_ = tab5::IOExpander::getInstance().isCharging();
-
-    ESP_LOGD(TAG, "Battery: %d%%, %.2fV, Charging: %s",
-             percentage_, voltage_, charging_ ? "yes" : "no");
-}
-
-float Battery::readVoltage() {
+esp_err_t Battery::readCellVoltage(float& out) {
     if (!ina226_ready_) {
-        return 3.85f;
+        return ESP_ERR_NOT_SUPPORTED;
     }
 
     // INA226 reports pack voltage; convert to per-cell voltage for 2S pack.
-    float pack_voltage = ina226_.getBusVoltage();
-    return pack_voltage * 0.5f;
+    float pack_voltage = 0.0f;
+    esp_err_t ret = ina226_.readBusVoltage(pack_voltage);
+    if (ret != ESP_OK) {
+        return ret;
+    }
+    if (pack_voltage < kMinimumPackVoltage || pack_voltage > 10.0f) {
+        return ESP_ERR_INVALID_RESPONSE;
+    }
+    out = pack_voltage * 0.5f;
+    return ESP_OK;
+}
+
+bool Battery::update() {
+    float cell_voltage = 0.0f;
+    esp_err_t ret = readCellVoltage(cell_voltage);
+    bool measured = (ret == ESP_OK);
+    if (measured) {
+        has_monitor_value_.store(true);
+    } else if (has_monitor_value_.load()) {
+        // Keep the last good value. The log comes one time for each failure.
+        if (last_read_ok_) {
+            ESP_LOGW(TAG, "The battery monitor did not answer: %s. The last value stays.",
+                     esp_err_to_name(ret));
+        }
+        cell_voltage = voltage_.load();
+    } else {
+        if (last_read_ok_) {
+            ESP_LOGW(TAG, "The battery monitor gave no value: %s. Show an estimate.",
+                     esp_err_to_name(ret));
+        }
+        cell_voltage = kEstimatedCellVoltage;
+    }
+    last_read_ok_ = measured;
+
+    voltage_.store(cell_voltage);
+    percentage_.store(voltageToPercentage(cell_voltage));
+    charging_.store(tab5::IOExpander::getInstance().isCharging());
+
+    ESP_LOGD(TAG, "Battery: %d%%, %.2fV, Charging: %s",
+             percentage_.load(), voltage_.load(), charging_.load() ? "yes" : "no");
+    return measured;
 }
 
 int Battery::voltageToPercentage(float voltage) {
     if (voltage > 4.2f) voltage = 4.2f;
     if (voltage < 3.0f) voltage = 3.0f;
 
-    for (size_t i = 0; i < sizeof(battery_curve) / sizeof(BatteryCurve) - 1; i++) {
-        if (voltage >= battery_curve[i + 1].voltage) {
-            float t = (voltage - battery_curve[i + 1].voltage) /
-                      (battery_curve[i].voltage - battery_curve[i + 1].voltage);
-            return battery_curve[i + 1].percentage +
-                   t * (battery_curve[i].percentage - battery_curve[i + 1].percentage);
+    for (size_t i = 0; i < sizeof(kBatteryCurve) / sizeof(BatteryCurve) - 1; i++) {
+        if (voltage >= kBatteryCurve[i + 1].voltage) {
+            float t = (voltage - kBatteryCurve[i + 1].voltage) /
+                      (kBatteryCurve[i].voltage - kBatteryCurve[i + 1].voltage);
+            return kBatteryCurve[i + 1].percentage +
+                   t * (kBatteryCurve[i].percentage - kBatteryCurve[i + 1].percentage);
         }
     }
     return 0;
 }
 
 bool Battery::isLow() const {
-    return percentage_ <= 20;
+    // An estimate is not a measurement: do not warn the user about an empty battery.
+    return has_monitor_value_.load() && percentage_.load() <= 20;
 }
 
 bool Battery::isCritical() const {
-    return percentage_ <= 5;
+    return has_monitor_value_.load() && percentage_.load() <= 5;
 }
 
 int Battery::getPercentage() const {
-    return percentage_;
+    return percentage_.load();
 }
 
 float Battery::getVoltage() const {
-    return voltage_;
+    return voltage_.load();
 }
 
 bool Battery::isCharging() const {
-    return charging_;
+    return charging_.load();
 }

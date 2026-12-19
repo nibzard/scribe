@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Build
 
-ESP-IDF is at `~/esp/esp-idf` (same path on all dev machines). Source the export script first:
+ESP-IDF v5.5.2 is at `~/esp/esp-idf` (see `FLASH.md` for the path on Windows). Source the export script first:
 
 ```bash
 source ~/esp/esp-idf/export.sh
@@ -12,21 +12,30 @@ source ~/esp/esp-idf/export.sh
 
 **Build for hardware (ESP32-P4 + M5Tab5):**
 ```bash
-idf.py -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.hardware" build
+idf.py build
 idf.py flash
 idf.py monitor
 ```
 
 **Build for Wokwi simulation:**
 ```bash
-idf.py -B build-wokwi -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.wokwi" build
+idf.py -B build-wokwi -D SDKCONFIG=build-wokwi/sdkconfig -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.wokwi" build
 wokwi-cli .
 ```
 
+**Rules of the configuration:**
+- An existing `sdkconfig` file wins over every file in `SDKCONFIG_DEFAULTS`. Delete `sdkconfig` when you change a value in `sdkconfig.defaults`.
+- The simulator has its own file, `build-wokwi/sdkconfig`. Without `-D SDKCONFIG`, the simulator build reads the configuration of the device and runs the device code.
+- The build stops with a message when the configuration file and `SDKCONFIG_DEFAULTS` do not agree.
+- A build directory keeps the `-D` values of its first configuration. `idf.py -B build-wokwi build` alone gives the same firmware.
+
 **Tests:**
 ```bash
-idf.py --test-component all
+make -C test run                # host tests: editor, input, and fonts. No device necessary.
+cmake -S test -B build-host-tests && cmake --build build-host-tests   # the same tests with CMake. Needs IDF_PATH.
+ctest --test-dir build-host-tests --output-on-failure
 ```
+Add a new host test to `test/Makefile` and to the host branch of `test/CMakeLists.txt`. The CI workflow builds the tests with CMake. A test that reads files of the repository gets the root path from `SCRIBE_ROOT`; the working directory of a test changes.
 
 ## Architecture
 
@@ -34,59 +43,75 @@ Scribe is firmware for a distraction-free writing device on ESP32-P4 + M5Tab5 ha
 
 ### Task Model (FreeRTOS)
 
-- **ui_task**: Owns LVGL and EditorCore. Processes queued input events, updates editor, renders UI. LVGL calls ONLY here.
-- **input_task**: USB HID host keyboard read → KeyEvent → ui_queue.
-- **storage_task**: Receives save requests, writes to SD atomically (tmp + rename), never blocks UI.
-- **main**: Initializes all services, then loops with idle checks.
+| Task | Work |
+|------|------|
+| `ui_task` | Owns LVGL and `EditorCore`. Reads `g_event_queue`, runs the periodic work and the queued UI calls, then `lv_timer_handler()`. |
+| `storage_task` | Does all work on the SD card: save, export, library flush, mount, format, check after sleep, USB drive mode, power off. |
+| `kbd_host` | Reads the USB keyboard and puts `KeyEvent` values in `g_event_queue`. |
+| `wifi_mgr` | Runs the Wi-Fi logic: scan, connect, reconnect. The system event task only posts messages to it. |
+| `backup_sync` | Uploads the cloud backup to GitHub. |
+| `ai_gen` | Runs one AI request. There is one task for each request. |
+| `send_task` | Types the document to a computer (USB HID device mode). |
 
-Key queues: `g_event_queue` (ui events), `g_storage_queue` (save requests).
+Other tasks: `imu_task` (IMU samples), `audio_play` (sound playback), `lvgl_tick` (simulator only). The main task reads the battery.
+
+Queues and helpers:
+- `g_event_queue`: `Event` values for the UI task (`main/app_event.h`). The UI task is the only reader.
+- `g_storage_queue`: `StorageRequest` pointers for the storage task.
+- `UIApp::runOnUi(fn)`: runs a function on the UI task. Use it when another task must change the screen. `runOnUiWaiting` waits for a free place in the queue.
 
 ### Component Ownership
 
 | Component | Responsibility | Dependencies |
 |-----------|---------------|--------------|
-| `scribe_editor` | Piece table editor core, undo/redo, selection. Pure logic, no LVGL/IO. | None |
-| `scribe_ui` | LVGL screens (editor, menu, settings, etc.), TextView renderer, HUD, toasts. | lvgl, scribe_editor |
-| `scribe_input` | USB HID keyboard → normalized KeyEvent, keybinding dispatcher. | usb/hid |
-| `scribe_storage` | SD card mount, autosave (atomic tmp+rename), snapshots, recovery journal. | sdcard, fatfs |
-| `scribe_export` | USB HID device mode ("Send to Computer"), SD export helpers. | tinyusb |
-| `scribe_services` | Power, battery, RTC, WiFi (ESP32-C6), AI (OpenAI streaming), audio, IMU. | Various |
-| `scribe_secrets` | NVS token/key storage with redaction support. | nvs |
-| `scribe_utils` | String helpers, localization (Strings from `assets/strings/en.json`). | json |
+| `scribe_editor` | Piece table editor core, undo/redo, selection, line layout. Pure logic, no LVGL/IO. | scribe_utils |
+| `scribe_input` | USB HID host keyboard → normalized `KeyEvent`, key repeat, keybinding dispatcher. | usb, usb_host_hid |
+| `scribe_ui` | LVGL screens, TextView renderer, HUD, toasts, keyboard forms (`key_input`), dialogs (`ui_dialog`). | lvgl, scribe_services |
+| `scribe_storage` | SD card, library, settings file, autosave (atomic rename), snapshots, recovery after a failed save. | fatfs, json |
+| `scribe_export` | "Send to Computer" (USB HID device), USB drive mode (USB MSC), SD export. | tinyusb, scribe_input |
+| `scribe_services` | Power, battery, RTC, Wi-Fi, AI, GitHub backup, audio, IMU, `.env` import. | Various |
+| `scribe_secrets` | NVS token/key storage. | nvs |
+| `scribe_utils` | String and file helpers, localization (`Strings` from `assets/strings/en.json`). | json |
 | `scribe_hw` | M5Tab5 I2C devices (INA226, RX8130), IO expander. | i2c |
+| `sensor_bmi270` | Driver of the IMU. | i2c |
 
 ### Data Flow
 
-1. USB key press → input_task → KeyEvent → g_event_queue
-2. ui_task receives KeyEvent → KeybindingDispatcher → EditorCore mutation → UIApp.updateEditor() → LVGL invalidate
-3. On edit (or 5s idle): EditorCore.createSnapshot() → StorageRequest → g_storage_queue
-4. storage_task writes autosave.tmp → atomic rename → updates library.json + session state
+1. USB key press → `kbd_host` → `KeyEvent` → `g_event_queue`
+2. `ui_task` receives the `KeyEvent` → keybinding dispatcher → `EditorCore` change → UI update
+3. The document is saved when the autosave interval passes without an edit, and before a command that needs the text on the card (switch project, new project, archive, export, Send to Computer, USB drive mode, sleep, power off): `EditorCore::createSnapshot()` → `StorageRequest` → `g_storage_queue`
+4. `storage_task` writes `autosave.tmp`, then puts the file in place of `manuscript.md` → updates `library.json` and the session state → the UI task gets `STORAGE_SAVE_DONE`
+5. A save also gives the text to the GitHub backup, which uploads it on its own task
 
 ### Important Design Constraints
 
-- **LVGL threading**: All LVGL calls must happen on ui_task. Never call LVGL from storage_task or input_task.
-- **Non-blocking I/O**: Storage never blocks UI. Use queues for cross-task communication.
-- **Piece table snapshots**: EditorSnapshot copies only piece list (not buffers), enabling safe concurrent saves.
-- **Recovery journal**: `/Scribe/{project}/journal/*.rec` files record edits for crash recovery.
+- **LVGL threading**: All LVGL calls must happen on `ui_task`. Never call LVGL from `storage_task`, the Wi-Fi worker, the backup task, or an AI task. Use `UIApp::runOnUi`.
+- **Non-blocking I/O**: All work on the card runs on `storage_task`. Use the queues for cross-task communication. A slow network never delays the UI or a save: Wi-Fi, backup, and AI each have a task.
+- **Piece table snapshots**: `EditorSnapshot` copies only the piece list (not the buffers), enabling safe concurrent saves.
+- **Save protocol**: A save writes `autosave.tmp`, gives the complete file the name `autosave.new`, then puts it in place of `manuscript.md`. After a power loss, `recovery.cpp` puts the files in a known state, and the recovery screen offers the new text.
 
 ### Storage Layout
 
 ```
-/Scribe/
+/sdcard/Scribe/
   library.json          # project list, last_opened
-  settings.json         # theme, font size, wifi, AI config
+  settings.json         # theme, font size, Wi-Fi, AI, backup
+  .env                  # optional. The user puts keys and tokens here. USB drive mode imports it,
+                        # then the device asks whether it must delete the file
   Projects/{id}/
     project.json        # metadata, backup state
-    manuscript.md       # main doc
-    autosave.tmp        # atomic write target
-    journal/*.rec       # recovery journal
-    snapshots/*.md.~N   # rotated snapshots
-  Archive/{id}/...      # soft-deleted projects
+    manuscript.md       # the document
+    snapshots/          # manuscript.md.~1 ... ~3, and the files of a recovery
+  Archive/{id}/...      # archived projects
+  Logs/                 # diagnostics report, session state
+  Exports/              # exported documents
+  strings/en.json       # optional override of the UI strings
 ```
 
 ### Key Files
 
-- `main/app_main.cpp`: Entry point, task creation, keybinding callback wiring.
+- `main/app_main.cpp`: Entry point, task creation, event routing, save logic.
+- `main/app_event.h`: `Event` and `EventType` values for the queues.
 - `components/scribe_ui/ui_app.cpp`: Screen manager, LVGL lifecycle.
 - `components/scribe_editor/piece_table.cpp`: Core data structure.
 - `components/scribe_storage/autosave.cpp`: Atomic save logic.
@@ -94,24 +119,31 @@ Key queues: `g_event_queue` (ui events), `g_storage_queue` (save requests).
 
 ### Localization
 
-UI strings in `assets/strings/en.json`. Use `Strings::getInstance().get("key.id")`. Overrideable at `/sdcard/Scribe/strings/en.json`.
+UI strings in `assets/strings/en.json`. Use `Strings::getInstance().get("key.id")`. Overrideable at `/sdcard/Scribe/strings/en.json`. Use ASCII text, the accented Latin letters, and common punctuation. The fonts show a box for each other character outside ASCII.
+
+### Fonts
+
+- The generated fonts are in `components/scribe_ui/theme/generated/`. A file `scribe_font_<family>_<size>.c` has the characters of ASCII. A file `scribe_font_<family>_<size>_latin.c` has the other characters that a document can have.
+- `fonts.cpp` gives each font a fallback chain: the Latin font of the same family at the nearest size, then the Latin font of DejaVu Sans. Always get a font through `Theme::getEditorFont()` or `Theme::getUIFont()`. The copy with the chain comes from there.
+- The Latin fonts have compressed bitmaps. `sdkconfig.defaults` sets `CONFIG_LV_USE_FONT_COMPRESSED=y`.
+- `tools/generate_editor_fonts.js` makes the fonts: `node tools/generate_editor_fonts.js`. It needs Node.js and npm. Run it when a keyboard layout types a new character, when a size changes, or when `sdkconfig.defaults` enables another size of the font that LVGL builds in.
+- `CMakeLists.txt` of `scribe_ui` collects the `*.c` files with a glob. Run `idf.py reconfigure` after you add a font file.
 
 ### Wokwi Simulation
 
-- `wokwi.toml`: Simulator config (RFC2217 serial on port 4000).
-- `diagram.json`: ESP32-P4 + ILI9341 SPI TFT circuit.
-- `sdkconfig.wokwi`: Overrides display pin mapping in `scribe_ui/ui_app.cpp`.
-- Build with `-B build-wokwi -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.wokwi"`.
+- `wokwi.toml`: Simulator config (RFC2217 serial on port 4000). It loads the firmware from `build-wokwi/`.
+- `diagram.json`: ESP32-P4 + ILI9341 SPI TFT circuit. The attribute `flashSize` of the board must cover the partition table.
+- `sdkconfig.wokwi`: Sets `CONFIG_SCRIBE_WOKWI_SIM`. The firmware then uses the ILI9341 display and the SD card over SPI. Wi-Fi is off.
+- The simulator and the device use the same partition table, `partitions.csv`.
 
-When display is blank in Wokwi: verify ESP32-P4 pin labels match `diagram.json`. Wokwi's ESP32-P4 support is evolving.
+When the display is blank in Wokwi: check that `build-wokwi/sdkconfig` has `CONFIG_SCRIBE_WOKWI_SIM=y`, then verify that the ESP32-P4 pin labels match `diagram.json`. Wokwi's ESP32-P4 support is evolving.
 
 ### Configuration
 
-- `sdkconfig.defaults`: Base ESP32-P4 config (shared).
-- `sdkconfig.hardware`: Hardware-specific overrides (16MB flash, partitions.csv).
-- `sdkconfig.wokwi`: Wokwi simulation overrides (4MB flash, partitions_wokwi.csv).
-- `partitions.csv`: Hardware partition table (12MB factory app, 3MB storage).
-- `partitions_wokwi.csv`: Wokwi partition table (2MB factory app, 1MB storage).
+- `sdkconfig.defaults`: The complete configuration of the device: 16 MB flash, `partitions.csv` (12 MB for the application, 3 MB for data), LVGL with compressed fonts (`CONFIG_LV_USE_FONT_COMPRESSED`), PSRAM, Wi-Fi through ESP-Hosted, TinyUSB, FatFS, the TLS certificate bundle.
+- `sdkconfig.hardware`: No override today. The file keeps the command `idf.py -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.hardware" build` in use.
+- `sdkconfig.wokwi`: The override of the simulator: `CONFIG_SCRIBE_WOKWI_SIM=y`.
+- `partitions.csv`: Partition table of the device and of the simulator. The firmware does not use the `storage` partition today.
 - `dependencies.lock`: Component manager locks (do NOT hand-edit).
 
 ### Common Patterns
@@ -122,7 +154,13 @@ When display is blank in Wokwi: verify ESP32-P4 pin labels match `diagram.json`.
 3. Wire in keybinding callback in `app_main.cpp`.
 4. Add strings to `en.json` per SPECS.md.
 
-**Adding a component dependency:**
-Edit component's `CMakeLists.txt` `REQUIRES` or `PRIV_REQUIRES` list.
+**Creating a form or a dialog:**
+1. Put the textareas and buttons of the form in an array. Call `KeyInput::makeFocusable` and `KeyInput::addFocusHandler` for each object (`scribe_ui/key_input.h`).
+2. Pass each key press to `KeyInput::handleFormKey`. Act on `Activate` and on `Cancel`.
+3. Build a dialog with the `UiDialog` functions on a layer from `UiDialog::createOverlay` (`scribe_ui/ui_dialog.h`). The layer stops clicks on the screen behind the dialog.
+4. Use `ConfirmDialog` for a question with two answers. Derive from `FormDialog` for a dialog with fields (`ui_screens/dialog_backup.h`).
 
-**Threading rule**: If you need to update UI from a non-ui_task context, send an Event to `g_event_queue` and handle in ui_task's event loop.
+**Adding a component dependency:**
+Edit the `REQUIRES` or `PRIV_REQUIRES` list in the `CMakeLists.txt` of the component.
+
+**Threading rule**: If you need to update the UI from a task that is not `ui_task`, post an `Event` to `g_event_queue` or call `UIApp::runOnUi`.

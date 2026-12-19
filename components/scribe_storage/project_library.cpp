@@ -1,5 +1,6 @@
 #include "project_library.h"
 #include "storage_manager.h"
+#include "file_utils.h"
 #include "../scribe_utils/string_utils.h"
 #include <esp_log.h>
 #include <cJSON.h>
@@ -8,12 +9,63 @@
 #include <errno.h>
 #include <ctime>
 #include <algorithm>
-#include <cctype>
 #include <cstring>
 #include <esp_random.h>
 #include <inttypes.h>
 
 static const char* TAG = "SCRIBE_LIBRARY";
+
+namespace {
+
+std::string isoTime(time_t t) {
+    struct tm tm_info;
+    gmtime_r(&t, &tm_info);
+    char buf[32];
+    strftime(buf, sizeof(buf), "%Y-%m-%dT%H:%M:%SZ", &tm_info);
+    return std::string(buf);
+}
+
+// Seconds since 1970-01-01T00:00:00Z of a time in UTC. `month` is 1 to 12.
+time_t utcTimestamp(int year, int month, int day, int hour, int minute, int second) {
+    // The number of days since 1970-01-01 (the algorithm of Howard Hinnant)
+    year -= month <= 2;
+    const int era = (year >= 0 ? year : year - 399) / 400;
+    const unsigned year_of_era = static_cast<unsigned>(year - era * 400);
+    const unsigned day_of_year =
+        (153 * static_cast<unsigned>(month + (month > 2 ? -3 : 9)) + 2) / 5 +
+        static_cast<unsigned>(day) - 1;
+    const unsigned day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
+    const long long days = static_cast<long long>(era) * 146097 + day_of_era - 719468;
+    return static_cast<time_t>(days * 86400 + hour * 3600 + minute * 60 + second);
+}
+
+// The list shows the project that opened last as the first project. The clock can be wrong
+// (earlier than an open time on record). Then the function gives the project a time that is
+// one second after the newest time on record.
+std::string timeAfterNewest(const std::string& opened_utc, const std::string& newest_utc) {
+    if (newest_utc.empty() || opened_utc > newest_utc) {
+        return opened_utc;
+    }
+
+    int year = 0;
+    int month = 0;
+    int day = 0;
+    int hour = 0;
+    int minute = 0;
+    int second = 0;
+    const int fields = sscanf(newest_utc.c_str(), "%d-%d-%dT%d:%d:%dZ", &year, &month, &day,
+                              &hour, &minute, &second);
+    if (fields != 6) {
+        return opened_utc;
+    }
+    return isoTime(utcTimestamp(year, month, day, hour, minute, second) + 1);
+}
+
+}  // namespace
+
+std::string getProjectDir(const std::string& project_id) {
+    return std::string(SCRIBE_PROJECTS_DIR) + "/" + project_id;
+}
 
 ProjectLibrary& ProjectLibrary::getInstance() {
     static ProjectLibrary instance;
@@ -21,48 +73,48 @@ ProjectLibrary& ProjectLibrary::getInstance() {
 }
 
 esp_err_t ProjectLibrary::load() {
-    filepath_ = SCRIBE_LIBRARY_JSON;
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
 
-    FILE* f = fopen(filepath_.c_str(), "r");
-    if (!f) {
+    filepath_ = SCRIBE_LIBRARY_JSON;
+    library_ = Library{};
+    dirty_ = false;
+
+    std::string content;
+    esp_err_t ret = scribe::readWholeFile(filepath_, content);
+    if (ret == ESP_ERR_NOT_FOUND) {
         ESP_LOGW(TAG, "library.json not found, creating new");
-        library_.version = 1;
-        library_.last_open_project_id = "";
-        library_.projects.clear();
+        addProjectsFromCard();
+        return save();
+    }
+    if (ret != ESP_OK) {
+        return ret;
+    }
+
+    cJSON* root = cJSON_Parse(content.c_str());
+    if (!root) {
+        // Keep the damaged file. The user can repair it on a computer.
+        ESP_LOGE(TAG, "Failed to parse library.json");
+        const std::string backup = filepath_ + ".bak";
+        unlink(backup.c_str());
+        rename(filepath_.c_str(), backup.c_str());
+        addProjectsFromCard();
         return save();
     }
 
-    // Read file content
-    fseek(f, 0, SEEK_END);
-    long size = ftell(f);
-    fseek(f, 0, SEEK_SET);
-
-    std::string content;
-    content.resize(size);
-    fread(&content[0], 1, size, f);
-    fclose(f);
-
-    // Parse JSON
-    cJSON* root = cJSON_Parse(content.c_str());
-    if (!root) {
-        ESP_LOGE(TAG, "Failed to parse library.json");
-        return ESP_FAIL;
-    }
-
     cJSON* ver = cJSON_GetObjectItem(root, "version");
-    library_.version = ver ? ver->valueint : 1;
+    library_.version = cJSON_IsNumber(ver) ? ver->valueint : 1;
 
     cJSON* last_id = cJSON_GetObjectItem(root, "last_open_project_id");
     library_.last_open_project_id = cJSON_IsString(last_id) ? last_id->valuestring : "";
 
-    library_.projects.clear();
     cJSON* projects = cJSON_GetObjectItem(root, "projects");
     if (cJSON_IsArray(projects)) {
         cJSON* proj = nullptr;
         cJSON_ArrayForEach(proj, projects) {
             cJSON* id = cJSON_GetObjectItem(proj, "id");
             cJSON* name = cJSON_GetObjectItem(proj, "name");
-            if (!cJSON_IsString(id) || !cJSON_IsString(name)) {
+            if (!cJSON_IsString(id) || !id->valuestring || !cJSON_IsString(name) ||
+                !name->valuestring) {
                 continue;
             }
 
@@ -71,13 +123,13 @@ esp_err_t ProjectLibrary::load() {
             info.name = name->valuestring;
 
             cJSON* path = cJSON_GetObjectItem(proj, "path");
-            if (cJSON_IsString(path)) {
+            if (cJSON_IsString(path) && path->valuestring) {
                 info.path = path->valuestring;
             } else {
                 info.path = std::string("Projects/") + info.id + "/";
             }
-            if (!info.path.empty()) {
-                std::string base = std::string(SCRIBE_BASE_PATH) + "/";
+            {
+                const std::string base = std::string(SCRIBE_BASE_PATH) + "/";
                 if (info.path.rfind(base, 0) == 0) {
                     info.path = info.path.substr(base.size());
                 } else if (info.path.rfind("/sdcard/", 0) == 0) {
@@ -95,10 +147,13 @@ esp_err_t ProjectLibrary::load() {
             }
 
             cJSON* last_opened = cJSON_GetObjectItem(proj, "last_opened_utc");
-            info.last_opened_utc = cJSON_IsString(last_opened) ? last_opened->valuestring : "";
+            info.last_opened_utc = (cJSON_IsString(last_opened) && last_opened->valuestring)
+                                       ? last_opened->valuestring
+                                       : "";
 
             cJSON* total_words = cJSON_GetObjectItem(proj, "total_words");
-            info.total_words = cJSON_IsNumber(total_words) ? total_words->valueint : 0;
+            info.total_words = cJSON_IsNumber(total_words) ? static_cast<size_t>(total_words->valuedouble)
+                                                           : 0;
 
             library_.projects.push_back(info);
         }
@@ -110,8 +165,75 @@ esp_err_t ProjectLibrary::load() {
     return ESP_OK;
 }
 
+// Make the project list from the project folders on the card. The function adds the
+// projects that the library does not know.
+void ProjectLibrary::addProjectsFromCard() {
+    DIR* dir = opendir(SCRIBE_PROJECTS_DIR);
+    if (!dir) {
+        return;
+    }
+
+    struct dirent* entry;
+    while ((entry = readdir(dir)) != nullptr) {
+        const std::string folder_name = entry->d_name;
+        if (folder_name.empty() || folder_name == "." || folder_name == "..") {
+            continue;
+        }
+        const std::string folder = std::string(SCRIBE_PROJECTS_DIR) + "/" + folder_name;
+        struct stat st;
+        if (stat(folder.c_str(), &st) != 0 || !S_ISDIR(st.st_mode) || findProject(folder_name)) {
+            continue;
+        }
+
+        ProjectInfo info;
+        info.id = folder_name;
+        info.name = folder_name;
+        info.path = std::string("Projects/") + folder_name + "/";
+
+        std::string content;
+        if (scribe::readWholeFile(folder + "/project.json", content) == ESP_OK) {
+            cJSON* root = cJSON_Parse(content.c_str());
+            if (root) {
+                cJSON* name = cJSON_GetObjectItem(root, "name");
+                if (cJSON_IsString(name) && name->valuestring && name->valuestring[0]) {
+                    info.name = name->valuestring;
+                }
+                cJSON* last_saved = cJSON_GetObjectItem(root, "last_saved_utc");
+                if (cJSON_IsString(last_saved) && last_saved->valuestring) {
+                    info.last_opened_utc = last_saved->valuestring;
+                }
+                cJSON* created = cJSON_GetObjectItem(root, "created_utc");
+                if (info.last_opened_utc.empty() && cJSON_IsString(created) &&
+                    created->valuestring) {
+                    info.last_opened_utc = created->valuestring;
+                }
+                cJSON_Delete(root);
+            }
+        }
+
+        ESP_LOGI(TAG, "Added project %s from the card", info.id.c_str());
+        library_.projects.push_back(info);
+    }
+    closedir(dir);
+}
+
+void ProjectLibrary::reset() {
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
+    library_ = Library{};
+    dirty_ = false;
+}
+
 esp_err_t ProjectLibrary::save() {
-    esp_err_t dir_ret = StorageManager::getInstance().ensureDirectories();
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
+
+    if (filepath_.empty()) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    StorageManager& storage = StorageManager::getInstance();
+    if (!storage.isMounted()) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    esp_err_t dir_ret = storage.ensureDirectories();
     if (dir_ret != ESP_OK) {
         ESP_LOGE(TAG, "Storage dirs unavailable: %s", esp_err_to_name(dir_ret));
         return dir_ret;
@@ -129,115 +251,156 @@ esp_err_t ProjectLibrary::save() {
         cJSON_AddStringToObject(p, "name", proj.name.c_str());
         cJSON_AddStringToObject(p, "path", proj.path.c_str());
         cJSON_AddStringToObject(p, "last_opened_utc", proj.last_opened_utc.c_str());
-        cJSON_AddNumberToObject(p, "total_words", proj.total_words);
+        cJSON_AddNumberToObject(p, "total_words", static_cast<double>(proj.total_words));
         cJSON_AddItemToArray(projects, p);
     }
     cJSON_AddItemToObject(root, "projects", projects);
 
     char* json_str = cJSON_Print(root);
-
-    FILE* f = fopen(filepath_.c_str(), "w");
-    if (!f) {
-        ESP_LOGE(TAG, "Failed to open library.json for writing: %s", strerror(errno));
-        cJSON_Delete(root);
-        free(json_str);
-        return ESP_FAIL;
+    cJSON_Delete(root);
+    if (!json_str) {
+        return ESP_ERR_NO_MEM;
     }
 
-    fwrite(json_str, 1, strlen(json_str), f);
-    fclose(f);
-
-    cJSON_Delete(root);
+    esp_err_t ret = scribe::writeFileAtomically(filepath_, json_str, strlen(json_str));
     free(json_str);
-    return ESP_OK;
+    if (ret == ESP_OK) {
+        dirty_ = false;
+    } else {
+        ESP_LOGE(TAG, "Cannot write library.json: %s", esp_err_to_name(ret));
+    }
+    return ret;
 }
 
-const ProjectInfo* ProjectLibrary::getProjectById(const std::string& id) const {
-    auto it = std::find_if(library_.projects.begin(), library_.projects.end(),
-        [&id](const ProjectInfo& p) { return p.id == id; });
-    return it != library_.projects.end() ? &(*it) : nullptr;
+esp_err_t ProjectLibrary::flush() {
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
+    if (!dirty_) {
+        return ESP_OK;
+    }
+    return save();
+}
+
+std::vector<ProjectInfo> ProjectLibrary::getProjects() const {
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
+    // The function returns a copy. Put the project that opened last at the first position.
+    std::vector<ProjectInfo> projects = library_.projects;
+    std::stable_sort(projects.begin(), projects.end(),
+                     [](const ProjectInfo& a, const ProjectInfo& b) {
+                         return a.last_opened_utc > b.last_opened_utc;
+                     });
+    return projects;
+}
+
+std::string ProjectLibrary::getLastOpenedProjectId() const {
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
+    return library_.last_open_project_id;
+}
+
+bool ProjectLibrary::getProjectById(const std::string& id, ProjectInfo& out) const {
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
+    for (const ProjectInfo& project : library_.projects) {
+        if (project.id == id) {
+            out = project;
+            return true;
+        }
+    }
+    return false;
+}
+
+bool ProjectLibrary::projectFolderExists(const ProjectInfo& project) const {
+    const std::string folder = std::string(SCRIBE_BASE_PATH) + "/" + project.path;
+    struct stat st;
+    return stat(folder.c_str(), &st) == 0 && S_ISDIR(st.st_mode);
 }
 
 esp_err_t ProjectLibrary::updateProject(const ProjectInfo& project) {
-    // Update existing or add new
-    auto it = std::find_if(library_.projects.begin(), library_.projects.end(),
-        [&project](const ProjectInfo& p) { return p.id == project.id; });
-
-    if (it != library_.projects.end()) {
-        *it = project;
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
+    ProjectInfo* info = findProject(project.id);
+    if (info) {
+        *info = project;
     } else {
         library_.projects.push_back(project);
     }
-
+    dirty_ = true;
     return save();
 }
 
-ProjectInfo* ProjectLibrary::findProject(const std::string& id) {
-    auto it = std::find_if(library_.projects.begin(), library_.projects.end(),
-        [&id](const ProjectInfo& p) { return p.id == id; });
-    return it != library_.projects.end() ? &(*it) : nullptr;
+void ProjectLibrary::setLastOpenedProject(const std::string& id) {
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
+    library_.last_open_project_id = id;
+    dirty_ = true;
 }
 
 esp_err_t ProjectLibrary::touchProjectOpened(const std::string& id, const std::string& opened_utc) {
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
     ProjectInfo* info = findProject(id);
     if (!info) {
         return ESP_ERR_NOT_FOUND;
     }
-    info->last_opened_utc = opened_utc;
+
+    std::string newest;
+    for (const ProjectInfo& project : library_.projects) {
+        if (project.id != id && project.last_opened_utc > newest) {
+            newest = project.last_opened_utc;
+        }
+    }
+
+    info->last_opened_utc = timeAfterNewest(opened_utc, newest);
     library_.last_open_project_id = id;
-    return save();
+    dirty_ = true;
+    sortProjects();
+    return ESP_OK;
 }
 
 esp_err_t ProjectLibrary::updateProjectWordCount(const std::string& id, size_t total_words) {
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
     ProjectInfo* info = findProject(id);
     if (!info) {
         return ESP_ERR_NOT_FOUND;
     }
     info->total_words = total_words;
-    return save();
+    dirty_ = true;
+    return ESP_OK;
 }
 
-esp_err_t ProjectLibrary::updateProjectSavedState(const std::string& id, size_t total_words, const std::string& last_saved_utc) {
+esp_err_t ProjectLibrary::updateProjectSavedState(const std::string& id, size_t total_words,
+                                                  const std::string& last_saved_utc) {
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
     ProjectInfo* info = findProject(id);
     if (!info) {
         return ESP_ERR_NOT_FOUND;
     }
     info->total_words = total_words;
+    dirty_ = true;
 
-    std::string project_json_path = std::string(SCRIBE_PROJECTS_DIR) + "/" + id + "/project.json";
-    FILE* f = fopen(project_json_path.c_str(), "r");
-    if (!f) {
+    // Set the time of the last save in project.json
+    const std::string project_json_path = getProjectDir(id) + "/project.json";
+    std::string content;
+    if (scribe::readWholeFile(project_json_path, content) != ESP_OK) {
         ESP_LOGW(TAG, "project.json not found for %s", id.c_str());
+        return save();
+    }
+
+    cJSON* root = cJSON_Parse(content.c_str());
+    if (!root) {
+        ESP_LOGW(TAG, "Cannot read project.json of %s", id.c_str());
+        return save();
+    }
+
+    cJSON* last_saved = cJSON_GetObjectItem(root, "last_saved_utc");
+    if (cJSON_IsString(last_saved)) {
+        cJSON_SetValuestring(last_saved, last_saved_utc.c_str());
     } else {
-        fseek(f, 0, SEEK_END);
-        long size = ftell(f);
-        fseek(f, 0, SEEK_SET);
+        cJSON_AddStringToObject(root, "last_saved_utc", last_saved_utc.c_str());
+    }
 
-        std::string content;
-        content.resize(size);
-        fread(&content[0], 1, size, f);
-        fclose(f);
-
-        cJSON* root = cJSON_Parse(content.c_str());
-        if (root) {
-            cJSON* last_saved = cJSON_GetObjectItem(root, "last_saved_utc");
-            if (cJSON_IsString(last_saved)) {
-                cJSON_SetValuestring(last_saved, last_saved_utc.c_str());
-            } else {
-                cJSON_AddStringToObject(root, "last_saved_utc", last_saved_utc.c_str());
-            }
-
-            char* json_str = cJSON_Print(root);
-            cJSON_Delete(root);
-
-            if (json_str) {
-                FILE* wf = fopen(project_json_path.c_str(), "w");
-                if (wf) {
-                    fwrite(json_str, 1, strlen(json_str), wf);
-                    fclose(wf);
-                }
-                free(json_str);
-            }
+    char* json_str = cJSON_Print(root);
+    cJSON_Delete(root);
+    if (json_str) {
+        esp_err_t ret = scribe::writeFileAtomically(project_json_path, json_str, strlen(json_str));
+        free(json_str);
+        if (ret != ESP_OK) {
+            ESP_LOGW(TAG, "Cannot write project.json of %s", id.c_str());
         }
     }
 
@@ -245,7 +408,7 @@ esp_err_t ProjectLibrary::updateProjectSavedState(const std::string& id, size_t 
 }
 
 esp_err_t ProjectLibrary::createProject(const std::string& name, std::string& out_id) {
-    StorageManager::getInstance().ensureDirectories();
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
 
     std::string trimmed = trim(name);
     if (trimmed.empty()) {
@@ -260,26 +423,21 @@ esp_err_t ProjectLibrary::createProject(const std::string& name, std::string& ou
         }
     }
 
-    std::string id = generateId();
-    std::string path = std::string(SCRIBE_PROJECTS_DIR) + "/" + id;
-
-    // Get current time
-    time_t now = time(nullptr);
-    char time_buf[64];
-    strftime(time_buf, sizeof(time_buf), "%Y-%m-%dT%H:%M:%SZ", gmtime(&now));
-
-    // Create project directory
-    if (mkdir(path.c_str(), 0755) != 0 && errno != EEXIST) {
-        ESP_LOGE(TAG, "Failed to create project directory %s: %s", path.c_str(), strerror(errno));
-        return ESP_FAIL;
+    if (!StorageManager::getInstance().isMounted()) {
+        return ESP_ERR_INVALID_STATE;
     }
-    if (mkdir((path + "/journal").c_str(), 0755) != 0 && errno != EEXIST) {
-        ESP_LOGE(TAG, "Failed to create journal directory %s: %s", path.c_str(), strerror(errno));
-        return ESP_FAIL;
-    }
-    if (mkdir((path + "/snapshots").c_str(), 0755) != 0 && errno != EEXIST) {
-        ESP_LOGE(TAG, "Failed to create snapshots directory %s: %s", path.c_str(), strerror(errno));
-        return ESP_FAIL;
+
+    const std::string id = generateId();
+    const std::string path = getProjectDir(id);
+    const std::string time_text = isoTime(time(nullptr));
+
+    // Create the project folders
+    const char* folders[] = {path.c_str(), (path + "/snapshots").c_str()};
+    for (const char* folder : folders) {
+        if (mkdir(folder, 0755) != 0 && errno != EEXIST) {
+            ESP_LOGE(TAG, "Failed to create directory %s: %s", folder, strerror(errno));
+            return ESP_FAIL;
+        }
     }
 
     // Create project.json
@@ -287,8 +445,8 @@ esp_err_t ProjectLibrary::createProject(const std::string& name, std::string& ou
     cJSON_AddNumberToObject(proj_json, "version", 1);
     cJSON_AddStringToObject(proj_json, "id", id.c_str());
     cJSON_AddStringToObject(proj_json, "name", trimmed.c_str());
-    cJSON_AddStringToObject(proj_json, "created_utc", time_buf);
-    cJSON_AddStringToObject(proj_json, "last_saved_utc", time_buf);
+    cJSON_AddStringToObject(proj_json, "created_utc", time_text.c_str());
+    cJSON_AddStringToObject(proj_json, "last_saved_utc", time_text.c_str());
     cJSON_AddNullToObject(proj_json, "last_synced_utc");
 
     cJSON* backup = cJSON_CreateObject();
@@ -301,43 +459,44 @@ esp_err_t ProjectLibrary::createProject(const std::string& name, std::string& ou
     cJSON_AddItemToObject(proj_json, "backup", backup);
 
     char* json_str = cJSON_Print(proj_json);
-
-    std::string proj_file = path + "/project.json";
-    FILE* f = fopen(proj_file.c_str(), "w");
-    if (!f) {
-        ESP_LOGE(TAG, "Failed to open %s for writing", proj_file.c_str());
-        cJSON_Delete(proj_json);
-        free(json_str);
-        return ESP_FAIL;
-    }
-    fwrite(json_str, 1, strlen(json_str), f);
-    fclose(f);
-
     cJSON_Delete(proj_json);
-    free(json_str);
-
-    // Create empty manuscript.md
-    std::string manuscript = path + "/manuscript.md";
-    f = fopen(manuscript.c_str(), "w");
-    if (!f) {
-        ESP_LOGE(TAG, "Failed to open %s for writing", manuscript.c_str());
-        return ESP_FAIL;
+    esp_err_t ret = ESP_ERR_NO_MEM;
+    if (json_str) {
+        ret = scribe::writeFileAtomically(path + "/project.json", json_str, strlen(json_str));
+        free(json_str);
     }
-    fclose(f);
+    if (ret != ESP_OK) {
+        ESP_LOGE(TAG, "Cannot write project.json of %s", id.c_str());
+        return ret;
+    }
 
-    // Add to library
+    // Create an empty manuscript
+    ret = scribe::writeFileAtomically(path + "/manuscript.md", "", 0);
+    if (ret != ESP_OK) {
+        ESP_LOGE(TAG, "Cannot write the manuscript of %s", id.c_str());
+        return ret;
+    }
+
+    // Add the project to the library. The project that opened last is the first in the list.
     ProjectInfo info;
     info.id = id;
     info.name = trimmed;
     info.path = std::string("Projects/") + id + "/";
-    info.last_opened_utc = time_buf;
+    std::string newest;
+    for (const ProjectInfo& project : library_.projects) {
+        if (project.last_opened_utc > newest) {
+            newest = project.last_opened_utc;
+        }
+    }
+    info.last_opened_utc = timeAfterNewest(time_text, newest);
     info.total_words = 0;
 
     library_.projects.push_back(info);
     library_.last_open_project_id = id;
-    esp_err_t save_ret = save();
-    if (save_ret != ESP_OK) {
-        return save_ret;
+    dirty_ = true;
+    ret = save();
+    if (ret != ESP_OK) {
+        return ret;
     }
 
     out_id = id;
@@ -361,32 +520,44 @@ std::string ProjectLibrary::generateId() {
 }
 
 esp_err_t ProjectLibrary::archiveProject(const std::string& id) {
-    auto it = std::find_if(library_.projects.begin(), library_.projects.end(),
-        [&id](const ProjectInfo& p) { return p.id == id; });
-
-    if (it == library_.projects.end()) {
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
+    ProjectInfo* info = findProject(id);
+    if (!info) {
         return ESP_ERR_NOT_FOUND;
     }
 
-    // Move project directory to Archive
-    std::string old_path = std::string(SCRIBE_BASE_PATH) + "/" + it->path;
+    // Move the project folder to the Archive folder
+    std::string old_path = std::string(SCRIBE_BASE_PATH) + "/" + info->path;
     if (!old_path.empty() && old_path.back() == '/') {
         old_path.pop_back();
     }
-    std::string new_path = std::string(SCRIBE_ARCHIVE_DIR) + "/" + id;
+    const std::string new_path = std::string(SCRIBE_ARCHIVE_DIR) + "/" + id;
     mkdir(SCRIBE_ARCHIVE_DIR, 0755);
     if (rename(old_path.c_str(), new_path.c_str()) != 0) {
-        ESP_LOGE(TAG, "Failed to archive project %s", id.c_str());
+        ESP_LOGE(TAG, "Failed to archive project %s: errno %d", id, errno);
         return ESP_FAIL;
     }
 
-    library_.projects.erase(it);
+    library_.projects.erase(std::remove_if(library_.projects.begin(), library_.projects.end(),
+                                           [&id](const ProjectInfo& p) { return p.id == id; }),
+                            library_.projects.end());
+    if (library_.last_open_project_id == id) {
+        library_.last_open_project_id.clear();
+    }
+    dirty_ = true;
     return save();
 }
 
 void ProjectLibrary::sortProjects() {
-    std::sort(library_.projects.begin(), library_.projects.end(),
-              [](const ProjectInfo& a, const ProjectInfo& b) {
-                  return a.last_opened_utc > b.last_opened_utc;
-              });
+    // The order of projects with the same open time does not change.
+    std::stable_sort(library_.projects.begin(), library_.projects.end(),
+                     [](const ProjectInfo& a, const ProjectInfo& b) {
+                         return a.last_opened_utc > b.last_opened_utc;
+                     });
+}
+
+ProjectInfo* ProjectLibrary::findProject(const std::string& id) {
+    auto it = std::find_if(library_.projects.begin(), library_.projects.end(),
+                           [&id](const ProjectInfo& p) { return p.id == id; });
+    return it != library_.projects.end() ? &(*it) : nullptr;
 }

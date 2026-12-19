@@ -24,6 +24,7 @@ private:
     lv_obj_t* content_ = nullptr;
     lv_obj_t* close_label_ = nullptr;
     std::vector<lv_obj_t*> heading_labels_;
+    std::vector<lv_obj_t*> body_labels_;
     CloseCallback close_cb_;
 
     void createWidgets();

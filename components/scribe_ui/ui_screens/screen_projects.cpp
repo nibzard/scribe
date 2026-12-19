@@ -1,5 +1,6 @@
 #include "screen_projects.h"
-#include "../../scribe_utils/strings.h"
+#include "../../scribe_utils/localization.h"
+#include "utf8.h"
 #include "../theme/theme.h"
 #include <esp_log.h>
 #include <algorithm>
@@ -134,14 +135,15 @@ void ScreenProjects::setQuery(const std::string& query) {
     filter(query_);
 }
 
-void ScreenProjects::appendQueryChar(char c) {
-    query_.push_back(c);
+void ScreenProjects::appendQueryText(const std::string& text) {
+    query_.append(text);
     setQuery(query_);
 }
 
 void ScreenProjects::backspaceQuery() {
     if (!query_.empty()) {
-        query_.pop_back();
+        // Remove one UTF-8 character
+        query_.resize(utf8::prevCharStart(query_, query_.size()));
         setQuery(query_);
     }
 }

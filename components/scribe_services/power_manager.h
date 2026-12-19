@@ -6,6 +6,7 @@
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 #include <freertos/timers.h>
+#include "battery.h"
 
 // State
 enum class PowerState {
@@ -22,9 +23,6 @@ enum class AutoSleepTimeout {
     MIN_30
 };
 
-// Battery status callback
-using BatteryCallback = std::function<void(int percentage, bool charging)>;
-
 // Wake callback (called when device wakes from sleep)
 using WakeCallback = std::function<void()>;
 
@@ -36,16 +34,19 @@ public:
     // Initialize power management
     esp_err_t init();
 
-    // Get battery percentage
-    int getBatteryPercentage() const { return battery_percentage_.load(); }
+    // Get battery percentage. The main task reads the battery.
+    int getBatteryPercentage() const { return Battery::getInstance().getPercentage(); }
 
     // Check if charging
-    bool isCharging() const { return charging_.load(); }
+    bool isCharging() const { return Battery::getInstance().isCharging(); }
 
     // Get current power state
     PowerState getState() const { return state_.load(); }
 
-    // Enter sleep mode
+    // Enter light sleep. The function changes the display, thus call it from the UI task
+    // only. Before the call, save the document and write the settings to the card.
+    // The device comes back when the user touches the screen or presses the power button.
+    // When the chip does not agree to sleep, the display comes back without a sleep.
     esp_err_t enterSleep();
 
     // Wake from sleep
@@ -57,22 +58,32 @@ public:
     // Force power off
     esp_err_t powerOff();
 
-    // Register battery status callback
-    void setBatteryCallback(BatteryCallback cb) { battery_callback_ = cb; }
-
     // Register wake callback
     void setWakeCallback(WakeCallback cb) { wake_callback_ = cb; }
 
-    // Check if battery is low
-    bool isBatteryLow() const { return battery_percentage_.load() < 15; }
+    // Check if battery is low (20% or less)
+    bool isBatteryLow() const { return Battery::getInstance().isLow(); }
 
     // Set auto-sleep timeout
     void setAutoSleepTimeout(AutoSleepTimeout timeout) {
-        auto_sleep_timeout_ = timeout;
+        auto_sleep_timeout_.store(timeout);
     }
 
     // Get auto-sleep timeout
-    AutoSleepTimeout getAutoSleepTimeout() const { return auto_sleep_timeout_; }
+    AutoSleepTimeout getAutoSleepTimeout() const { return auto_sleep_timeout_.load(); }
+
+    // The activity timer calls this callback one time when the device was idle for the
+    // auto-sleep time. The callback runs in the FreeRTOS timer task. It must not call
+    // `enterSleep()`: send an event to the UI task instead. When no callback is set, the
+    // timer calls `enterSleep()` directly.
+    void setSleepRequestCallback(std::function<void()> cb) { sleep_request_cb_ = std::move(cb); }
+
+    // Block the automatic sleep, for example while a computer reads the SD card. A command
+    // of the user can still enter sleep.
+    void setSleepBlocked(bool blocked) { sleep_blocked_.store(blocked); }
+
+    // True when the device ignored the auto-sleep because it is blocked
+    bool isSleepBlocked() const { return sleep_blocked_.load(); }
 
     // Reset activity timer (call on user input)
     void resetActivityTimer();
@@ -85,24 +96,21 @@ public:
 
 private:
     PowerManager()
-        : battery_percentage_(100), charging_(false), state_(PowerState::ACTIVE),
-          auto_sleep_timeout_(AutoSleepTimeout::MIN_15) {}
+        : state_(PowerState::ACTIVE), auto_sleep_timeout_(AutoSleepTimeout::MIN_15) {}
     ~PowerManager() = default;
 
-    std::atomic<int> battery_percentage_;
-    std::atomic<bool> charging_;
     std::atomic<PowerState> state_;
-    BatteryCallback battery_callback_;
     WakeCallback wake_callback_;
 
-    // Auto-sleep
-    AutoSleepTimeout auto_sleep_timeout_;
+    // Auto-sleep. The timer task reads these values. The UI task sets them.
+    std::atomic<AutoSleepTimeout> auto_sleep_timeout_;
     TimerHandle_t activity_timer_{nullptr};
     std::atomic<bool> activity_monitoring_{false};
-    TickType_t last_activity_time_;
-
-    // Update battery status from hardware monitor
-    void updateBatteryStatus();
+    std::atomic<TickType_t> last_activity_time_;
+    std::atomic<bool> sleep_blocked_{false};
+    std::atomic<bool> sleep_requested_{false};
+    std::atomic<bool> slept_{true};
+    std::function<void()> sleep_request_cb_;
 
     // Activity timer callback
     static void activityTimerCallback(TimerHandle_t timer);
@@ -110,8 +118,13 @@ private:
     // Check if should enter sleep based on inactivity
     void checkInactivitySleep();
 
-    // Configure wake sources
+    bool touch_wake_enabled_ = false;
+
+    // Configure wake sources: the power button and a touch on the screen
     esp_err_t configureWakeSources();
+
+    // Undo the configuration of the touch wake source after the wake
+    void disableTouchWakeSource();
 
     // Enable/disable peripherals for sleep
     esp_err_t prepareForSleep();

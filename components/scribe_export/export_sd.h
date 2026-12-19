@@ -2,13 +2,9 @@
 
 #include <esp_err.h>
 #include <string>
-#include <vector>
 
-// Export document to SD card
-esp_err_t exportToSD(const std::string& project_path, const std::string& content, const std::string& extension);
-
-// List all exports in the export directory
-std::vector<std::string> listExports();
-
-// Delete an export file
-esp_err_t deleteExport(const std::string& filename);
+// Copy the document to a new file in the export folder on the SD card. The file name has
+// the project name, the date, and the time. `extension` starts with a dot, for example
+// ".md". The function returns an error when it cannot write the file.
+esp_err_t exportToSD(const std::string& project_path, const std::string& content,
+                     const std::string& extension);

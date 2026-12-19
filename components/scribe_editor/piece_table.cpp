@@ -1,5 +1,7 @@
 #include "piece_table.h"
+
 #include <algorithm>
+#include <utility>
 
 PieceTable::PieceTable() : total_length_(0) {
     original_buffer_ = std::make_shared<std::string>();
@@ -24,19 +26,40 @@ void PieceTable::insert(size_t pos, const std::string& text) {
     if (text.empty()) return;
     if (pos > total_length_) pos = total_length_;
 
+    ensureUniqueAddBuffer();
+
+    // Text that is added at the end of the document extends the last piece.
+    // A snapshot can share the old add buffer, thus the buffer is private from here on.
+    if (pos == total_length_ && !pieces_.empty()) {
+        Piece& last = pieces_.back();
+        const size_t add_start = add_buffer_->length();
+        if (last.type == Piece::Type::ADD && last.start + last.length == add_start) {
+            add_buffer_->append(text);
+            last.length += text.length();
+            total_length_ += text.length();
+            return;
+        }
+        if (last.length == 0) {
+            // The empty piece of an empty document becomes the new piece.
+            add_buffer_->append(text);
+            last = Piece(Piece::Type::ADD, 0, add_start, text.length());
+            total_length_ += text.length();
+            return;
+        }
+    }
+
     // Find and split piece at insertion point
     PiecePos ppos = findPiece(pos);
     splitPiece(ppos.piece_index, ppos.offset_in_piece);
 
     // Add text to add buffer
-    ensureUniqueAddBuffer();
     size_t add_start = add_buffer_->length();
     add_buffer_->append(text);
 
     // Insert new piece (before when inserting at piece start)
     Piece new_piece(Piece::Type::ADD, 0, add_start, text.length());
     size_t insert_index = ppos.piece_index + (ppos.offset_in_piece > 0 ? 1 : 0);
-    pieces_.insert(pieces_.begin() + insert_index, new_piece);
+    pieces_.insert(pieces_.begin() + static_cast<ptrdiff_t>(insert_index), new_piece);
 
     total_length_ += text.length();
 }
@@ -57,7 +80,8 @@ void PieceTable::remove(size_t start, size_t end) {
     size_t remove_start = start_pos.piece_index + (start_pos.offset_in_piece > 0 ? 1 : 0);
     size_t remove_end = end_pos.piece_index + (end_pos.offset_in_piece > 0 ? 1 : 0);
     if (remove_start < remove_end) {
-        pieces_.erase(pieces_.begin() + remove_start, pieces_.begin() + remove_end);
+        pieces_.erase(pieces_.begin() + static_cast<ptrdiff_t>(remove_start),
+                      pieces_.begin() + static_cast<ptrdiff_t>(remove_end));
     }
 
     // Recalculate length
@@ -92,7 +116,7 @@ std::string PieceTable::getTextRange(size_t start, size_t end) const {
         size_t piece_end = (i == end_pos.piece_index) ? p.start + end_pos.offset_in_piece : p.start + p.length;
 
         if (piece_start < piece_end) {
-            result.append(buffer.substr(piece_start, piece_end - piece_start));
+            result.append(buffer, piece_start, piece_end - piece_start);
         }
     }
 
@@ -120,7 +144,7 @@ void PieceTable::splitPiece(size_t piece_index, size_t offset) {
     Piece right(p.type, p.buffer_index, p.start + offset, p.length - offset);
     p.length = offset;
 
-    pieces_.insert(pieces_.begin() + piece_index + 1, right);
+    pieces_.insert(pieces_.begin() + static_cast<ptrdiff_t>(piece_index) + 1, right);
 }
 
 void PieceTable::compact() {
@@ -131,6 +155,12 @@ void PieceTable::compact() {
     add_buffer_ = std::make_shared<std::string>();
     pieces_.clear();
     pieces_.push_back(Piece(Piece::Type::ORIGINAL, 0, 0, original_buffer_->length()));
+}
+
+bool PieceTable::maybeCompact(size_t max_pieces) {
+    if (pieces_.size() <= max_pieces) return false;
+    compact();
+    return true;
 }
 
 PieceTableSnapshot PieceTable::createSnapshot() const {

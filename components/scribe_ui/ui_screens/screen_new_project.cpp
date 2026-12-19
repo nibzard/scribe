@@ -1,5 +1,5 @@
 #include "screen_new_project.h"
-#include "../../scribe_utils/strings.h"
+#include "../../scribe_utils/localization.h"
 #include "../theme/theme.h"
 #include <esp_log.h>
 
@@ -150,10 +150,9 @@ std::string ScreenNewProject::getName() const {
     return std::string(text ? text : "");
 }
 
-void ScreenNewProject::appendNameChar(char c) {
-    if (!name_input_) return;
-    char buf[2] = {c, 0};
-    lv_textarea_add_text(name_input_, buf);
+void ScreenNewProject::appendNameText(const std::string& text) {
+    if (!name_input_ || text.empty()) return;
+    lv_textarea_add_text(name_input_, text.c_str());
 }
 
 void ScreenNewProject::backspaceName() {

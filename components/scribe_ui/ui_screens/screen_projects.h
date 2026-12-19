@@ -27,7 +27,7 @@ public:
     void setProjects(const std::vector<ProjectListItem>& projects);
     void setQuery(const std::string& query);
     const std::string& getQuery() const { return query_; }
-    void appendQueryChar(char c);
+    void appendQueryText(const std::string& text);
     void backspaceQuery();
     std::string getSelectedProjectId() const;
     std::string getSelectedProjectName() const;

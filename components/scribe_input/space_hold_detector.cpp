@@ -4,7 +4,7 @@
 
 static const char* TAG = "SCRIBE_SPACE_HOLD";
 
-SpaceHoldDetector::SpaceHoldDetector() : space_pressed_(false), hold_timer_(nullptr) {
+SpaceHoldDetector::SpaceHoldDetector() : hold_timer_(nullptr) {
 }
 
 SpaceHoldDetector::~SpaceHoldDetector() {
@@ -32,29 +32,32 @@ bool SpaceHoldDetector::processEvent(const KeyEvent& event) {
     }
 
     if (event.pressed) {
-        if (!space_pressed_) {
-            space_pressed_ = true;
-            hold_triggered_ = false;
-            startHoldTimer();
-        }
-        return true;
-    }
-
-    if (space_pressed_) {
-        space_pressed_ = false;
+        // A new press always starts the hold time. Thus a lost release event cannot block
+        // the Space key.
+        hold_deadline_us_.store(esp_timer_get_time() + kHoldDurationUs);
+        state_.store(kPressed);
         stopHoldTimer();
-        if (!hold_triggered_ && tap_cb_) {
-            tap_cb_();
-        }
+        startHoldTimer();
         return true;
     }
 
-    return false;
+    // The release. Only the first change from kPressed to kIdle is a tap. When the hold time
+    // ended first, the state is kHoldExpired: the release does nothing.
+    uint8_t expected = kPressed;
+    if (!state_.compare_exchange_strong(expected, kIdle)) {
+        return true;
+    }
+
+    stopHoldTimer();
+    if (tap_cb_) {
+        tap_cb_();
+    }
+    return true;
 }
 
 void SpaceHoldDetector::startHoldTimer() {
     if (hold_timer_) {
-        esp_timer_start_once(hold_timer_, HOLD_DURATION_MS * 1000);
+        esp_timer_start_once(hold_timer_, kHoldDurationUs);
     }
 }
 
@@ -67,13 +70,19 @@ void SpaceHoldDetector::stopHoldTimer() {
 void SpaceHoldDetector::holdTimerCallback(void* arg) {
     SpaceHoldDetector* detector = static_cast<SpaceHoldDetector*>(arg);
 
-    if (detector->space_pressed_ && !detector->hold_triggered_) {
-        ESP_LOGI(TAG, "Space held for 1 second - toggling HUD");
-        detector->hold_triggered_ = true;
-        detector->stopHoldTimer();
+    // The callback of an earlier press can run after a new press started the timer again.
+    // That callback is for the earlier press: the hold time of the new press did not end.
+    if (esp_timer_get_time() < detector->hold_deadline_us_.load()) {
+        return;
+    }
 
-        if (detector->hud_cb_) {
-            detector->hud_cb_();
-        }
+    // The release can come at the same moment. Only one of the two changes wins.
+    uint8_t expected = kPressed;
+    if (!detector->state_.compare_exchange_strong(expected, kHoldExpired)) {
+        return;
+    }
+
+    if (detector->hud_cb_) {
+        detector->hud_cb_();
     }
 }
