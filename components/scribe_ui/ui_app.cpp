@@ -343,6 +343,14 @@ esp_err_t UIApp::init() {
         }
 #endif
     } else {
+#if !defined(CONFIG_SCRIBE_WOKWI_SIM) || !CONFIG_SCRIBE_WOKWI_SIM
+        // The device has one display, so there is no fallback. lvgl_port_init() succeeded
+        // before the panel failed, thus the port task runs: stop it. app_main does not start
+        // the UI tasks after this error, so nothing uses LVGL from here on.
+        ESP_LOGE(TAG, "MIPI-DSI display init failed: %s", esp_err_to_name(ret));
+        MIPIDSI::deinitLvglPort();
+        return ESP_FAIL;
+#else
         ESP_LOGW(TAG, "MIPI-DSI display init failed: %s", esp_err_to_name(ret));
         ESP_LOGI(TAG, "Falling back to generic display driver");
         if (!lvgl_ready_) {
@@ -367,6 +375,7 @@ esp_err_t UIApp::init() {
         } else {
             ESP_LOGI(TAG, "Generic display driver initialized");
         }
+#endif
     }
 
     // Load settings and theme

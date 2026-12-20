@@ -864,6 +864,16 @@ bool MIPIDSI::usesLvglPort() {
     return s_use_lvgl_port;
 }
 
+void MIPIDSI::deinitLvglPort() {
+    if (!s_lvgl_port_inited) {
+        return;
+    }
+    // The port task stops itself: it leaves its loop, then it calls lv_deinit(). That takes
+    // up to task_max_sleep_ms. No other task must use LVGL from here on.
+    lvgl_port_deinit();
+    s_lvgl_port_inited = false;
+}
+
 void MIPIDSI::deinit() {
     if (!state.initialized) {
         return;
