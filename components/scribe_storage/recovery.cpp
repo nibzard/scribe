@@ -33,7 +33,7 @@ std::string getAutosaveNewPath(const std::string& project_id) {
     return std::string(SCRIBE_PROJECTS_DIR) + "/" + project_id + "/autosave.new";
 }
 
-void repairManuscript(const std::string& project_id) {
+esp_err_t repairManuscript(const std::string& project_id) {
     const std::string manuscript = getManuscriptPath(project_id);
     const std::string old_file = manuscript + ".old";
     const std::string new_file = getAutosaveNewPath(project_id);
@@ -44,7 +44,7 @@ void repairManuscript(const std::string& project_id) {
     if (scribe::pathExists(manuscript)) {
         // The new file is in place. The old file is not needed.
         scribe::ioUnlink(old_file.c_str());
-        return;
+        return ESP_OK;
     }
 
     if (scribe::pathExists(old_file)) {
@@ -52,16 +52,25 @@ void repairManuscript(const std::string& project_id) {
         // comes back. "autosave.new" holds the newer text for the recovery screen.
         ESP_LOGW(TAG, "The manuscript of %s is missing. The previous version comes back.",
                  project_id.c_str());
-        moveFile(old_file, manuscript);
-        return;
+        if (!moveFile(old_file, manuscript)) {
+            ESP_LOGE(TAG, "The previous version of %s cannot come back. It is in %s.",
+                     project_id.c_str(), old_file.c_str());
+            return ESP_FAIL;
+        }
+        return ESP_OK;
     }
 
     if (scribe::pathExists(new_file)) {
         // There is no manuscript. The complete new file is the only copy of the text.
         ESP_LOGW(TAG, "The manuscript of %s is missing. The last saved text comes back.",
                  project_id.c_str());
-        moveFile(new_file, manuscript);
+        if (!moveFile(new_file, manuscript)) {
+            ESP_LOGE(TAG, "The last saved text of %s cannot come back. It is in %s.",
+                     project_id.c_str(), new_file.c_str());
+            return ESP_FAIL;
+        }
     }
+    return ESP_OK;
 }
 
 bool checkRecoveryNeeded(const std::string& project_id) {

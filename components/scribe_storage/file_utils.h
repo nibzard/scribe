@@ -29,13 +29,37 @@ bool pathExists(const std::string& path);
 
 // Put the temporary file in place of the old file. See the steps in the comment at the top.
 // The temporary file must be complete. The function returns ESP_ERR_NOT_FOUND when the
-// temporary file does not exist. When the function returns an error, the old file is in
-// place and the temporary file is still there.
+// temporary file does not exist. When the function returns ESP_FAIL, the old file is in
+// place and the temporary file is still there. When the old file cannot come back after the
+// temporary file could not move in, the function returns ESP_ERR_INVALID_STATE: the old file
+// has the name "<final_path>.old", and `recoverAtomicWrite` brings it back.
 esp_err_t moveFileOverwrite(const std::string& tmp_path, const std::string& final_path);
 
 // Write a file through "<path>.tmp". See the steps in the comment at the top. When the
 // function returns an error, the old file is unchanged and no temporary file is left.
 esp_err_t writeFileAtomically(const std::string& path, const char* data, size_t length);
+
+// True when the text is a complete JSON document
+bool isCompleteJson(const std::string& text);
+
+// What `recoverAtomicWrite` found
+enum class FileRecovery {
+    None,      // The file was there, or no file of a stopped write was usable
+    NewFile,   // The complete temporary file of a stopped write became the file
+    OldFile,   // The ".old" file of a stopped write came back as the file
+};
+
+// Put the files of a stopped write of `path` in a known state. Call the function before the
+// file is read: at the start, after a mount, and at the end of USB drive mode.
+//  - `path` is there: it is the file. A temporary file and an ".old" file of other writes go
+//    away.
+//  - `path` is missing and "<path>.tmp" is complete (`is_complete` says so): the temporary
+//    file is the newest text. It becomes the file, and an ".old" file goes away.
+//  - `path` is missing and "<path>.old" is there: the previous text comes back with its name.
+//    A part of a write goes away.
+//  - Nothing is there: nothing changes.
+// The function never removes the only complete text that it finds.
+FileRecovery recoverAtomicWrite(const std::string& path, bool (*is_complete)(const std::string&));
 
 inline esp_err_t writeFileAtomically(const std::string& path, const std::string& text) {
     return writeFileAtomically(path, text.data(), text.size());

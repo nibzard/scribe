@@ -219,9 +219,11 @@ void test_save_leaves_the_old_manuscript_for_the_restart_when_the_rollback_fails
     seed(kOldText);
     failCall(Op::Rename, "autosave.new", 2, EIO);       // the new file cannot move in
     failCall(Op::Rename, "manuscript.md.old", 2, EIO);  // the old manuscript cannot come back
-    TEST_ASSERT_EQUAL(ESP_FAIL, save(kNewText));
+    // The code says that the manuscript is missing, not only that the save failed
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_STATE, save(kNewText));
     TEST_ASSERT_FALSE(fileExists(inProject("manuscript.md")));
     TEST_ASSERT_EQUAL_STRING(kOldText.c_str(), readFile(inProject("manuscript.md.old")).c_str());
+    TEST_ASSERT_TRUE(logged('E', "cannot come back"));
 
     const std::string after_restart = restart();
     TEST_ASSERT_EQUAL_STRING(kOldText.c_str(), readFile(inProject("manuscript.md")).c_str());
@@ -378,18 +380,23 @@ void test_known_gap_discard_takes_an_earlier_recovered_file_away_when_the_move_f
     TEST_ASSERT_EQUAL_STRING(kNewText.c_str(), readFile(inProject("autosave.new")).c_str());
 }
 
-// KNOWN GAP (docs/plans/remediation.md, step 3): the repair cannot move the old manuscript
-// back. The function returns nothing, thus the caller does not know. The manuscript is still
-// missing after the restart, and the recovery screen offers the new text.
-void test_known_gap_repair_is_silent_when_the_old_manuscript_cannot_come_back() {
+// The repair cannot move the old manuscript back. The function reports ESP_FAIL and the log
+// says where the text is. The manuscript is still missing, and the recovery screen offers
+// the new text. The caller must not read the project as empty.
+void test_repair_reports_when_the_old_manuscript_cannot_come_back() {
     writeFile(inProject("manuscript.md.old"), kOldText);
     writeFile(inProject("autosave.new"), kNewText);
     failCall(Op::Rename, "manuscript.md.old", 1, EIO);
-    repairManuscript(kProject);
+    TEST_ASSERT_EQUAL(ESP_FAIL, repairManuscript(kProject));
     TEST_ASSERT_FALSE(fileExists(inProject("manuscript.md")));
     TEST_ASSERT_TRUE(fileExists(inProject("manuscript.md.old")));
+    TEST_ASSERT_EQUAL_STRING(kOldText.c_str(), readFile(inProject("manuscript.md.old")).c_str());
     TEST_ASSERT_TRUE(checkRecoveryNeeded(kProject));
-    TEST_ASSERT_FALSE(logged('E', "previous version comes back"));
+    TEST_ASSERT_TRUE(logged('E', "cannot come back"));
+
+    // The next restart moves the file: the text comes back.
+    restart();
+    TEST_ASSERT_EQUAL_STRING(kOldText.c_str(), readFile(inProject("manuscript.md")).c_str());
 }
 
 // The repair removes a part of a write and a stale ".old" file next to a manuscript
@@ -549,7 +556,7 @@ int main() {
     RUN_TEST(test_keep_manuscript_before_restore_moves_the_manuscript);
     RUN_TEST(test_discard_fails_and_keeps_the_recovered_text_when_the_move_fails);
     RUN_TEST(test_known_gap_discard_takes_an_earlier_recovered_file_away_when_the_move_fails);
-    RUN_TEST(test_known_gap_repair_is_silent_when_the_old_manuscript_cannot_come_back);
+    RUN_TEST(test_repair_reports_when_the_old_manuscript_cannot_come_back);
     RUN_TEST(test_repair_cleans_the_temporary_files_next_to_the_manuscript);
     RUN_TEST(test_repair_makes_the_complete_new_file_the_manuscript_when_nothing_else_is_there);
     RUN_TEST(test_recovery_is_not_needed_when_the_new_file_has_the_text_of_the_manuscript);

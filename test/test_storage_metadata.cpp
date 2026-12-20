@@ -189,33 +189,69 @@ void test_settings_save_keeps_the_file_when_the_old_file_cannot_move() {
     TEST_ASSERT_EQUAL(1, rootFiles().size());
 }
 
-// KNOWN GAP (docs/plans/remediation.md, step 3): the old file moved out of the way and cannot
-// come back. The file with the name is gone and "settings.json.old" holds the settings of the
-// user. The next load sees a missing file, makes the defaults and writes them. Nothing reads
-// the ".old" file, thus the device starts with the defaults. The test pins the behavior of
-// today.
-void test_known_gap_a_lost_settings_file_becomes_the_defaults() {
+// The old file moved out of the way and cannot come back. The save reports
+// ESP_ERR_INVALID_STATE and the file with the name is gone. At the next start, the load
+// brings the old file back before it looks at the defaults: the user's settings stay.
+void test_a_lost_settings_file_comes_back_at_the_next_start() {
     SettingsStore& store = SettingsStore::getInstance();
     TEST_ASSERT_EQUAL(ESP_OK, store.save(customSettings()));
     failCall(Op::Rename, kSettings, 2, EIO);          // the new file cannot move in
     failCall(Op::Rename, kSettings + ".old", 2, EIO);  // the old file cannot come back
     AppSettings other;
     other.theme_id = "ink";
-    TEST_ASSERT_EQUAL(ESP_FAIL, store.save(other));
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_STATE, store.save(other));
     TEST_ASSERT_FALSE(fileExists(kSettings));
     TEST_ASSERT_TRUE(fileExists(kSettings + ".old"));
 
     // The next start
     AppSettings loaded;
-    TEST_ASSERT_EQUAL(ESP_ERR_NOT_FOUND, store.load(loaded));
-    TEST_ASSERT_TRUE(loaded == AppSettings());
-    AppSettings defaults = AppSettings();
-    AppSettings after_start;
-    TEST_ASSERT_EQUAL(ESP_OK, store.load(after_start));
-    TEST_ASSERT_TRUE(after_start == defaults);
-    TEST_ASSERT_EQUAL_STRING("paper", customSettings().theme_id.c_str());  // the user's choice
-    TEST_ASSERT_EQUAL_STRING("dracula", after_start.theme_id.c_str());     // what the device has
-    TEST_ASSERT_TRUE(fileExists(kSettings + ".old"));
+    TEST_ASSERT_EQUAL(ESP_OK, store.load(loaded));
+    TEST_ASSERT_TRUE(loaded == customSettings());
+    TEST_ASSERT_TRUE(fileExists(kSettings));
+    TEST_ASSERT_FALSE(fileExists(kSettings + ".old"));
+    TEST_ASSERT_TRUE(logged('W', "previous file came back"));
+}
+
+// The write stopped before the new file was in place. The temporary file is complete: it is
+// the text that the user wanted. The load uses it.
+void test_settings_load_takes_the_complete_temporary_file_of_a_stopped_write() {
+    SettingsStore& store = SettingsStore::getInstance();
+    AppSettings other;
+    other.theme_id = "ink";
+    other.font_size = 40;
+    TEST_ASSERT_EQUAL(ESP_OK, store.save(other));
+    const std::string newer = readFile(kSettings);  // the text of the newer settings
+    TEST_ASSERT_EQUAL(ESP_OK, store.save(customSettings()));
+    const std::string older = readFile(kSettings);  // the text of the previous settings
+
+    // The state after the newer save stopped: the old file moved away, the new file is
+    // complete under its temporary name.
+    removeFile(kSettings);
+    writeFile(kSettings + ".old", older);
+    writeFile(kSettings + ".tmp", newer);
+
+    AppSettings loaded;
+    TEST_ASSERT_EQUAL(ESP_OK, store.load(loaded));
+    TEST_ASSERT_EQUAL_STRING("ink", loaded.theme_id.c_str());
+    TEST_ASSERT_EQUAL(40, loaded.font_size);
+    TEST_ASSERT_FALSE(fileExists(kSettings + ".old"));
+    TEST_ASSERT_FALSE(fileExists(kSettings + ".tmp"));
+}
+
+// A damaged settings.json stays on the card as ".bak". The previous file of a stopped write
+// is there: the device uses it, not the defaults.
+void test_settings_load_of_a_damaged_file_uses_the_previous_file() {
+    SettingsStore& store = SettingsStore::getInstance();
+    TEST_ASSERT_EQUAL(ESP_OK, store.save(customSettings()));
+    const std::string previous = readFile(kSettings);
+    writeFile(kSettings + ".old", previous);
+    writeFile(kSettings, "{ not json");
+
+    AppSettings loaded;
+    TEST_ASSERT_EQUAL(ESP_OK, store.load(loaded));
+    TEST_ASSERT_TRUE(loaded == customSettings());
+    TEST_ASSERT_EQUAL_STRING("{ not json", readFile(kSettings + ".bak").c_str());
+    TEST_ASSERT_FALSE(fileExists(kSettings + ".old"));
 }
 
 // A temporary file of a crash stays next to the file. The load reads the file, and the next
@@ -280,17 +316,37 @@ void test_session_state_save_keeps_the_file_when_the_write_fails() {
     TEST_ASSERT_EQUAL_STRING(before.c_str(), readFile(kStateFile).c_str());
 }
 
-// KNOWN GAP (docs/plans/remediation.md, step 3): a read that is not complete is not a missing
-// file. The function reports ESP_ERR_NOT_FOUND for both, thus the caller cannot tell a card
-// that fails from a project without a state file.
-void test_known_gap_session_state_reports_a_broken_read_as_a_missing_file() {
+// A read that is not complete is not a missing file. The function reports ESP_FAIL, thus
+// the caller can tell a card that fails from a project without a state file.
+void test_session_state_reports_a_broken_read_as_an_error() {
     SessionState& session = SessionState::getInstance();
     EditorState state;
     state.cursor_pos = 1;
     TEST_ASSERT_EQUAL(ESP_OK, session.saveEditorState(kProject, state));
     shortRead(kStateFile, 3);
-    TEST_ASSERT_EQUAL(ESP_ERR_NOT_FOUND, session.loadEditorState(kProject, state));
+    EditorState loaded;
+    TEST_ASSERT_EQUAL(ESP_FAIL, session.loadEditorState(kProject, loaded));
     TEST_ASSERT_TRUE(fileExists(kStateFile));
+    TEST_ASSERT_TRUE(logged('W', "Cannot read the state file"));
+}
+
+// A write of the state stopped after the old file moved away. The previous file comes back,
+// thus the position of the last session is not lost.
+void test_session_state_comes_back_from_the_old_file() {
+    SessionState& session = SessionState::getInstance();
+    EditorState state;
+    state.cursor_pos = 99;
+    state.scroll_offset = 12;
+    TEST_ASSERT_EQUAL(ESP_OK, session.saveEditorState(kProject, state));
+    writeFile(kStateFile + ".old", readFile(kStateFile));
+    removeFile(kStateFile);
+    writeFile(kStateFile + ".tmp", "{ \"cursor_pos\": 1, \"sc");
+
+    EditorState loaded;
+    TEST_ASSERT_EQUAL(ESP_OK, session.loadEditorState(kProject, loaded));
+    TEST_ASSERT_EQUAL(99, loaded.cursor_pos);
+    TEST_ASSERT_EQUAL(12, loaded.scroll_offset);
+    TEST_ASSERT_FALSE(fileExists(kStateFile + ".tmp"));
 }
 
 // ============================================================================
@@ -429,6 +485,30 @@ void test_library_load_of_a_damaged_file_lists_the_projects_on_the_card() {
     TEST_ASSERT_TRUE(fileExists(kLibrary));
 }
 
+// A write of library.json stopped after the old file moved away. The previous file comes
+// back: the list is the list of the library, not the list that a scan of the card makes.
+void test_library_comes_back_from_the_old_file() {
+    ProjectLibrary& library = ProjectLibrary::getInstance();
+    TEST_ASSERT_EQUAL(ESP_OK, library.load());
+    std::string id;
+    TEST_ASSERT_EQUAL(ESP_OK, library.createProject("Notes", id));
+    const std::string previous = readFile(kLibrary);
+    // The user removed the folder on a computer before the stopped write; a scan would
+    // not list the project anymore.
+    removeFile(kLibrary);
+    writeFile(kLibrary + ".old", previous);
+    writeFile(kLibrary + ".tmp", "{\"version\": 1, \"projects\": [");
+
+    library.reset();
+    TEST_ASSERT_EQUAL(ESP_OK, library.load());
+    TEST_ASSERT_EQUAL(1, projectIds().size());
+    ProjectInfo info;
+    TEST_ASSERT_TRUE(library.getProjectById(id, info));
+    TEST_ASSERT_EQUAL_STRING("Notes", info.name.c_str());
+    TEST_ASSERT_FALSE(fileExists(kLibrary + ".old"));
+    TEST_ASSERT_FALSE(fileExists(kLibrary + ".tmp"));
+}
+
 // The paths in library.json of older versions: absolute, relative, with and without the
 // trailing slash. The load makes one form of them.
 void test_library_load_normalizes_the_paths() {
@@ -503,12 +583,15 @@ int main() {
     RUN_TEST(test_settings_save_keeps_the_file_when_the_write_fails);
     RUN_TEST(test_settings_save_fails_on_a_card_in_usb_drive_mode);
     RUN_TEST(test_settings_save_keeps_the_file_when_the_old_file_cannot_move);
-    RUN_TEST(test_known_gap_a_lost_settings_file_becomes_the_defaults);
+    RUN_TEST(test_a_lost_settings_file_comes_back_at_the_next_start);
+    RUN_TEST(test_settings_load_takes_the_complete_temporary_file_of_a_stopped_write);
+    RUN_TEST(test_settings_load_of_a_damaged_file_uses_the_previous_file);
     RUN_TEST(test_settings_ignores_a_temporary_file_of_a_crash);
     RUN_TEST(test_session_state_save_load_and_clear);
     RUN_TEST(test_session_state_load_of_a_missing_file_leaves_the_state);
     RUN_TEST(test_session_state_save_keeps_the_file_when_the_write_fails);
-    RUN_TEST(test_known_gap_session_state_reports_a_broken_read_as_a_missing_file);
+    RUN_TEST(test_session_state_reports_a_broken_read_as_an_error);
+    RUN_TEST(test_session_state_comes_back_from_the_old_file);
     RUN_TEST(test_library_load_on_an_empty_card);
     RUN_TEST(test_create_project_and_load_after_a_restart);
     RUN_TEST(test_create_project_refuses_an_empty_and_a_duplicate_name);
@@ -517,6 +600,7 @@ int main() {
     RUN_TEST(test_archive_project_moves_the_folder_and_updates_the_library);
     RUN_TEST(test_archive_project_fails_when_the_folder_cannot_move);
     RUN_TEST(test_library_load_of_a_damaged_file_lists_the_projects_on_the_card);
+    RUN_TEST(test_library_comes_back_from_the_old_file);
     RUN_TEST(test_library_load_normalizes_the_paths);
     RUN_TEST(test_update_project_saved_state_writes_the_time_and_the_words);
     RUN_TEST(test_library_keeps_the_dirty_state_when_the_write_fails);

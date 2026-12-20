@@ -25,7 +25,10 @@ std::string getAutosaveNewPath(const std::string& project_id);
 //  - The manuscript and the ".old" file are missing and "autosave.new" is there: the
 //    complete new file becomes the manuscript.
 //  - "autosave.tmp" is there: the file is a part of a write. The function deletes it.
-void repairManuscript(const std::string& project_id);
+// The function returns ESP_FAIL when a file could not move: the manuscript is still missing,
+// and the file that holds the text is where it was. The caller must not read the project as
+// empty.
+esp_err_t repairManuscript(const std::string& project_id);
 
 // True when a complete new text is on the card and the text differs from the manuscript
 bool checkRecoveryNeeded(const std::string& project_id);

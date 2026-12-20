@@ -51,9 +51,23 @@ esp_err_t SessionState::loadEditorState(const std::string& project_id, EditorSta
     std::string path = getStatePath(project_id);
 
     std::string content;
-    if (scribe::readWholeFile(path, content) != ESP_OK) {
+    esp_err_t ret = scribe::readWholeFile(path, content);
+    if (ret == ESP_ERR_NOT_FOUND) {
+        // A write of the state stopped before the new file was in place. The previous file
+        // comes back, thus the position of the last session is not lost.
+        if (scribe::recoverAtomicWrite(path, scribe::isCompleteJson) != scribe::FileRecovery::None) {
+            ret = scribe::readWholeFile(path, content);
+        }
+    }
+    if (ret == ESP_ERR_NOT_FOUND) {
         ESP_LOGD(TAG, "No state file found for project %s", project_id.c_str());
         return ESP_ERR_NOT_FOUND;
+    }
+    if (ret != ESP_OK) {
+        // The card cannot give the file. That is not a project without a state file.
+        ESP_LOGW(TAG, "Cannot read the state file of %s: %s", project_id.c_str(),
+                 esp_err_to_name(ret));
+        return ret;
     }
 
     // Simple JSON parsing, one line at a time

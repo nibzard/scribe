@@ -54,6 +54,14 @@ esp_err_t SettingsStore::load(AppSettings& settings) {
     std::string content;
     esp_err_t read_ret = scribe::readWholeFile(SCRIBE_SETTINGS_JSON, content);
     if (read_ret == ESP_ERR_NOT_FOUND) {
+        // A write of the settings stopped before the new file was in place. The complete text
+        // of that write, or the previous file, comes back before the device makes defaults.
+        if (scribe::recoverAtomicWrite(SCRIBE_SETTINGS_JSON, scribe::isCompleteJson) !=
+            scribe::FileRecovery::None) {
+            read_ret = scribe::readWholeFile(SCRIBE_SETTINGS_JSON, content);
+        }
+    }
+    if (read_ret == ESP_ERR_NOT_FOUND) {
         ESP_LOGW(TAG, "settings.json not found, creating defaults");
         settings = AppSettings();
         save(settings);
@@ -67,12 +75,23 @@ esp_err_t SettingsStore::load(AppSettings& settings) {
 
     cJSON* root = cJSON_Parse(content.c_str());
     if (!root) {
-        ESP_LOGE(TAG, "Failed to parse settings.json, using defaults");
+        ESP_LOGE(TAG, "Failed to parse settings.json");
         // Keep the damaged file. The user can look at it on a computer.
         scribe::ioUnlink(SCRIBE_SETTINGS_JSON ".bak");
         scribe::ioRename(SCRIBE_SETTINGS_JSON, SCRIBE_SETTINGS_JSON ".bak");
-        settings = AppSettings();
-        return ESP_FAIL;
+        // The file of a stopped write can be there: the complete temporary file, or the
+        // previous file. The device uses that file before it makes the defaults.
+        content.clear();
+        if (scribe::recoverAtomicWrite(SCRIBE_SETTINGS_JSON, scribe::isCompleteJson) !=
+                scribe::FileRecovery::None &&
+            scribe::readWholeFile(SCRIBE_SETTINGS_JSON, content) == ESP_OK) {
+            root = cJSON_Parse(content.c_str());
+        }
+        if (!root) {
+            ESP_LOGE(TAG, "The settings are the defaults");
+            settings = AppSettings();
+            return ESP_FAIL;
+        }
     }
 
     settings = AppSettings();

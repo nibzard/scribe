@@ -147,25 +147,84 @@ void test_write_file_puts_the_old_file_back_when_the_new_file_cannot_move_in() {
     TEST_ASSERT_EQUAL(3, countOp(Op::Rename));
 }
 
-// KNOWN GAP (docs/plans/remediation.md, step 3): the old file moved out of the way, the new
-// file cannot move in, and the old file cannot come back. The function reports ESP_FAIL, but
-// the file with the name is gone and only "a.txt.old" holds the previous text. Nothing reads
-// the ".old" file of a settings file. The test pins the behavior of today.
-void test_known_gap_write_file_loses_the_file_when_the_rollback_fails() {
-    writeFile(kDir + "/a.txt", "old");
+// The old file moved out of the way, the new file cannot move in, and the old file cannot
+// come back. The function reports ESP_ERR_INVALID_STATE: the file with the name is gone and
+// "a.txt.old" holds the previous text. The log says so. `recoverAtomicWrite` brings the old
+// file back before the next read.
+void test_write_file_reports_a_failed_rollback_and_the_old_file_comes_back() {
+    writeFile(kDir + "/a.txt", "{\"old\": 1}");
     failCall(Op::Rename, "a.txt", 2, EIO);
     failCall(Op::Rename, "a.txt", 3, EIO);
-    const esp_err_t ret = scribe::writeFileAtomically(path("a.txt"), "new text");
-    TEST_ASSERT_EQUAL(ESP_FAIL, ret);
+    const esp_err_t ret = scribe::writeFileAtomically(path("a.txt"), "{\"new\": 2}");
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_STATE, ret);
     TEST_ASSERT_FALSE(fileExists(kDir + "/a.txt"));
-    TEST_ASSERT_EQUAL_STRING("old", readFile(kDir + "/a.txt.old").c_str());
-    // The rollback failed, and no log line says so
-    TEST_ASSERT_TRUE(called(Op::Rename, "a.txt.old"));
-    TEST_ASSERT_FALSE(logged(0, "a.txt.old"));
+    TEST_ASSERT_EQUAL_STRING("{\"old\": 1}", readFile(kDir + "/a.txt.old").c_str());
+    TEST_ASSERT_TRUE(logged('E', "cannot come back"));
+
+    TEST_ASSERT_EQUAL(scribe::FileRecovery::OldFile,
+                      scribe::recoverAtomicWrite(path("a.txt"), scribe::isCompleteJson));
+    TEST_ASSERT_EQUAL_STRING("{\"old\": 1}", readFile(kDir + "/a.txt").c_str());
+    TEST_ASSERT_FALSE(fileExists(kDir + "/a.txt.old"));
+    TEST_ASSERT_EQUAL(1, files().size());
 }
 
-// A stale ".old" file cannot go away. FAT then refuses to move the old file onto it. The old
-// file stays in place and the write fails.
+// ============================================================================
+// recoverAtomicWrite
+// ============================================================================
+
+// The write stopped before the temporary file got the name of the file. The temporary file is
+// complete: it is the newest text. The old file goes away.
+void test_recover_takes_the_complete_temporary_file() {
+    writeFile(kDir + "/a.txt.old", "{\"old\": 1}");
+    writeFile(kDir + "/a.txt.tmp", "{\"new\": 2}");
+    TEST_ASSERT_EQUAL(scribe::FileRecovery::NewFile,
+                      scribe::recoverAtomicWrite(path("a.txt"), scribe::isCompleteJson));
+    TEST_ASSERT_EQUAL_STRING("{\"new\": 2}", readFile(kDir + "/a.txt").c_str());
+    TEST_ASSERT_EQUAL(1, files().size());
+    TEST_ASSERT_TRUE(logged('W', "temporary file became the file"));
+}
+
+// The temporary file is a part of a write. The previous text comes back.
+void test_recover_brings_the_old_file_back_when_the_temporary_file_is_a_part() {
+    writeFile(kDir + "/a.txt.old", "{\"old\": 1}");
+    writeFile(kDir + "/a.txt.tmp", "{\"new\": 2, \"mor");
+    TEST_ASSERT_EQUAL(scribe::FileRecovery::OldFile,
+                      scribe::recoverAtomicWrite(path("a.txt"), scribe::isCompleteJson));
+    TEST_ASSERT_EQUAL_STRING("{\"old\": 1}", readFile(kDir + "/a.txt").c_str());
+    TEST_ASSERT_FALSE(fileExists(kDir + "/a.txt.tmp"));
+    TEST_ASSERT_EQUAL(1, files().size());
+}
+
+// The file is there. The files of other writes go away, and the file does not change.
+void test_recover_cleans_the_files_next_to_a_file() {
+    writeFile(kDir + "/a.txt", "{\"current\": 3}");
+    writeFile(kDir + "/a.txt.tmp", "{\"newer\": 4}");
+    writeFile(kDir + "/a.txt.old", "{\"older\": 2}");
+    TEST_ASSERT_EQUAL(scribe::FileRecovery::None,
+                      scribe::recoverAtomicWrite(path("a.txt"), scribe::isCompleteJson));
+    TEST_ASSERT_EQUAL_STRING("{\"current\": 3}", readFile(kDir + "/a.txt").c_str());
+    TEST_ASSERT_EQUAL(1, files().size());
+}
+
+// Nothing is there: a device that never wrote the file.
+void test_recover_does_nothing_without_files() {
+    TEST_ASSERT_EQUAL(scribe::FileRecovery::None,
+                      scribe::recoverAtomicWrite(path("a.txt"), scribe::isCompleteJson));
+    TEST_ASSERT_EQUAL(0, files().size());
+}
+
+// The temporary file is complete, but the card refuses the rename. The old file is still a
+// candidate: it comes back.
+void test_recover_falls_back_to_the_old_file_when_the_temporary_file_cannot_move() {
+    writeFile(kDir + "/a.txt.old", "{\"old\": 1}");
+    writeFile(kDir + "/a.txt.tmp", "{\"new\": 2}");
+    failCall(Op::Rename, "a.txt.tmp", 1, EIO);
+    TEST_ASSERT_EQUAL(scribe::FileRecovery::OldFile,
+                      scribe::recoverAtomicWrite(path("a.txt"), scribe::isCompleteJson));
+    TEST_ASSERT_EQUAL_STRING("{\"old\": 1}", readFile(kDir + "/a.txt").c_str());
+    // The complete temporary file stays: it is a text that nobody lost.
+    TEST_ASSERT_TRUE(fileExists(kDir + "/a.txt.tmp"));
+}
 void test_write_file_fails_when_a_stale_old_file_stays() {
     writeFile(kDir + "/a.txt", "old");
     writeFile(kDir + "/a.txt.old", "older");
@@ -386,7 +445,12 @@ int main() {
     RUN_TEST(test_write_file_keeps_the_old_file_when_the_close_fails);
     RUN_TEST(test_write_file_keeps_the_old_file_when_the_old_file_cannot_move);
     RUN_TEST(test_write_file_puts_the_old_file_back_when_the_new_file_cannot_move_in);
-    RUN_TEST(test_known_gap_write_file_loses_the_file_when_the_rollback_fails);
+    RUN_TEST(test_write_file_reports_a_failed_rollback_and_the_old_file_comes_back);
+    RUN_TEST(test_recover_takes_the_complete_temporary_file);
+    RUN_TEST(test_recover_brings_the_old_file_back_when_the_temporary_file_is_a_part);
+    RUN_TEST(test_recover_cleans_the_files_next_to_a_file);
+    RUN_TEST(test_recover_does_nothing_without_files);
+    RUN_TEST(test_recover_falls_back_to_the_old_file_when_the_temporary_file_cannot_move);
     RUN_TEST(test_write_file_fails_when_a_stale_old_file_stays);
     RUN_TEST(test_move_file_overwrite_needs_the_temporary_file);
     RUN_TEST(test_move_file_overwrite_without_an_old_file_needs_one_rename);

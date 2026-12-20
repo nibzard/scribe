@@ -83,6 +83,14 @@ esp_err_t ProjectLibrary::load() {
     std::string content;
     esp_err_t ret = scribe::readWholeFile(filepath_, content);
     if (ret == ESP_ERR_NOT_FOUND) {
+        // A write of the library stopped before the new file was in place. The complete text
+        // of that write, or the previous file, comes back before the list comes from the card.
+        if (scribe::recoverAtomicWrite(filepath_, scribe::isCompleteJson) !=
+            scribe::FileRecovery::None) {
+            ret = scribe::readWholeFile(filepath_, content);
+        }
+    }
+    if (ret == ESP_ERR_NOT_FOUND) {
         ESP_LOGW(TAG, "library.json not found, creating new");
         addProjectsFromCard();
         return save();
@@ -98,8 +106,19 @@ esp_err_t ProjectLibrary::load() {
         const std::string backup = filepath_ + ".bak";
         scribe::ioUnlink(backup.c_str());
         scribe::ioRename(filepath_.c_str(), backup.c_str());
-        addProjectsFromCard();
-        return save();
+
+        // The file of a stopped write can be there: the complete temporary file, or the
+        // previous file. The device uses that file before it makes the list from the card.
+        content.clear();
+        if (scribe::recoverAtomicWrite(filepath_, scribe::isCompleteJson) !=
+                scribe::FileRecovery::None &&
+            scribe::readWholeFile(filepath_, content) == ESP_OK) {
+            root = cJSON_Parse(content.c_str());
+        }
+        if (!root) {
+            addProjectsFromCard();
+            return save();
+        }
     }
 
     cJSON* ver = cJSON_GetObjectItem(root, "version");

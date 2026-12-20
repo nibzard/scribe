@@ -1,6 +1,7 @@
 #include "file_utils.h"
 #include "file_io.h"
 #include "piece_table.h"
+#include <cJSON.h>
 #include <esp_log.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -74,7 +75,14 @@ esp_err_t moveFileOverwrite(const std::string& tmp_path, const std::string& fina
         ESP_LOGE(TAG, "Cannot rename %s to %s: errno %d", tmp_path.c_str(), final_path.c_str(),
                  errno);
         // Put the old file back.
-        ioRename(old_path.c_str(), final_path.c_str());
+        if (ioRename(old_path.c_str(), final_path.c_str()) != 0) {
+            // The old file could not come back. It has the name "<final_path>.old" and the
+            // complete temporary file is still there. `recoverAtomicWrite` brings the old file
+            // back before the next read of the file.
+            ESP_LOGE(TAG, "The old file %s cannot come back from %s: errno %d", final_path.c_str(),
+                     old_path.c_str(), errno);
+            return ESP_ERR_INVALID_STATE;
+        }
         return ESP_FAIL;
     }
 
@@ -171,6 +179,60 @@ bool findNewFilePath(const std::string& base, const std::string& extension, std:
     }
     ESP_LOGE(TAG, "No free file name for %s", base.c_str());
     return false;
+}
+
+bool isCompleteJson(const std::string& text) {
+    cJSON* root = cJSON_Parse(text.c_str());
+    if (!root) {
+        return false;
+    }
+    cJSON_Delete(root);
+    return true;
+}
+
+FileRecovery recoverAtomicWrite(const std::string& path, bool (*is_complete)(const std::string&)) {
+    const std::string tmp_path = path + ".tmp";
+    const std::string old_path = path + ".old";
+
+    if (pathExists(path)) {
+        // The file is there. A temporary file belongs to a newer write that did not end,
+        // and the ".old" file belongs to the write that ended. Neither one is the file.
+        ioUnlink(tmp_path.c_str());
+        ioUnlink(old_path.c_str());
+        return FileRecovery::None;
+    }
+
+    if (pathExists(tmp_path)) {
+        std::string text;
+        if (readWholeFile(tmp_path, text) == ESP_OK && is_complete(text)) {
+            // The write stopped before the temporary file got the name of the file. The text
+            // is complete, thus it is the newest text.
+            if (ioRename(tmp_path.c_str(), path.c_str()) == 0) {
+                ioUnlink(old_path.c_str());
+                ESP_LOGW(TAG, "%s was missing. The complete temporary file became the file.",
+                         path.c_str());
+                return FileRecovery::NewFile;
+            }
+            ESP_LOGE(TAG, "The complete temporary file %s cannot become %s: errno %d",
+                     tmp_path.c_str(), path.c_str(), errno);
+        } else {
+            // A part of a write is of no use.
+            ioUnlink(tmp_path.c_str());
+        }
+    }
+
+    if (pathExists(old_path)) {
+        // The write stopped after the old file got the other name. The previous text comes
+        // back.
+        if (ioRename(old_path.c_str(), path.c_str()) == 0) {
+            ESP_LOGW(TAG, "%s was missing. The previous file came back.", path.c_str());
+            return FileRecovery::OldFile;
+        }
+        ESP_LOGE(TAG, "The old file %s cannot come back as %s: errno %d", old_path.c_str(),
+                 path.c_str(), errno);
+    }
+
+    return FileRecovery::None;
 }
 
 esp_err_t copyFile(const std::string& from, const std::string& to) {
