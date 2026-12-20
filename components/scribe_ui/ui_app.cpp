@@ -2090,9 +2090,10 @@ bool UIApp::reloadCurrentProject() {
         showToast(Strings::getInstance().get("storage.repair_failed"));
         return false;
     }
-    if (recovery.needed) {
+    const RecoveryDecision decision = decideRecovery(recovery, unsaved_changes_);
+    if (decision != RecoveryDecision::Nothing) {
         setRecoveredContent(current_project_id_, recovery.content, recovery.content_valid);
-        if (unsaved_changes_) {
+        if (decision == RecoveryDecision::KeepTheEditorText) {
             // The text on the card is older than the text in the editor. It goes to the
             // snapshots folder without a question.
             requestRecoveryAction(false);
@@ -2342,12 +2343,13 @@ void UIApp::checkCurrentProjectRecovery() {
         showToast(Strings::getInstance().get("storage.repair_failed"));
         return;
     }
-    if (!recovery.needed) {
+    const RecoveryDecision decision = decideRecovery(recovery, unsaved_changes_);
+    if (decision == RecoveryDecision::Nothing) {
         // The repair put the files in order. The next save starts.
         return;
     }
     setRecoveredContent(current_project_id_, recovery.content, recovery.content_valid);
-    if (unsaved_changes_) {
+    if (decision == RecoveryDecision::KeepTheEditorText) {
         // The text on the card is older than the text in the editor. It goes to the snapshots
         // folder without a question. The save starts when the storage task is done.
         requestRecoveryAction(false);

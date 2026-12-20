@@ -9,8 +9,15 @@
 // The largest document that the editor holds and that the storage code reads. A document
 // that would grow past it does not take the edit, and a file that is larger stays on the
 // card. The same number is in both places: the device never makes a file that it cannot
-// open again. The budget is the PSRAM of the device for the text, its undo history and its
-// layout.
+// open again.
+//
+// The budget behind the number, for the 32 MB of PSRAM of the Tab5: the editor holds the
+// text twice (the original buffer and the text cache) and the add buffer holds at most one
+// more text; the undo history holds at most 512 KB of text and one edit of at most 1 MB; a
+// read of a file takes the text once more; and a switch of the project holds the old
+// document and the new one for a moment. That is six times the text and 1.5 MB at the most:
+// 25.5 MB for a document at the limit. The rest is for LVGL, the Wi-Fi and the tasks. The
+// device measurements of the plan confirm the number.
 constexpr size_t kMaxDocumentBytes = 4 * 1024 * 1024;
 
 // Piece table editor for efficient edits and snapshots

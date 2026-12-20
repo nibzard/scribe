@@ -563,6 +563,29 @@ void test_check_project_recovery_reports_a_failed_repair() {
     TEST_ASSERT_EQUAL_STRING(kNewText.c_str(), check.content.c_str());
 }
 
+// The decision for the open project: the user is asked when the editor has no text that is
+// not on the card; the text on the card goes to the snapshots folder without a question when
+// the editor has newer text, because a restore would take that text away. Nothing moves
+// after a failed repair or when no text waits.
+void test_decide_recovery_puts_the_editor_text_first() {
+    seed(kOldText);
+    writeFile(inProject("autosave.new"), kNewText);
+    const RecoveryCheck check = checkProjectRecovery(kProject);
+    TEST_ASSERT_EQUAL(ESP_OK, check.repair);
+    TEST_ASSERT_EQUAL(RecoveryDecision::AskTheUser, decideRecovery(check, false));
+    TEST_ASSERT_EQUAL(RecoveryDecision::KeepTheEditorText, decideRecovery(check, true));
+
+    // No text waits
+    const RecoveryCheck clean = checkProjectRecovery("p_none");
+    TEST_ASSERT_EQUAL(RecoveryDecision::Nothing, decideRecovery(clean, true));
+
+    // A failed repair: nothing moves, whatever the editor has
+    RecoveryCheck failed = check;
+    failed.repair = ESP_FAIL;
+    TEST_ASSERT_EQUAL(RecoveryDecision::Nothing, decideRecovery(failed, false));
+    TEST_ASSERT_EQUAL(RecoveryDecision::Nothing, decideRecovery(failed, true));
+}
+
 // ============================================================================
 // Snapshots
 // ============================================================================
@@ -826,6 +849,7 @@ int main() {
     RUN_TEST(test_a_recovered_text_over_the_limit_is_not_valid);
     RUN_TEST(test_check_project_recovery_reads_the_text_after_the_repair);
     RUN_TEST(test_check_project_recovery_reports_a_failed_repair);
+    RUN_TEST(test_decide_recovery_puts_the_editor_text_first);
     RUN_TEST(test_save_now_rotates_the_snapshots);
     RUN_TEST(test_save_now_without_a_change_makes_no_snapshot);
     RUN_TEST(test_save_makes_a_snapshot_at_a_milestone);

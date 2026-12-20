@@ -108,6 +108,14 @@ RecoveryCheck checkProjectRecovery(const std::string& project_id) {
     return check;
 }
 
+RecoveryDecision decideRecovery(const RecoveryCheck& check, bool editor_has_unsaved_text) {
+    if (check.repair != ESP_OK || !check.needed) {
+        return RecoveryDecision::Nothing;
+    }
+    return editor_has_unsaved_text ? RecoveryDecision::KeepTheEditorText
+                                   : RecoveryDecision::AskTheUser;
+}
+
 esp_err_t discardRecoveredContent(const std::string& project_id) {
     const std::string new_path = getAutosaveNewPath(project_id);
     if (!scribe::pathExists(new_path)) {
