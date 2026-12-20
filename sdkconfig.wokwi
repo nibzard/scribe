@@ -5,3 +5,5 @@
 #   idf.py -B build-wokwi -D SDKCONFIG=build-wokwi/sdkconfig \
 #       -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.wokwi" build
 CONFIG_SCRIBE_WOKWI_SIM=y
+CONFIG_BT_ENABLED=n
+CONFIG_ESP_HOSTED_ENABLE_BT_NIMBLE=n

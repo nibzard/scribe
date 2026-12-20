@@ -25,6 +25,7 @@ idf_component_register(SRCS
     "ui_screens/screen_first_run.cpp"
     "ui_screens/screen_diagnostics.cpp"
     "ui_screens/screen_advanced.cpp"
+    "ui_screens/screen_bluetooth.cpp"
     "ui_screens/screen_storage.cpp"
     "ui_screens/screen_usb_storage.cpp"
     "ui_screens/screen_wifi.cpp"

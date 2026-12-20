@@ -2,7 +2,7 @@
 
 **Status:** Approved 2026-12-20. Section 8 has the decisions.
 **Date:** 2026-12-20
-**Branch:** `feat/ble-keyboard`
+**Branch:** `feat/ble-keyboard-service`
 **Implementation plan:** `docs/plans/ble-keyboard.md`
 **Related:** `SPECS.md` sections 2.6, 3.8, 3.13, 6.2, 6.3; `feat/wifi-chip-power-lifecycle` (in progress)
 
@@ -11,6 +11,25 @@ too long for `SPECS.md`. When the feature ships, its behavior and copy move into
 and its implementation notes move into `DOCS.MD` section 3.
 
 ---
+
+## Implementation notes
+
+The product firmware now includes the Bluetooth screen and keyboard service. Use
+`README.md` for current pairing steps and `DOCS.MD` section 3.6.5 for the runtime
+design. The original design below records the targets and alternatives. These
+implementation decisions supersede its proposed paths and settings.
+
+- The UI lives in `screen_bluetooth.*` and uses `settings.bluetooth` and `ble.*`.
+  Bluetooth defaults to off. The switch and selected peer are local NVS preferences
+  in `scribe_kbd`. Removing an SD card does not move the pairing to another device.
+- The service in `components/scribe_input/ble_keyboard.cpp` uses the NimBLE host
+  task for all GATT procedures, key mapping and repeat. A callout wakes the task
+  for held keys and reconnect deadlines. The UI receives ordinary KeyEvent values.
+- The host has a 10 KiB stack. Two bond slots allow safe replacement of the selected
+  peer. Only the selected peer is eligible for automatic reconnect. Successful
+  subscription removes the old peer. The shared link remains under Wi-Fi ownership.
+- The separately built serial probe is for diagnostics and excludes the editor
+  service. Wokwi excludes both.
 
 ## 0. Summary
 

@@ -142,6 +142,12 @@ void ScreenSettings::rebuildList() {
         lv_obj_set_style_bg_opa(btn, LV_OPA_COVER, LV_PART_MAIN | LV_STATE_CHECKED);
         lv_obj_set_style_text_color(btn, colors.text, LV_PART_MAIN | LV_STATE_CHECKED);
         lv_obj_set_style_text_color(btn, colors.text, LV_PART_MAIN);
+        lv_obj_add_event_cb(btn, [](lv_event_t* event) {
+            auto* screen = static_cast<ScreenSettings*>(lv_event_get_user_data(event));
+            screen->selected_index_ = lv_obj_get_index(lv_event_get_target_obj(event));
+            screen->updateSelection();
+            screen->selectCurrent();
+        }, LV_EVENT_CLICKED, this);
         buttons_.push_back(btn);
         item_keys_.push_back(key);
 

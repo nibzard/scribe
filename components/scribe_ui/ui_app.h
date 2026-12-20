@@ -36,6 +36,7 @@ class ScreenDiagnostics;
 class ScreenAdvanced;
 class ScreenStorage;
 class ScreenWiFi;
+class ScreenBluetooth;
 class ScreenBackup;
 class ScreenAI;
 class ScreenAIPrompt;
@@ -219,6 +220,7 @@ public:
 
     // Show WiFi settings
     void showWiFi();
+    void showBluetooth();
 
     // Show backup settings
     void showBackup();
@@ -361,6 +363,7 @@ private:
         Advanced,
         Storage,
         UsbStorage,
+        Bluetooth,
         WiFi,
         Backup,
         AI,
@@ -385,6 +388,8 @@ private:
     ScreenAdvanced* advanced_screen_;
     ScreenStorage* storage_screen_;
     ScreenUsbStorage* usb_storage_screen_;
+    ScreenBluetooth* bluetooth_ = nullptr;
+    bool keyboard_connected_ = false;
     ScreenWiFi* wifi_screen_;
     ScreenBackup* backup_screen_;
     ScreenAI* ai_screen_;
