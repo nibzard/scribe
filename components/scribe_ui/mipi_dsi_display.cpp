@@ -6,6 +6,7 @@
 #include <esp_lcd_panel_io.h>
 #include <esp_lcd_panel_ops.h>
 #include <esp_log.h>
+#include <esp_timer.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 #include <inttypes.h>
@@ -21,6 +22,10 @@ static espp::M5StackTab5* s_tab5 = nullptr;
 static bool s_use_tab5_bsp = false;
 static bool s_use_lvgl_port = false;
 static bool s_lvgl_port_inited = false;
+
+// LVGL reads the time through a tick callback, so the tick timer of the port has no work.
+// A long period keeps the timer task asleep between two ticks.
+static constexpr int kPortTickPeriodMs = 60 * 1000;
 
 // Display state
 static struct {
@@ -356,11 +361,19 @@ static esp_err_t sendDsiInitList(const uint8_t* list) {
 static esp_err_t initLvglPortDisplay() {
     if (!s_lvgl_port_inited) {
         lvgl_port_cfg_t lvgl_cfg = ESP_LVGL_PORT_INIT_CONFIG();
+        lvgl_cfg.timer_period_ms = kPortTickPeriodMs;
         esp_err_t ret = lvgl_port_init(&lvgl_cfg);
         if (ret != ESP_OK) {
             ESP_LOGE(TAG, "lvgl_port_init failed: %s", esp_err_to_name(ret));
             return ret;
         }
+        // lvgl_port_init() returns after lv_init() ran on the port task. The time of LVGL
+        // comes from esp_timer, so the port task wakes only for the timers of LVGL.
+        lvgl_port_lock(0);
+        lv_tick_set_cb([]() -> uint32_t {
+            return static_cast<uint32_t>(esp_timer_get_time() / 1000);
+        });
+        lvgl_port_unlock();
         s_lvgl_port_inited = true;
     }
 

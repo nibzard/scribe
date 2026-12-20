@@ -213,6 +213,10 @@ public:
     // must receive. Do not call it from the UI task.
     bool runOnUiWaiting(std::function<void()> fn, uint32_t timeout_ms);
 
+    // The app calls this function after `runOnUi` puts a call in the queue. The UI task
+    // blocks on its event queue, so the app posts an event that wakes the task.
+    void setUiCallPendingCallback(std::function<void()> cb) { ui_call_pending_cb_ = std::move(cb); }
+
     // Show WiFi settings
     void showWiFi();
 
@@ -340,6 +344,7 @@ private:
 
     // Functions from other tasks that the UI task runs
     QueueHandle_t ui_call_queue_ = nullptr;
+    std::function<void()> ui_call_pending_cb_;
 
     enum class ScreenType {
         Editor,
