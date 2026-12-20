@@ -112,6 +112,7 @@ Key files:
 - Editor screen application: `components/scribe_ui/ui_screens/screen_editor.cpp`
 
 ### 2.4 Wi-Fi
+- The Wi-Fi worker handles start and stop requests. NimBLE builds keep the shared ESP32-C6 powered for the keyboard. Wi-Fi-only builds power it down when Wi-Fi stops.
 - Wi-Fi screen scans for networks, prompts for credentials, and shows status.
 - Connect flow uses the Wi-Fi manager to start/stop connections.
 

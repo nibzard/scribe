@@ -53,13 +53,10 @@ class WiFiManager {
 public:
     static WiFiManager& getInstance();
 
-    // Initialize WiFi. The function creates the worker task. The WiFi chip gets no power
-    // here: the first `setEnabled(true)` powers it and starts the driver.
+    // Start the worker. NimBLE builds also initialize the shared C6 at boot.
     esp_err_t init();
 
-    // Enable/disable WiFi. The worker task does the work: the start powers the chip and
-    // starts the driver, then the driver connects by itself to the network of the last
-    // connection. The stop stops the driver and removes the power of the chip.
+    // The worker starts and stops WiFi. Only WiFi-only builds power down the C6.
     esp_err_t setEnabled(bool enabled);
 
     // Check if WiFi is enabled
@@ -135,7 +132,7 @@ private:
             StaStart,       // the driver started the station
             Connect,        // `connect()` got a network
             Start,          // `setEnabled(true)`: power the chip and start the driver
-            Stop            // `setEnabled(false)`: stop the driver and power the chip off
+            Stop            // `setEnabled(false)`: stop WiFi and keep shared Bluetooth available
         };
         Type type;
         // ScanDone: status of the scan (0 is a success)
