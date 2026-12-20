@@ -172,3 +172,86 @@ machine, so the checks were the device build, the simulator build, and the host 
   dead weight when TinyTTF is enabled again.
   Research notes: `/notes/2026-12-19-scribe-sdkconfig-precedence.md`,
   `/notes/2026-12-19-scribe-font-fallback.md`.
+
+## Session Notes (2026-12-20) - Device and battery heat (analysis only, no code changed)
+- `CONFIG_PM_ENABLE` is not set. The ESP32-P4 stays at 360 MHz and PSRAM at 200 MHz all the
+  time. There is no DFS and no automatic light sleep. Light sleep only happens when the
+  auto-sleep timer runs out.
+- `ui_task` (`main/app_main.cpp`) wakes every 5 ms (`xQueueReceive(..., pdMS_TO_TICKS(5))`).
+  `lvgl_tick_task` (`ui_app.cpp`) also wakes every 5 ms. That is about 400 wakeups/s, and it
+  would also block DFS and light sleep if PM were turned on.
+- `AudioManager::init` turns on the speaker amp (`setSpeakerEnable(true)`), enables both I2S
+  channels at 48 kHz and opens the ES8388 and ES7210 for the whole runtime, even when nothing
+  plays.
+- The ESP32-C6 (Wi-Fi over esp_hosted) stays powered even when Wi-Fi is off in Settings.
+- `PowerManager::resumeFromSleep` sets the backlight to 50%, then the wake callback
+  (`UIApp::init` in `ui_app.cpp`) sets `settings_.brightness`, so the user sees the saved
+  value. There is no brightness bug. Several items are still TODO: stop USB host, lower CPU
+  frequency.
+- The MIPI-DSI panel always refreshes from the PSRAM framebuffer. This load cannot be avoided.
+- The INA226 is not detected (log), so current draw cannot be measured and the battery
+  percentage is estimated. If the battery gets hot while USB-C is connected, the main cause
+  is the IP2326 charging the 2S pack while the device also runs.
+- Correction: `lvgl_tick_task` runs only in the simulator. On the device, esp_lvgl_port runs its
+  own LVGL task and a 5 ms tick timer (`ESP_LVGL_PORT_INIT_CONFIG`, `timer_period_ms = 5`).
+- `WiFiManager::init` powers the C6 (`setWlanPower(true)`) and calls `esp_wifi_init` at boot,
+  even when `wifi_enabled` is false (the default). `esp_hosted_deinit` exists, so a full power
+  cut of the C6 is possible.
+- Nothing plays a sound. Only `app_main` and diagnostics use `AudioManager`. The IMU polls at
+  20 Hz, but the UI reads the orientation only every 250 ms.
+- LVGL 9 pauses its redraw timer when no area is invalid (`lv_refr.c`). The idle wakeups at
+  about 550/s come from the port tick (200/s), the 5 ms timeout of `ui_task` (200/s), the
+  three 10 ms timeouts of the `kbd_host` loop (`keyboard_host.cpp`, about 100/s), the indev
+  read timer (33 ms, with an I2C read each time), and the IMU poll (20 Hz). The editor caret
+  does not blink and the HUD has no clock; neither is a wakeup source.
+- The failure branch of `UIApp::init` (DSI init failed) is not safe on the device:
+  `lvgl_port_init` has already started the port task and timer, the branch calls `lv_init()`
+  again, and `ui_task` and the port task then both call `lv_timer_handler()` with no lock.
+- Design note: `/notes/2026-12-20-scribe-power-management-design.md`.
+- Issues (2026-12-20): #39 boot loop, #32 measurement baseline, #33 event-driven UI loop,
+  #34 C6 power and Wi-Fi modes, #35 audio and IMU, #36 USB host and sleep, #37 PM and DFS,
+  #38 Dim and Doze, #45 internal DMA heap.
+
+## Session Notes (2026-12-20, device session on the M5Tab5)
+- The boot loop (#39) was a **brownout at the first full-screen render**, not software:
+  `E BOD: Brownout detector was triggered`, `rst:0x3 (SW_SYS_RESET)` about 40 ms after
+  `Starting SNTP`. The USB cable could not supply the peak. A different cable fixed it.
+  `CONFIG_BROWNOUT_DET_LVL=7` is the IDF default and correct. PR #41 hardens the real
+  display-init failure path.
+- **Internal DMA heap is nearly exhausted (#45).** Measured with
+  `heap_caps_get_free_size(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL)`: 4.5 KB before Wi-Fi
+  connects, **1.1 KB free (largest block 672 B) with Wi-Fi connected**, 1.9 KB stopped. The
+  P4 has 356 KiB of internal RAM; the LVGL draw buffer and the `sw_rotate` buffer take 256
+  KiB. This is the cause of the old rotation-buffer OOM and of
+  `assert failed: sdio_rx_get_buffer` after `esp_dma_capable_malloc: Not enough heap`.
+- **A power cut of the C6 is not possible with esp_hosted as pinned (PR #46, draft).** After
+  `setWlanPower(false)` and back on, the transport never logs `Received INIT event`; its
+  first SDIO write times out and the driver resets the host on purpose
+  (`H_SDIO_DRV: Unrecoverable host sdio state, reset host mcu`). `esp_hosted_deinit()` +
+  `esp_hosted_init()` is not a clean cycle either: the re-init skips the config and the
+  SDMMC host and aborts on a null callback. esp_hosted starts itself in a C constructor.
+- `esp_netif_init()` must run at boot, not with the Wi-Fi chip: SNTP starts in `ui_task`
+  before the first Wi-Fi start, and lwIP then asserts `tcpip_callback (Invalid mbox)`.
+- A Wi-Fi start costs about 2.3 s (`esp_wifi_init` over the RPC, not the chip boot: the
+  C6 reports `Received INIT event` about 1.3 s after power). The start and the stop belong
+  on the Wi-Fi worker task, never on `ui_task`.
+- The device had a factory leftover network in NVS (`M5Stack-Production`) and scanned for
+  it every 6-10 s (`Disconnected, reason 201`). A one-shot build that calls
+  `WiFiManager::connect()` writes the real network to NVS; `esp_wifi_set_config` keeps it
+  through a reflash.
+- Nothing in the app ever calls `AudioManager::play()`. The boot click was the power-on pop
+  of the speaker amp. PR #43 opens the audio path only for a sound. The shake detector has
+  no registered callback.
+- P4 die temperature at idle: 37.5 to 38.5 C, the same with the C6 on or off. The C6 does
+  not heat the P4. The heat the user feels is elsewhere: backlight, linear regulators, or
+  the charger with no cell. The die sensor is `esp_driver_tsens` (`TEMPERATURE_SENSOR_
+  CONFIG_DEFAULT(-10, 80)`, `temperature_sensor_enable`), range table in
+  `components/soc/esp32p4/temperature_sensor_periph.c`. PR #44 shows it in diagnostics.
+- Another driver installs the GPIO ISR service at boot. A second `gpio_install_isr_service`
+  logs an error on every boot; add the touch handler with `gpio_isr_handler_add` directly
+  (PR #42).
+- Device procedure: the console is `/dev/cu.usbmodem1101` (USB serial/JTAG). Capture with
+  pyserial from `~/.espressif/python_env/idf5.5_py3.15_env` (read for N seconds to a
+  file); `esptool.py --chip esp32p4 --after hard_reset read_mac` resets the device, then
+  the capture starts at the bootloader. The device has one USB-C port: no keyboard while
+  the console is attached.
