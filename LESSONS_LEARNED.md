@@ -291,3 +291,32 @@ machine, so the checks were the device build, the simulator build, and the host 
   both Turn off and Forget. Return after successful manual pairing. The keyboard can now be set up from
   touch alone. A user with Bluetooth enabled and no saved keyboard gets the
   setup screen on a normal boot.
+
+## Session Notes (2026-12-20) - Storage regression harness and the safety chain
+
+Branch `feat/storage-fault-injection`, steps 1 to 7 and the UX1 slice of `docs/plans/remediation.md`.
+
+- **Compile production code on the host before writing a test.** The first host build of
+  `scribe_storage` found two bugs by warning alone: `archiveProject` printed a `std::string`
+  with `%s` (it "worked" on the device by the accident of the libstdc++ SSO layout) and
+  `createProject` kept a pointer into a temporary `std::string`. The `format(printf)` attribute
+  on the log shim checks every production log line on the host.
+- **The storage code calls libc through one table** (`file_io.h`). Every new file function in
+  the storage code must go through it, or the host card cannot make it fail and a test gives a
+  false pass.
+- **A power cut is not a failed call.** A hook that returns an error lets the production code
+  run its cleanup; a hook that throws stops the code where a crash stops it. The card needs
+  both: `failCall` for the protocol, `powerCut` for the restart tests.
+- **Path matching by substring counts calls across names.** `settings.json` is inside
+  `settings.json.old`, and `moveFileOverwrite` unlinks a stale `.old` before it moves the old
+  file. A fault with occurrence N must be written against the call it means; the journal
+  (`calls()`) is the way to check, not the trace in your head.
+- **cJSON prints a tab between a key and its value.** Compare JSON with the whitespace removed.
+- **The firmware has no C++ exceptions** (`-fno-exceptions -fno-rtti`, `-std=gnu++2b`). A size
+  limit that is inside the memory budget is the only guard before `std::string::resize`; a
+  `try/catch` does not compile for the target.
+- **LVGL 9 names**: `LV_LABEL_LONG_MODE_DOTS`, `lv_obj_remove_local_style_prop` to give a label
+  back to the theme.
+- **The save logic of app_main is pure logic now** (`main/save_coordinator.h`). A change to
+  what happens after a save, or to a command that waits for a save, starts in
+  `test_save_coordinator.cpp`.

@@ -31,7 +31,7 @@ wokwi-cli .
 
 **Tests:**
 ```bash
-make -C test run                # host tests: editor, input, fonts, and storage. No device necessary.
+make -C test run                # host tests: editor, input, fonts, storage, and the save logic. No device necessary.
 cmake -S test -B build-host-tests && cmake --build build-host-tests   # the same tests with CMake. Needs IDF_PATH.
 ctest --test-dir build-host-tests --output-on-failure
 ```
@@ -81,9 +81,10 @@ Queues and helpers:
 
 1. USB key press → `kbd_host` → `KeyEvent` → `g_event_queue`
 2. `ui_task` receives the `KeyEvent` → keybinding dispatcher → `EditorCore` change → UI update
-3. The document is saved when the autosave interval passes without an edit, and before a command that needs the text on the card (switch project, new project, archive, export, Send to Computer, USB drive mode, sleep, power off): `EditorCore::createSnapshot()` → `StorageRequest` → `g_storage_queue`
+3. The document is saved when the autosave interval passes without an edit, and before a command that needs the text on the card (switch project, new project, archive, export, Send to Computer, USB drive mode, sleep, power off): `EditorCore::createSnapshot()` → `StorageRequest` → `g_storage_queue`. `main/save_coordinator.h` makes these decisions; `app_main.cpp` does what they say.
 4. `storage_task` writes `autosave.tmp`, then puts the file in place of `manuscript.md` → updates `library.json` and the session state → the UI task gets `STORAGE_SAVE_DONE`
 5. A save also gives the text to the GitHub backup, which uploads it on its own task
+6. A project that opens runs `checkProjectRecovery()` (`recovery.h`) before the manuscript is read: the files of a stopped save go in a known state, and a complete `autosave.new` brings the recovery screen. A save returns `ESP_ERR_INVALID_STATE` while that file waits for the decision; restore and discard run on `storage_task`.
 
 ### Important Design Constraints
 
@@ -118,6 +119,7 @@ Queues and helpers:
 - `components/scribe_editor/piece_table.cpp`: Core data structure.
 - `components/scribe_storage/autosave.cpp`: Atomic save logic.
 - `components/scribe_storage/file_io.h`: The table of the C library file functions of the storage code. The host tests put hooks in it.
+- `main/save_coordinator.h`: The decisions of the save logic (when a save starts, what a command that waits does, what a result means). Pure logic with host tests.
 - `SPECS.md`: Product spec (UX copy, keybindings, data model). Use for strings/behavior questions.
 - `docs/plans/remediation.md`: Reliability and writing-experience plan in numbered steps. GitHub Issues remain the execution tracker.
 

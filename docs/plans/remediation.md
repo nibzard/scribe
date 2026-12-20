@@ -2,6 +2,8 @@
 
 Baseline commit `91c921b`. This is a design and verification plan. GitHub Issues remain the execution tracker. Each numbered change is sized for independent review. Start with 1, then run the storage and editor work independently. Keep refactoring separate from behavior changes.
 
+**Status (2026-12-20, branch `feat/storage-fault-injection`)**: Step 1 is done on the host (`test/host/`, 3 suites); the device baseline waits for the Tab5. Steps 2, 3, 4, 5, 6 and 7 are done, each in its own commit with its tests; the `test_known_gap_` tests of step 1 assert the fixes now. UX1 has its safety part (both versions on the recovery screen, the save warning in the HUD). Steps 8 to 13 and UX2 to UX12 are open; 8, 10, 12 and 13 need device measurements, and UX2 needs the font and theme decisions. The host suite has 15 programs with 331 tests.
+
 ## Release criteria
 
 - A failed operation never silently replaces a manuscript, consumes the only recovery copy, or reports an unsaved revision as saved.

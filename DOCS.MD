@@ -205,7 +205,7 @@ idf.py -p COM5 build flash
 
 If COM5 is busy, stop any `idf.py monitor` sessions and retry.
 
-Host tests need no device. Fourteen test programs run in a few seconds.
+Host tests need no device. Fifteen test programs run in a few seconds.
 
 ```bash
 make -C test run
@@ -230,6 +230,11 @@ it cuts the power before one call (`powerCut`). The card keeps a journal of ever
 The storage code calls the C library through `components/scribe_storage/file_io.h`; the
 card puts its hooks in that table. A test with `test_known_gap_` in its name pins a defect
 that `docs/plans/remediation.md` fixes in a later step.
+
+`test_save_coordinator` builds the decisions of the save logic of the app
+(`main/save_coordinator.h`): a command that waits for a save, a result of an earlier
+document, a queue that is full, the retry after a failed save. The logic has no FreeRTOS
+and no I/O; `app_main.cpp` reports what happened and does what the decision says.
 
 The simulator has its own configuration file. `README.md` has the rules of the configuration.
 
@@ -501,7 +506,7 @@ responsibilities and the core files to start with.
 
 #### 3.6.12 Tests + CI + Meta
 - Unit tests live in `test/` (CMake + Makefile included). Run them with `make -C test run`.
-  Fourteen test programs cover the editor, the piece table, undo/redo, line layout, the
+  Fifteen test programs cover the editor, the piece table, undo/redo, line layout, the
   keybindings, the key maps, the key report tracker, the generated fonts, the Bluetooth
   keyboard, the key pipeline, the Wi-Fi policy, and the storage code on a host card.
 - Repo meta: `README.md`, `SPECS.md`, `DEVICE-SPECS.md`, `TODO.md`,

@@ -73,6 +73,35 @@ the accented letters in the editor and in the screens.
 - `CLAUDE.md`, `README.md`, `DOCS.MD`, and `SPECS.md` describe the firmware again. Section 3
   of `SPECS.md` has all strings of `assets/strings/en.json`.
 
+### Fixed: the reliability plan (docs/plans/remediation.md, steps 2 to 7 and UX1)
+- The folder of a project comes from its id. A `path` in `library.json` that points at
+  another folder can no longer make the device read that folder or write into it. An id with
+  other characters than letters, digits, `_` and `-` opens no folder.
+- A stopped write of `settings.json`, `library.json` or a session state comes back before the
+  device makes defaults: the complete temporary file is the newest text, else the ".old"
+  file is the previous text. A damaged file uses the previous file before the defaults.
+- `moveFileOverwrite` reports a failed rollback (ESP_ERR_INVALID_STATE) and the log says
+  where the old file is. `repairManuscript` returns ESP_FAIL when the old manuscript cannot
+  come back; the UI tells the user.
+- The recovery check runs on every open of a project (boot, a switch, USB drive mode, a new
+  card) and when a save does not start. A save never takes an undecided "autosave.new" away.
+  Restore and discard run on the storage task with names that no file has, and a restore
+  puts the recovered text in the place of the manuscript before the editor confirms it.
+- Every reader takes a file up to a limit (4 MB for a manuscript); a larger file stays on the
+  card and the open document stays in the editor. A line of the ".env" file that is longer
+  than the buffer is not used.
+- The piece table releases its unused bytes when they are more than the live text, and an
+  empty document releases its buffers. An edit over 1 MB is applied and not recorded for
+  undo; the user hears it.
+- The recovery screen shows the saved text and the recovered text with word counts. The HUD
+  keeps "Not saved - will retry" after a failed save until a save of the same document ends
+  well, and shows "Waiting for card" when the card cannot take the text.
+
+### Changed
+- The save logic of `app_main` makes its decisions in `main/save_coordinator.h`: pure logic
+  with host tests. The behavior is the behavior of before.
+- The storage code calls the C library file functions through `components/scribe_storage/file_io.h`.
+
 ### Fixed: the audit
 Text and state:
 - Each boot made an empty project. The device now opens the last project first.
