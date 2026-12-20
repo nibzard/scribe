@@ -5,6 +5,7 @@
 #include <esp_log.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#include <algorithm>
 #include <cerrno>
 #include <cstdio>
 #include <cstring>
@@ -307,22 +308,17 @@ bool filesAreEqual(const std::string& a, const std::string& b) {
         return false;
     }
 
-    char buf_a[4096];
-    char buf_b[4096];
-    bool equal = true;
-    while (equal) {
-        const size_t read_a = ioRead(buf_a, 1, sizeof(buf_a), fa);
-        const size_t read_b = ioRead(buf_b, 1, sizeof(buf_b), fb);
-        if (read_a != read_b || (read_a > 0 && memcmp(buf_a, buf_b, read_a) != 0)) {
-            equal = false;
-        } else if (read_a < sizeof(buf_a)) {
-            // End of both files
-            break;
-        }
+    struct stat sa, sb;
+    bool equal = ioFstat(fileno(fa), &sa) == 0 && ioFstat(fileno(fb), &sb) == 0 &&
+                 sa.st_size >= 0 && sa.st_size == sb.st_size;
+    char buf_a[512], buf_b[512];
+    for (off_t pos = 0; equal && pos < sa.st_size; pos += sizeof(buf_a)) {
+        const size_t count = std::min(sizeof(buf_a), static_cast<size_t>(sa.st_size - pos));
+        equal = ioRead(buf_a, 1, count, fa) == count &&
+                ioRead(buf_b, 1, count, fb) == count && memcmp(buf_a, buf_b, count) == 0;
     }
-
-    ioClose(fa);
-    ioClose(fb);
+    if (ioClose(fa) != 0) equal = false;
+    if (ioClose(fb) != 0) equal = false;
     return equal;
 }
 

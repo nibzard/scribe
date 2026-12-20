@@ -647,8 +647,67 @@ void test_known_gap_a_failed_snapshot_takes_the_newest_snapshot_away_when_the_ol
     TEST_ASSERT_FALSE(fileExists(inProject("snapshots/manuscript.md.~3")));
 }
 
+
+void test_verified_restore_rolls_back_failed_promotion() {
+    seed(kOldText);
+    writeFile(inProject("autosave.new"), kNewText);
+    failCall(Op::Rename, "autosave.new", 1, EIO);
+    TEST_ASSERT_NOT_EQUAL(ESP_OK, restoreVerified(kProject, kNewText));
+    TEST_ASSERT_EQUAL_STRING(kOldText.c_str(), readFile(inProject("manuscript.md")).c_str());
+    TEST_ASSERT_EQUAL_STRING(kNewText.c_str(), readFile(inProject("autosave.new")).c_str());
+    TEST_ASSERT_EQUAL(ESP_OK, restoreVerified(kProject, kNewText));
+}
+
+void test_verified_restore_rejects_repeated_request() {
+    seed(kOldText);
+    writeFile(inProject("autosave.new"), kNewText);
+    TEST_ASSERT_EQUAL(ESP_OK, restoreVerified(kProject, kNewText));
+    TEST_ASSERT_NOT_EQUAL(ESP_OK, restoreVerified(kProject, kNewText));
+    TEST_ASSERT_EQUAL_STRING(kNewText.c_str(), readFile(inProject("manuscript.md")).c_str());
+    TEST_ASSERT_EQUAL_STRING(kOldText.c_str(), readFile(inProject("snapshots/manuscript.md.before_recovery")).c_str());
+}
+
+void test_verified_restore_rejects_changed_or_unreadable_candidate() {
+    seed(kOldText);
+    writeFile(inProject("autosave.new"), kNewText);
+    std::string changed = kNewText;
+    changed[0] ^= 1;
+    TEST_ASSERT_NOT_EQUAL(ESP_OK, restoreVerified(kProject, changed));
+    shortRead("autosave.new", 1);
+    TEST_ASSERT_NOT_EQUAL(ESP_OK, restoreVerified(kProject, kNewText));
+    TEST_ASSERT_EQUAL_STRING(kOldText.c_str(), readFile(inProject("manuscript.md")).c_str());
+    TEST_ASSERT_EQUAL_STRING(kNewText.c_str(), readFile(inProject("autosave.new")).c_str());
+}
+
+void test_verified_restore_distinguishes_empty_from_oversize() {
+    seed(kOldText);
+    writeFile(inProject("autosave.new"), std::string(scribe::kMaxManuscriptBytes + 1, 'x'));
+    TEST_ASSERT_NOT_EQUAL(ESP_OK, restoreVerified(kProject, ""));
+    TEST_ASSERT_EQUAL_STRING(kOldText.c_str(), readFile(inProject("manuscript.md")).c_str());
+    TEST_ASSERT_TRUE(fileExists(inProject("autosave.new")));
+    writeFile(inProject("autosave.new"), "");
+    TEST_ASSERT_EQUAL(ESP_OK, restoreVerified(kProject, ""));
+    TEST_ASSERT_TRUE(fileExists(inProject("manuscript.md")));
+    TEST_ASSERT_TRUE(readFile(inProject("manuscript.md")).empty());
+}
+
+void test_identical_candidate_allows_the_next_save_only_after_complete_comparison() {
+    seed(kOldText);
+    writeFile(inProject("autosave.new"), kOldText);
+    shortRead("autosave.new", 1);
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_STATE, save(kNewText));
+    TEST_ASSERT_TRUE(fileExists(inProject("autosave.new")));
+    TEST_ASSERT_EQUAL(ESP_OK, save(kNewText));
+    TEST_ASSERT_EQUAL_STRING(kNewText.c_str(), readFile(inProject("manuscript.md")).c_str());
+}
+
 int main() {
     UNITY_BEGIN();
+    RUN_TEST(test_verified_restore_rolls_back_failed_promotion);
+    RUN_TEST(test_verified_restore_rejects_repeated_request);
+    RUN_TEST(test_verified_restore_rejects_changed_or_unreadable_candidate);
+    RUN_TEST(test_verified_restore_distinguishes_empty_from_oversize);
+    RUN_TEST(test_identical_candidate_allows_the_next_save_only_after_complete_comparison);
     RUN_TEST(test_save_puts_the_new_text_in_the_manuscript);
     RUN_TEST(test_save_makes_the_project_folder);
     RUN_TEST(test_save_on_a_card_in_usb_drive_mode_writes_nothing);

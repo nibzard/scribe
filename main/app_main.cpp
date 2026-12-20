@@ -12,6 +12,7 @@
  *  - kbd_host reads the USB keyboard and sends key events to g_event_queue.
  */
 
+#include <memory>
 #include "app_event.h"
 #include "app_build_info.h"
 #include "diagnostics_report.h"
@@ -145,6 +146,7 @@ struct StorageRequest {
 
     // Save: the text to write
     EditorSnapshot snapshot;
+    std::shared_ptr<const std::string> recovery_preview;
     // Save: Ctrl+S, or a save before a command. The user sees the result.
     bool user_requested = false;
     // Save: the document of the UI task at the time of the request
@@ -726,12 +728,8 @@ static void handleEvent(const Event& event) {
             }
             break;
         case EventType::STORAGE_RECOVERY_RESTORED:
-            if (event.int_param == 1) {
-                // The recovered text is the manuscript on the card and the text of the editor
-                g_ui->handleRecoveryRestored(true);
+            if (g_ui->handleRecoveryRestored(event.int_param == 1)) {
                 resetSaveState();
-            } else {
-                g_ui->handleRecoveryRestored(false);
             }
             break;
         case EventType::STORAGE_RECOVERY_DISCARDED:
@@ -1300,9 +1298,8 @@ static void storage_task(void* arg) {
                 // text takes its place. The moves run on this task, one at a time.
                 esp_err_t ret = ESP_ERR_INVALID_STATE;
                 if (storage.isMounted() && !storage.isSuspended()) {
-                    ret = keepManuscriptBeforeRestore(req->project_id);
-                    if (ret == ESP_OK) {
-                        ret = restoreRecoveredContent(req->project_id);
+                    if (req->recovery_preview) {
+                        ret = restoreVerified(req->project_id, *req->recovery_preview);
                     }
                 }
                 if (ret != ESP_OK) {
@@ -1472,7 +1469,8 @@ extern "C" void app_main(void)
     });
     // The user decided about the recovered text of a save that did not end. The moves run on
     // the storage task. The callback returns false when the request cannot start.
-    ui.setRecoveryActionCallback([](bool restore, const std::string& project_id) {
+    ui.setRecoveryActionCallback([](bool restore, const std::string& project_id,
+                                    std::shared_ptr<const std::string> preview) {
         StorageRequest* req = nullptr;
         if (!makeRequest(restore ? StorageRequestType::RestoreRecovered
                                   : StorageRequestType::DiscardRecovered,
@@ -1480,6 +1478,7 @@ extern "C" void app_main(void)
             return false;
         }
         req->project_id = project_id;
+        req->recovery_preview = std::move(preview);
         return queueStorageRequest(req);
     });
 

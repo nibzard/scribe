@@ -8,6 +8,7 @@
 #include <atomic>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <string>
 #include <vector>
 #include "key_event.h"
@@ -293,12 +294,12 @@ public:
     void checkCurrentProjectRecovery();
     // The storage task put the recovered text in the place of the manuscript, or it could
     // not. On a failure, the recovery screen stays: the candidates are still on the card.
-    void handleRecoveryRestored(bool ok);
+    bool handleRecoveryRestored(bool ok);
     // The storage task moved the recovered text to the snapshots folder, or it could not.
     void handleRecoveryDiscarded(bool ok);
     // The app puts the decision of the user in the queue of the storage task. The callback
     // returns false when the request cannot start.
-    void setRecoveryActionCallback(std::function<bool(bool restore, const std::string& project_id)> cb) {
+    void setRecoveryActionCallback(std::function<bool(bool restore, const std::string& project_id, std::shared_ptr<const std::string>)> cb) {
         recovery_action_cb_ = std::move(cb);
     }
     void setSaving(bool saving) { saving_ = saving; }
@@ -348,12 +349,10 @@ private:
     int64_t wifi_connect_request_us_ = 0;
     size_t session_start_words_ = 0;
     size_t find_index_ = 0;
-    std::string recovered_content_;
+    std::shared_ptr<const std::string> recovered_content_;
     std::string recovered_project_id_;
-    // True when `recovered_content_` is the complete text of the stopped save. An empty text
-    // is a complete text.
-    bool recovered_valid_ = false;
-    std::function<bool(bool restore, const std::string& project_id)> recovery_action_cb_;
+    bool recovery_in_flight_ = false;
+    std::function<bool(bool restore, const std::string& project_id, std::shared_ptr<const std::string>)> recovery_action_cb_;
     std::vector<EditorCore::Match> find_matches_;
 
     std::string current_project_id_;

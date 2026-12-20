@@ -103,7 +103,12 @@ esp_err_t AutosaveManager::atomicSave(const std::string& project_path,
 
     const std::string new_path = project_path + "/autosave.new";
     const std::string final_path = project_path + "/manuscript.md";
-    if (scribe::pathExists(new_path)) {
+    if (scribe::ioStat(new_path.c_str(), &st) != 0) {
+        if (errno != ENOENT) return ESP_FAIL;
+    } else if (scribe::filesAreEqual(new_path, final_path)) {
+        // An identical candidate has no pending decision.
+        if (scribe::ioUnlink(new_path.c_str()) != 0) return ESP_FAIL;
+    } else {
         // A complete text of a save that did not end is on the card, and the user did not
         // decide about it. The save must not take that text away: `checkProjectRecovery`
         // brings the recovery screen, and the next save starts after the decision.

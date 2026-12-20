@@ -73,3 +73,6 @@ esp_err_t keepManuscriptBeforeRestore(const std::string& project_id);
 // complete even when the power fails before the next save. When the move fails,
 // "autosave.new" is still there: the user can repeat the restore.
 esp_err_t restoreRecoveredContent(const std::string& project_id);
+
+// Verify the exact preview before moving either file, including on retries.
+esp_err_t restoreVerified(const std::string& project_id, const std::string& preview);

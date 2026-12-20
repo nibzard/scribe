@@ -18,7 +18,7 @@ public:
     // `saved_text` is the manuscript on the card. `recovered_text` is the text of the save
     // that did not end. The screen shows the first characters of each one with the word
     // count of the complete text.
-    void show(const std::string& saved_text, const std::string& recovered_text);
+    void show(const std::string& saved_text, const std::string* recovered_text);
     void hide();
 
     void setRecoveryCallback(RecoveryAction cb) { recovery_cb_ = cb; }

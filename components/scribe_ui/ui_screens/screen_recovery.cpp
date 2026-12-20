@@ -166,7 +166,7 @@ void ScreenRecovery::createWidgets() {
     }, LV_EVENT_CLICKED, nullptr);
 }
 
-void ScreenRecovery::show(const std::string& saved_text, const std::string& recovered_text) {
+void ScreenRecovery::show(const std::string& saved_text, const std::string* recovered_text) {
     if (screen_) {
         Theme::applyScreenStyle(screen_);
         const Theme::Colors& colors = Theme::getColors();
@@ -209,18 +209,18 @@ void ScreenRecovery::show(const std::string& saved_text, const std::string& reco
                                              : previewOf(saved_text, 160).c_str());
     }
     snprintf(title, sizeof(title), strings.get("storage.recovery_recovered_version"),
-             static_cast<unsigned>(countWords(recovered_text)));
+             static_cast<unsigned>(recovered_text ? countWords(*recovered_text) : 0));
     if (recovered_title_label_) {
-        lv_label_set_text(recovered_title_label_, title);
+        lv_label_set_text(recovered_title_label_, recovered_text ? title : strings.get("storage.read_error"));
     }
     if (recovered_preview_label_) {
         lv_label_set_text(recovered_preview_label_,
-                          recovered_text.empty() ? strings.get("storage.recovery_empty")
-                                                 : previewOf(recovered_text, 160).c_str());
+                          !recovered_text ? "" : recovered_text->empty() ? strings.get("storage.recovery_empty")
+                                                 : previewOf(*recovered_text, 160).c_str());
     }
     ESP_LOGI(TAG, "The saved text has %u words, the recovered text has %u words",
              static_cast<unsigned>(countWords(saved_text)),
-             static_cast<unsigned>(countWords(recovered_text)));
+             static_cast<unsigned>(recovered_text ? countWords(*recovered_text) : 0));
 }
 
 void ScreenRecovery::setSelectedRestore(bool restore) {

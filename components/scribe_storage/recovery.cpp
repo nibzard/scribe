@@ -4,6 +4,7 @@
 #include "file_io.h"
 #include <esp_log.h>
 #include <sys/stat.h>
+#include <algorithm>
 #include <cerrno>
 #include <cstring>
 #include <unistd.h>
@@ -16,10 +17,10 @@ std::string getManuscriptPath(const std::string& project_id) {
     return std::string(SCRIBE_PROJECTS_DIR) + "/" + project_id + "/manuscript.md";
 }
 
-// Give a file a new name. A file with the new name goes away first. FAT cannot rename a
-// file over an existing file.
+// Never unlink a destination on an uncertain stat result.
 bool moveFile(const std::string& from, const std::string& to) {
-    scribe::ioUnlink(to.c_str());
+    struct stat st;
+    if (scribe::ioStat(to.c_str(), &st) == 0 || errno != ENOENT) return false;
     if (scribe::ioRename(from.c_str(), to.c_str()) != 0) {
         ESP_LOGE(TAG, "Cannot move %s to %s: errno %d", from.c_str(), to.c_str(), errno);
         return false;
@@ -126,13 +127,13 @@ esp_err_t discardRecoveredContent(const std::string& project_id) {
     return ESP_OK;
 }
 
-esp_err_t keepManuscriptBeforeRestore(const std::string& project_id) {
+static esp_err_t preserveManuscript(const std::string& project_id, std::string& keep_path) {
     const std::string manuscript = getManuscriptPath(project_id);
-    if (!scribe::pathExists(manuscript)) {
-        return ESP_OK;
+    struct stat st;
+    if (scribe::ioStat(manuscript.c_str(), &st) != 0) {
+        return errno == ENOENT ? ESP_OK : ESP_FAIL;
     }
 
-    std::string keep_path;
     if (!makeSnapshotName(project_id, ".before_recovery", keep_path)) {
         return ESP_FAIL;
     }
@@ -142,6 +143,11 @@ esp_err_t keepManuscriptBeforeRestore(const std::string& project_id) {
     ESP_LOGI(TAG, "The manuscript of %s is in %s until the restore ends", project_id.c_str(),
              keep_path.c_str());
     return ESP_OK;
+}
+
+esp_err_t keepManuscriptBeforeRestore(const std::string& project_id) {
+    std::string keep_path;
+    return preserveManuscript(project_id, keep_path);
 }
 
 esp_err_t restoreRecoveredContent(const std::string& project_id) {
@@ -159,4 +165,33 @@ esp_err_t restoreRecoveredContent(const std::string& project_id) {
     }
     ESP_LOGI(TAG, "The recovered text of %s is the manuscript now", project_id.c_str());
     return ESP_OK;
+}
+
+esp_err_t restoreVerified(const std::string& project_id, const std::string& preview) {
+    if (preview.size() > scribe::kMaxManuscriptBytes) return ESP_ERR_INVALID_SIZE;
+    FILE* file = scribe::ioOpen(getAutosaveNewPath(project_id).c_str(), "rb");
+    if (!file) return ESP_FAIL;
+
+    // Compare in chunks so the storage task needs no second manuscript buffer.
+    struct stat st;
+    bool matches = scribe::ioFstat(fileno(file), &st) == 0 &&
+                   static_cast<size_t>(st.st_size) == preview.size();
+    char buffer[512];
+    for (size_t offset = 0; matches && offset < preview.size(); offset += sizeof(buffer)) {
+        const size_t count = std::min(sizeof(buffer), preview.size() - offset);
+        matches = scribe::ioRead(buffer, 1, count, file) == count &&
+                  memcmp(buffer, preview.data() + offset, count) == 0;
+    }
+    if (scribe::ioClose(file) != 0 || !matches) return ESP_FAIL;
+    std::string keep_path;
+    const esp_err_t kept = preserveManuscript(project_id, keep_path);
+    if (kept != ESP_OK) return kept;
+
+    const esp_err_t result = restoreRecoveredContent(project_id);
+    if (result != ESP_OK && !keep_path.empty() &&
+        !moveFile(keep_path, getManuscriptPath(project_id))) {
+        ESP_LOGE(TAG, "Restore rollback failed. Previous manuscript retained at %s", keep_path.c_str());
+        return ESP_ERR_INVALID_STATE;
+    }
+    return result;
 }
