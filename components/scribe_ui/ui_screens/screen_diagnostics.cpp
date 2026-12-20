@@ -199,9 +199,8 @@ void ScreenDiagnostics::updateSystemInfo() {
 
     // Audio + IMU status
     AudioManager& audio = AudioManager::getInstance();
-    snprintf(buf, sizeof(buf), "Audio: %s/%s",
-             audio.hasSpeaker() ? "Speaker" : "No speaker",
-             audio.hasMicrophones() ? "Mics" : "No mics");
+    snprintf(buf, sizeof(buf), "Audio: %s",
+             audio.isAvailable() ? "open (speaker, mics)" : "opens on demand");
     addInfoRow(LV_SYMBOL_VOLUME_MAX, buf);
 
     ImuManager& imu = ImuManager::getInstance();

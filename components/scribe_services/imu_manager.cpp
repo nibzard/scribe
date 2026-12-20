@@ -13,7 +13,8 @@ static const char* TAG = "SCRIBE_IMU";
 namespace {
 constexpr float kAccelScaleG = 1.0f / 8192.0f;  // +/-4g
 constexpr float kGyroScaleDps = 1.0f / 32.768f; // +/-1000 dps
-constexpr int kPollIntervalMs = 50;
+// The UI reads the orientation every 250 ms. A faster poll wakes the task without a reader.
+constexpr int kPollIntervalMs = 250;
 }  // namespace
 
 ImuManager& ImuManager::getInstance() {
