@@ -18,13 +18,17 @@ public:
     lv_obj_t* obj() const { return obj_; }
 
     // Set text content. Only the paragraphs that changed get a new word wrap.
-    void setText(const std::string& text);
+    void setText(const std::string& text, const TextChange* change = nullptr);
 
     // Text content
     std::string getText() const { return text_; }
 
     // Cursor position (byte offset)
     void setCursor(size_t pos);
+    bool cursorInLowerHalf() const {
+        return static_cast<int>(layout_.posToRow(cursor_pos_)) * line_height_ - scroll_y_ >
+               viewport_height_ / 2;
+    }
     size_t getCursor() const { return cursor_pos_; }
 
     // Selection (byte offsets)

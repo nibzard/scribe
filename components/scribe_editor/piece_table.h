@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -17,8 +18,15 @@
 // read of a file takes the text once more; and a switch of the project holds the old
 // document and the new one for a moment. That is six times the text and 1.5 MB at the most:
 // 25.5 MB for a document at the limit. The rest is for LVGL, the Wi-Fi and the tasks. The
-// device measurements of the plan confirm the number.
+// device measurements must also account for the wrapped rows of the display.
 constexpr size_t kMaxDocumentBytes = 4 * 1024 * 1024;
+// A 4 MiB file of newlines alone would require more than 48 MiB for
+// VisualRow records on the Tab5. Limit hard lines before wrapping.
+constexpr size_t kMaxDocumentLines = 128 * 1024;
+inline bool fitsDocument(const std::string& text) {
+    return text.size() <= kMaxDocumentBytes &&
+           static_cast<size_t>(std::count(text.begin(), text.end(), '\n')) < kMaxDocumentLines;
+}
 
 // Piece table editor for efficient edits and snapshots
 // Based on the piece table data structure used in VS Code, AbiWord, etc.

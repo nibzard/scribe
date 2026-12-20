@@ -1,6 +1,10 @@
 #include "line_layout.h"
 #include "utf8.h"
 
+#ifdef ESP_PLATFORM
+#include <freertos/FreeRTOS.h>
+#include <freertos/task.h>
+#endif
 #include <algorithm>
 #include <cstring>
 
@@ -54,6 +58,9 @@ int32_t LineLayout::charWidth(const char* text, size_t pos, size_t length) const
 void LineLayout::wrapRange(const std::string& text, size_t start, size_t end,
                            std::vector<VisualRow>& out) const {
     const char* data = text.data();
+#ifdef ESP_PLATFORM
+    size_t next_pause = start + 65536;
+#endif
     size_t para = start;
     bool more = true;
     while (more) {
@@ -67,6 +74,12 @@ void LineLayout::wrapRange(const std::string& text, size_t start, size_t end,
 
         size_t pos = para;
         do {
+#ifdef ESP_PLATFORM
+            if (pos >= next_pause) {
+                vTaskDelay(1);
+                next_pause = pos + 65536;
+            }
+#endif
             // Wrap the row that starts at `pos`.
             size_t shown_end = content_end;
             size_t next_start = para_end;
@@ -78,8 +91,9 @@ void LineLayout::wrapRange(const std::string& text, size_t start, size_t end,
             size_t row_break = utf8::npos;  // Start of the first whitespace after a word on this row
             bool overflow = false;
             while (i < content_end) {
-                const size_t len = utf8::charLengthAt(text, i);
-                const uint32_t cp = utf8::decodeAt(text, i);
+                const auto first = static_cast<unsigned char>(data[i]);
+                const size_t len = first < 128 ? 1 : utf8::charLengthAt(text, i);
+                const uint32_t cp = first < 128 ? first : utf8::decodeAt(text, i);
                 const int32_t w = charWidth(data, i, len);
                 if (i > pos && x + w > wrap_width_) {
                     // The character does not fit on this row.
@@ -156,6 +170,27 @@ void LineLayout::update(const std::string& old_text, const std::string& new_text
         rows_text_length_ = new_len;
         return;
     }
+    updateRange(old_text, new_text, prefix, suffix);
+}
+
+void LineLayout::applyEdit(std::string& mirror, const std::string& text, const TextChange& edit) {
+    if (edit.position > mirror.size() || edit.removed > mirror.size() - edit.position ||
+        edit.position > text.size() || edit.inserted > text.size() - edit.position ||
+        mirror.size() - edit.removed != text.size() - edit.inserted ||
+        dirty_ || rows_text_length_ != mirror.size() || mirror.empty() || text.empty()) {
+        rebuild(text);
+        mirror = text;
+        return;
+    }
+    const size_t suffix = text.size() - edit.position - edit.inserted;
+    updateRange(mirror, text, edit.position, suffix);
+    mirror.replace(edit.position, edit.removed, text, edit.position, edit.inserted);
+}
+
+void LineLayout::updateRange(const std::string& old_text, const std::string& new_text,
+                             size_t prefix, size_t suffix) {
+    const size_t old_len = old_text.size();
+    const size_t new_len = new_text.size();
     const size_t t_old = old_len - suffix;  // First byte of the unchanged end, in the old text
     const size_t t_new = new_len - suffix;
 
@@ -192,6 +227,10 @@ void LineLayout::update(const std::string& old_text, const std::string& new_text
     wrapRange(new_text, a_pos, b_new, changed);
 
     const ptrdiff_t delta = static_cast<ptrdiff_t>(new_len) - static_cast<ptrdiff_t>(old_len);
+    if (delta == 0 && last - first == changed.size()) {
+        std::copy(changed.begin(), changed.end(), rows_.begin() + first);
+        return;
+    }
     if (first != last) {
         rows_.erase(rows_.begin() + static_cast<ptrdiff_t>(first),
                     rows_.begin() + static_cast<ptrdiff_t>(last));
@@ -199,7 +238,7 @@ void LineLayout::update(const std::string& old_text, const std::string& new_text
     rows_.insert(rows_.begin() + static_cast<ptrdiff_t>(first), changed.begin(), changed.end());
 
     // The rows after the change show the same text at a new offset.
-    for (size_t i = first + changed.size(); i < rows_.size(); i++) {
+    for (size_t i = first + changed.size(); delta != 0 && i < rows_.size(); i++) {
         rows_[i].start = static_cast<size_t>(static_cast<ptrdiff_t>(rows_[i].start) + delta);
         rows_[i].next = static_cast<size_t>(static_cast<ptrdiff_t>(rows_[i].next) + delta);
     }

@@ -12,7 +12,6 @@ idf_component_register(SRCS
     "theme/theme.cpp"
     "widgets/text_view.cpp"
     "widgets/toast.cpp"
-    "widgets/hud_overlay.cpp"
     "ui_screens/screen_editor.cpp"
     "ui_screens/screen_projects.cpp"
     "ui_screens/screen_menu.cpp"

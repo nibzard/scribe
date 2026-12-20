@@ -463,6 +463,9 @@ void test_update_equals_full_wrap_after_random_edits(void) {
                        "\n"
                        "Last";
     layout.rebuild(text);
+    LineLayout fast = makeLayout(130);
+    std::string mirror = text;
+    fast.rebuild(mirror);
 
     uint32_t seed = 20261219;
     auto next = [&seed]() {
@@ -475,26 +478,34 @@ void test_update_equals_full_wrap_after_random_edits(void) {
     };
 
     for (int i = 0; i < 3000; i++) {
+        TextChange change{};
         const std::string old = text;
         const uint32_t op = next() % 10;
         if (op < 7 || text.empty()) {
             const size_t pos = next() % (text.size() + 1);
+            change.position = pos;
             text.insert(pos, pieces[next() % 10]);
         } else if (op < 9) {
             const size_t pos = next() % text.size();
             const size_t len = std::min<size_t>(1 + next() % 12, text.size() - pos);
+            change = {pos, len, 0};
             text.erase(pos, len);
         } else {
             const size_t pos = next() % (text.size() + 1);
             const size_t len = std::min<size_t>(next() % 30, text.size() - pos);
+            change = {pos, len, 0};
             text.replace(pos, len, pieces[next() % 10]);
         }
+        change.inserted = text.size() - (old.size() - change.removed);
+        fast.applyEdit(mirror, text, change);
+        TEST_ASSERT_TRUE(mirror == text);
         layout.update(old, text);
 
         if (i % 25 == 0) {
             LineLayout full = makeLayout(130);
             full.rebuild(text);
             TEST_ASSERT_TRUE(sameRows(layout, full));
+            TEST_ASSERT_TRUE(sameRows(fast, full));
             TEST_ASSERT_EQUAL(text.size(), layout.rows().back().next);
         }
     }

@@ -77,6 +77,9 @@ void text_view_draw_cb(lv_event_t* e) {
     lv_draw_label_dsc_t label_dsc;
     lv_draw_label_dsc_init(&label_dsc);
     label_dsc.base.layer = layer;
+    // EXPAND measures a NUL-terminated string before using text_length.
+    // Ask LVGL to own exactly this segment, never the rest of the draft.
+    label_dsc.text_local = 1;
     label_dsc.font = tv->font_;
     label_dsc.color = colors.text;
     label_dsc.flag = LV_TEXT_FLAG_EXPAND;  // The rows are complete. LVGL does not wrap them again.
@@ -189,9 +192,13 @@ TextView::~TextView() {
     }
 }
 
-void TextView::setText(const std::string& text) {
-    layout_.update(text_, text);
-    text_ = text;
+void TextView::setText(const std::string& text, const TextChange* change) {
+    if (change) {
+        layout_.applyEdit(text_, text, *change);
+    } else {
+        layout_.update(text_, text);
+        text_ = text;
+    }
 
     // The cursor and the selection cannot be past the end of the text.
     const size_t length = text_.size();

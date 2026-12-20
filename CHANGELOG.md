@@ -108,8 +108,12 @@ the accented letters in the editor and in the screens.
 - The snapshot copy comes before the rotation of the snapshots: a copy that fails costs
   no snapshot, and the complete copy of a save that stopped takes its place at the next
   save. `copyFile` never removes a destination that exists. A project that the device
-  could not complete leaves no folder. No `test_known_gap_` test remains: every defect the
-  harness found is fixed and asserted.
+  could not complete cleans up only its own files. Duplicate IDs and case aliases
+  are blocked across restarts. A directory collision retries with a new ID.
+- The editor limits hard lines to 131,072 alongside the 4 MiB byte limit. Large
+  transfers yield to the scheduler. LVGL receives only the visible row segment.
+- Save warnings remain available when the HUD is hidden. AI context is explicit
+  and bounded. Enter no longer includes a second copy of the full manuscript.
 
 ### Changed
 - The save logic of `app_main` makes its decisions in `main/save_coordinator.h`: pure logic

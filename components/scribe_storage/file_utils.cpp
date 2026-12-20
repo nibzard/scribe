@@ -48,7 +48,9 @@ esp_err_t readWholeFile(const std::string& path, std::string& out, size_t max_by
     }
 
     out.resize(size);
-    const size_t read = (size > 0) ? ioRead(&out[0], 1, size, f) : 0;
+    const size_t read = TransferBudget{}.transfer(size, [&](size_t offset, size_t count) {
+        return ioRead(out.data() + offset, 1, count, f);
+    });
     ioClose(f);
 
     if (read != size) {
@@ -118,7 +120,7 @@ esp_err_t writeFileAtomically(const std::string& path, const char* data, size_t 
     }
 
     esp_err_t ret = ESP_OK;
-    if (length > 0 && ioWrite(data, 1, length, f) != length) {
+    if (length > 0 && TransferBudget{}.write(f, data, length) != length) {
         ESP_LOGE(TAG, "Cannot write %u bytes to %s: errno %d", static_cast<unsigned>(length),
                  tmp_path.c_str(), errno);
         ret = ESP_FAIL;
@@ -161,7 +163,7 @@ esp_err_t writeNewFile(const std::string& path, const char* data, size_t length)
     }
 
     esp_err_t ret = ESP_OK;
-    if (length > 0 && ioWrite(data, 1, length, f) != length) {
+    if (length > 0 && TransferBudget{}.write(f, data, length) != length) {
         ret = ESP_FAIL;
     }
     if (ret == ESP_OK && ioFlush(f) != 0) {
@@ -281,7 +283,6 @@ esp_err_t copyFile(const std::string& from, const std::string& to) {
         return ESP_ERR_INVALID_STATE;
     }
 
-
     const std::string tmp_path = to + ".tmp";
     FILE* src = ioOpen(from.c_str(), "rb");
     if (!src) {
@@ -293,21 +294,22 @@ esp_err_t copyFile(const std::string& from, const std::string& to) {
         return ESP_FAIL;
     }
 
+    struct stat st;
     char buffer[4096];
-    esp_err_t ret = ESP_OK;
-    while (true) {
-        const size_t read = ioRead(buffer, 1, sizeof(buffer), src);
-        if (read > 0 && ioWrite(buffer, 1, read, dst) != read) {
-            ESP_LOGE(TAG, "Cannot write %s: errno %d", tmp_path.c_str(), errno);
-            ret = ESP_FAIL;
-            break;
-        }
-        if (read < sizeof(buffer)) {
-            if (ferror(src)) {
-                ret = ESP_FAIL;
+    esp_err_t ret = ESP_FAIL;
+    if (ioFstat(fileno(src), &st) == 0 && st.st_size >= 0) {
+        const size_t size = static_cast<size_t>(st.st_size);
+        const size_t copied = TransferBudget{}.transfer(size, [&](size_t, size_t count) {
+            size_t done = 0;
+            while (done < count) {
+                const size_t bytes = std::min(sizeof(buffer), count - done);
+                if (ioRead(buffer, 1, bytes, src) != bytes ||
+                    ioWrite(buffer, 1, bytes, dst) != bytes) break;
+                done += bytes;
             }
-            break;
-        }
+            return done;
+        });
+        if (copied == size) ret = ESP_OK;
     }
 
     if (ret == ESP_OK && ioFlush(dst) != 0) {

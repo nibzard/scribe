@@ -15,6 +15,7 @@
 #include "settings_store.h"
 #include "editor_core.h"
 #include "../scribe_services/ai_assist.h"
+#include "../scribe_services/ai_context.h"
 #include "../scribe_services/github_backup.h"
 #include "../scribe_services/wifi_manager.h"
 #include "../scribe_services/wifi_policy.h"
@@ -173,7 +174,7 @@ public:
 
     // The app does the export on the storage task. The callback returns false when it
     // cannot start the export. The result comes with `handleExportResult`.
-    using ExportRequestCallback = std::function<bool(const std::string& project_path,
+    using ExportRequestCallback = std::function<bool(const std::string& project_id,
                                                      const std::string& content,
                                                      const std::string& extension)>;
     void setExportRequestCallback(ExportRequestCallback cb) { export_request_cb_ = std::move(cb); }
@@ -283,7 +284,7 @@ public:
     // Applies the policy of the WiFi: starts or stops the WiFi for a request, the schedule,
     // or the end of the work. The periodic work of the UI task calls it.
     void tickWiFiPolicy();
-    void setRecoveredContent(const std::string& project_id, const std::string& content, bool valid);
+    void setRecoveredContent(const std::string& project_id, std::string content, bool valid);
     // True while a complete text of a save that did not end waits for the decision of the
     // user. A save does not start then.
     bool isRecoveryPending() const { return !recovered_project_id_.empty(); }
@@ -506,7 +507,10 @@ private:
     void showAIPrompt();
     void hideAIPrompt();
     void submitAIPrompt();
-    void startAIPromptRequest(const std::string& prompt);
+    ai_context::Scope ai_scope_ = ai_context::Scope::Prompt;
+    void changeAIScope(bool first);
+    void startAIPromptRequest(const std::string& input);
+    void invalidateAISuggestion();
     // Put an event of an AI request in the queue of the UI task. Any task can call the
     // function. It deletes the event when the request is not valid anymore.
     void enqueueAIEvent(uint32_t request_id, AIEvent* event);

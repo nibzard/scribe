@@ -4,6 +4,7 @@
 #include <unity.h>
 #include "esp_log.h"
 #include "fat_card.h"
+#include "esp_random.h"
 #include "file_utils.h"
 #include "project_library.h"
 #include "session_state.h"
@@ -805,19 +806,80 @@ void test_a_scan_skips_folders_that_are_not_projects() {
     TEST_ASSERT_TRUE(logged('W', "not a project of the device"));
 }
 
-// Two entries for one id: the first one is the project.
-void test_duplicate_ids_keep_the_first_entry() {
-    writeFile(kLibrary,
-              "{\"version\": 1, \"projects\": ["
-              "{\"id\": \"p_a\", \"name\": \"First\"},"
-              "{\"id\": \"p_a\", \"name\": \"Second\"}]}");
-    ProjectLibrary& library = ProjectLibrary::getInstance();
+void test_duplicate_ids_stay_blocked_after_library_rewrite() {
+    writeFile(kLibrary, R"({"projects":[{"id":"p_a","name":"First"},{"id":"p_a","name":"Second"}]})");
+    writeFile("Projects/p_a/manuscript.md", "original");
+    auto& library = ProjectLibrary::getInstance();
+    for (int pass = 0; pass < 2; ++pass) {
+        library.reset();
+        TEST_ASSERT_EQUAL(ESP_OK, library.load());
+        TEST_ASSERT_EQUAL(2, library.getProjects().size());
+        TEST_ASSERT_FALSE(library.canAccessProject("p_a"));
+        for (const auto& entry : library.getProjects()) {
+            TEST_ASSERT_FALSE(library.projectFolderExists(entry));
+            TEST_ASSERT_EQUAL(ESP_ERR_INVALID_STATE, library.updateProject(entry));
+        }
+        TEST_ASSERT_EQUAL(ESP_ERR_INVALID_STATE, library.archiveProject("p_a"));
+        TEST_ASSERT_EQUAL(ESP_ERR_INVALID_STATE, library.updateProjectSavedState("p_a", 1, ""));
+        TEST_ASSERT_EQUAL(ESP_ERR_INVALID_STATE, library.touchProjectOpened("p_a", ""));
+        TEST_ASSERT_EQUAL(ESP_ERR_INVALID_STATE, library.updateProjectWordCount("p_a", 7));
+        TEST_ASSERT_EQUAL(ESP_OK, library.save());
+        TEST_ASSERT_EQUAL_STRING("original", readFile("Projects/p_a/manuscript.md").c_str());
+    }
+}
+
+void test_case_aliases_are_ambiguous_on_fat() {
+    writeFile(kLibrary, R"({"projects":[{"id":"p_a","name":"A"},{"id":"P_A","name":"B"}]})");
+    auto& library = ProjectLibrary::getInstance();
     TEST_ASSERT_EQUAL(ESP_OK, library.load());
-    TEST_ASSERT_EQUAL(1, projectIds().size());
-    ProjectInfo info;
-    TEST_ASSERT_TRUE(library.getProjectById("p_a", info));
-    TEST_ASSERT_EQUAL_STRING("First", info.name.c_str());
-    TEST_ASSERT_TRUE(logged('W', "second entry"));
+    for (const auto& entry : library.getProjects()) TEST_ASSERT_FALSE(hasUsableFolder(entry));
+}
+
+void test_create_never_claims_an_unlisted_folder() {
+    auto& library = ProjectLibrary::getInstance();
+    TEST_ASSERT_EQUAL(ESP_OK, library.load());
+    resetRandom();
+    char path[80];
+    snprintf(path, sizeof(path), "Projects/p_%08x/", static_cast<unsigned>(esp_random()));
+    const std::string folder(path);
+    writeFile(folder + "manuscript.md", "original");
+    writeFile(folder + "autosave.new", "recovered");
+    resetRandom();
+    failCall(Op::Open, "project.json.tmp", 1, EIO);
+    std::string id;
+    TEST_ASSERT_NOT_EQUAL(ESP_OK, library.createProject("New", id));
+    TEST_ASSERT_TRUE(fileExists(folder + "manuscript.md"));
+    TEST_ASSERT_EQUAL_STRING("original", readFile(folder + "manuscript.md").c_str());
+    TEST_ASSERT_EQUAL_STRING("recovered", readFile(folder + "autosave.new").c_str());
+    resetRandom();
+    TEST_ASSERT_EQUAL(ESP_OK, library.createProject("Retry", id));
+    TEST_ASSERT_EQUAL_STRING("original", readFile(folder + "manuscript.md").c_str());
+}
+
+void test_create_rolls_back_snapshot_directory_failure() {
+    auto& library = ProjectLibrary::getInstance();
+    TEST_ASSERT_EQUAL(ESP_OK, library.load());
+    failCall(Op::Mkdir, "snapshots", 1, EIO);
+    std::string id;
+    TEST_ASSERT_EQUAL(ESP_FAIL, library.createProject("New", id));
+    TEST_ASSERT_TRUE(listDir("Projects").empty());
+}
+
+void test_create_rolls_back_library_failure_without_losing_pending_edits() {
+    auto& library = ProjectLibrary::getInstance();
+    TEST_ASSERT_EQUAL(ESP_OK, library.load());
+    std::string original, id;
+    TEST_ASSERT_EQUAL(ESP_OK, library.createProject("First", original));
+    TEST_ASSERT_EQUAL(ESP_OK, library.updateProjectWordCount(original, 42));
+    failCall(Op::Open, "library.json.tmp", 1, EIO);
+    TEST_ASSERT_EQUAL(ESP_FAIL, library.createProject("Second", id));
+    TEST_ASSERT_EQUAL(1, listDir("Projects").size());
+    TEST_ASSERT_EQUAL_STRING(original.c_str(), library.getLastOpenedProjectId().c_str());
+    TEST_ASSERT_EQUAL(ESP_OK, library.flush());
+    library.reset();
+    TEST_ASSERT_EQUAL(ESP_OK, library.load());
+    TEST_ASSERT_EQUAL(1, library.getProjects().size());
+    TEST_ASSERT_EQUAL(42, library.getProjects().front().total_words);
 }
 
 void test_update_project_saved_state_writes_the_time_and_the_words() {
@@ -900,7 +962,11 @@ int main() {
     RUN_TEST(test_an_update_with_a_conflicting_path_is_marked);
     RUN_TEST(test_an_id_with_other_characters_opens_no_folder);
     RUN_TEST(test_a_scan_skips_folders_that_are_not_projects);
-    RUN_TEST(test_duplicate_ids_keep_the_first_entry);
+    RUN_TEST(test_duplicate_ids_stay_blocked_after_library_rewrite);
+    RUN_TEST(test_case_aliases_are_ambiguous_on_fat);
+    RUN_TEST(test_create_never_claims_an_unlisted_folder);
+    RUN_TEST(test_create_rolls_back_snapshot_directory_failure);
+    RUN_TEST(test_create_rolls_back_library_failure_without_losing_pending_edits);
     RUN_TEST(test_update_project_saved_state_writes_the_time_and_the_words);
     RUN_TEST(test_library_keeps_the_dirty_state_when_the_write_fails);
     return UNITY_END();

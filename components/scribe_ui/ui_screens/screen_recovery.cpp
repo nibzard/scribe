@@ -117,7 +117,7 @@ void ScreenRecovery::createWidgets() {
     // Buttons
     restore_btn_ = lv_button_create(screen_);
     lv_obj_set_size(restore_btn_, Theme::scalePx(140), Theme::scalePx(50));
-    lv_obj_align(restore_btn_, LV_ALIGN_CENTER, -Theme::scalePx(75), Theme::scalePx(70));
+    lv_obj_align(restore_btn_, LV_ALIGN_BOTTOM_MID, -Theme::scalePx(75), -Theme::scalePx(12));
     lv_obj_set_style_bg_color(restore_btn_, colors.selection, LV_PART_MAIN | LV_STATE_CHECKED);
     lv_obj_set_style_bg_opa(restore_btn_, LV_OPA_COVER, LV_PART_MAIN | LV_STATE_CHECKED);
     lv_obj_set_style_text_color(restore_btn_, colors.text, LV_PART_MAIN | LV_STATE_CHECKED);
@@ -142,7 +142,7 @@ void ScreenRecovery::createWidgets() {
 
     keep_btn_ = lv_button_create(screen_);
     lv_obj_set_size(keep_btn_, Theme::scalePx(140), Theme::scalePx(50));
-    lv_obj_align(keep_btn_, LV_ALIGN_CENTER, Theme::scalePx(75), Theme::scalePx(70));
+    lv_obj_align(keep_btn_, LV_ALIGN_BOTTOM_MID, Theme::scalePx(75), -Theme::scalePx(12));
     lv_obj_set_style_bg_color(keep_btn_, colors.selection, LV_PART_MAIN | LV_STATE_CHECKED);
     lv_obj_set_style_bg_opa(keep_btn_, LV_OPA_COVER, LV_PART_MAIN | LV_STATE_CHECKED);
     lv_obj_set_style_text_color(keep_btn_, colors.text, LV_PART_MAIN | LV_STATE_CHECKED);
@@ -166,7 +166,8 @@ void ScreenRecovery::createWidgets() {
     }, LV_EVENT_CLICKED, nullptr);
 }
 
-void ScreenRecovery::show(const std::string& saved_text, const std::string* recovered_text) {
+void ScreenRecovery::show(const std::string& project, const std::string& saved_text,
+                          const std::string* recovered_text, bool can_restore) {
     if (screen_) {
         Theme::applyScreenStyle(screen_);
         const Theme::Colors& colors = Theme::getColors();
@@ -197,6 +198,10 @@ void ScreenRecovery::show(const std::string& saved_text, const std::string* reco
     }
 
     const Strings& strings = Strings::getInstance();
+    lv_label_set_text(title_label_, project.empty() ? strings.get("storage.recovery_title") : project.c_str());
+    lv_label_set_text(message_label_, strings.get("storage.recovery_body"));
+    if (recovered_text && can_restore) lv_obj_clear_state(restore_btn_, LV_STATE_DISABLED);
+    else lv_obj_add_state(restore_btn_, LV_STATE_DISABLED);
     char title[96];
     snprintf(title, sizeof(title), strings.get("storage.recovery_saved_version"),
              static_cast<unsigned>(countWords(saved_text)));
@@ -218,9 +223,7 @@ void ScreenRecovery::show(const std::string& saved_text, const std::string* reco
                           !recovered_text ? "" : recovered_text->empty() ? strings.get("storage.recovery_empty")
                                                  : previewOf(*recovered_text, 160).c_str());
     }
-    ESP_LOGI(TAG, "The saved text has %u words, the recovered text has %u words",
-             static_cast<unsigned>(countWords(saved_text)),
-             static_cast<unsigned>(recovered_text ? countWords(*recovered_text) : 0));
+
 }
 
 void ScreenRecovery::setSelectedRestore(bool restore) {

@@ -6,6 +6,14 @@
 #include <string>
 #include <vector>
 
+// Byte span of one revision. The view falls back to a comparison after
+// loading a different document or missing one or more revisions.
+struct TextChange {
+    size_t position;
+    size_t removed;
+    size_t inserted;
+};
+
 // One row of text on the screen. The offsets are byte offsets into the document.
 struct VisualRow {
     size_t start = 0;   // First byte of the row
@@ -33,6 +41,9 @@ public:
     // Applies the text change from `old_text` to `new_text`.
     // `old_text` must be the text of the last update() or rebuild() call.
     void update(const std::string& old_text, const std::string& new_text);
+
+    // Update a mirror whose previous revision matches the supplied change.
+    void applyEdit(std::string& mirror, const std::string& text, const TextChange& edit);
 
     // Wraps the full text.
     void rebuild(const std::string& text);
@@ -71,6 +82,8 @@ private:
 
     // Wraps the complete paragraphs in the byte range [start, end) of `text`.
     void wrapRange(const std::string& text, size_t start, size_t end, std::vector<VisualRow>& out) const;
+    void updateRange(const std::string& old_text, const std::string& new_text,
+                     size_t prefix, size_t suffix);
     int32_t charWidth(const char* text, size_t pos, size_t length) const;
 };
 

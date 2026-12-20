@@ -132,5 +132,8 @@ private:
     std::string api_key_;
 
     // The request that runs, or nullptr
+    // Protect the lifetime between taking a request out of the slot and
+    // marking it cancelled. The worker may finish at the same time.
+    std::mutex request_mutex_;
     std::atomic<RequestData*> active_{nullptr};
 };

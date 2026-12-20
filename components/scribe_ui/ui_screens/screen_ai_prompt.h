@@ -2,6 +2,7 @@
 
 #include <lvgl.h>
 #include <string>
+#include <functional>
 
 // AI prompt dialog - centered popup with a single input field
 class ScreenAIPrompt {
@@ -12,6 +13,8 @@ public:
     void init();
     void show();
     void hide();
+    void setScopeLabel(const std::string& caption);
+    std::function<void()> cycle_scope;
 
     bool isVisible() const { return visible_; }
 
@@ -24,6 +27,7 @@ private:
     lv_obj_t* dialog_ = nullptr;
     lv_obj_t* title_label_ = nullptr;
     lv_obj_t* prompt_input_ = nullptr;
+    lv_obj_t* scope_label_ = nullptr;
     lv_obj_t* hint_label_ = nullptr;
     bool visible_ = false;
 

@@ -5,6 +5,7 @@
 #include "esp_log.h"
 #include "fat_card.h"
 #include "file_io.h"
+#include "../components/scribe_export/export_sd.h"
 #include "file_utils.h"
 #include "piece_table.h"
 
@@ -474,6 +475,9 @@ void test_copy_file_needs_the_source_and_reports_a_short_write() {
     TEST_ASSERT_EQUAL(ESP_ERR_NOT_FOUND, scribe::copyFile(path("none.txt"), path("dst.txt")));
 
     writeFile(kDir + "/src.txt", "0123456789");
+    shortRead("src.txt", 3);
+    TEST_ASSERT_EQUAL(ESP_FAIL, scribe::copyFile(path("src.txt"), path("dst.txt")));
+    TEST_ASSERT_FALSE(fileExists(kDir + "/dst.txt"));
     shortWrite("dst.txt.tmp", 4);
     TEST_ASSERT_EQUAL(ESP_FAIL, scribe::copyFile(path("src.txt"), path("dst.txt")));
     TEST_ASSERT_FALSE(fileExists(kDir + "/dst.txt"));
@@ -529,8 +533,45 @@ void test_snapshot_text_of_an_empty_table_is_empty() {
     TEST_ASSERT_TRUE(scribe::snapshotText(snapshot).empty());
 }
 
+void test_large_transfer_stops_on_a_later_chunk_failure() {
+    const std::string text(300 * 1024, 'x');
+    writeFile(kDir + "/large", "original");
+    failCall(Op::Write, "large.tmp", 2, EIO);
+    TEST_ASSERT_EQUAL(ESP_FAIL, scribe::writeFileAtomically(path("large"), text));
+    TEST_ASSERT_EQUAL_STRING("original", readFile(kDir + "/large").c_str());
+    TEST_ASSERT_EQUAL(ESP_OK, scribe::writeFileAtomically(path("large"), text));
+    std::string result;
+    failCall(Op::Read, "large", 2, EIO);
+    TEST_ASSERT_EQUAL(ESP_FAIL, scribe::readWholeFile(path("large"), result, text.size()));
+    TEST_ASSERT_TRUE(result.empty());
+    TEST_ASSERT_EQUAL(ESP_OK, scribe::readWholeFile(path("large"), result, text.size()));
+    TEST_ASSERT_TRUE(text == result);
+}
+
+void test_export_preserves_multilingual_markdown_and_previous_copies() {
+    const std::string text = "# Knjiga\r\nčaj 世界 🙂\n";
+    TEST_ASSERT_EQUAL(ESP_OK, exportToSD("Projects/p_a/", text, ".md"));
+    TEST_ASSERT_EQUAL(ESP_OK, exportToSD("Projects/p_a/", "", ".md"));
+    TEST_ASSERT_EQUAL(ESP_OK, exportToSD("Projects/p_a/", text, ".txt"));
+    TEST_ASSERT_EQUAL(3, files().size());
+    bool markdown = false, plain = false, empty = false;
+    for (const auto& file : files()) {
+        const auto bytes = readFile(kDir + "/" + file);
+        if (file.substr(file.size() - 3) == ".md") {
+            if (bytes.empty()) empty = true;
+            else markdown = bytes == text;
+        } else if (file.substr(file.size() - 4) == ".txt") plain = bytes == text;
+    }
+    TEST_ASSERT_TRUE(markdown && plain && empty);
+    shortWrite(".tmp", 2);
+    TEST_ASSERT_NOT_EQUAL(ESP_OK, exportToSD("Projects/p_a/", text, ".md"));
+    TEST_ASSERT_EQUAL(3, files().size());
+}
+
 int main() {
     UNITY_BEGIN();
+    RUN_TEST(test_export_preserves_multilingual_markdown_and_previous_copies);
+    RUN_TEST(test_large_transfer_stops_on_a_later_chunk_failure);
     RUN_TEST(test_write_file_atomically_creates_a_file);
     RUN_TEST(test_write_file_atomically_replaces_a_file);
     RUN_TEST(test_write_file_keeps_the_old_file_when_the_open_fails);

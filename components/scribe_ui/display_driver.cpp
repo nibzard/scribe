@@ -38,23 +38,8 @@ static struct {
     .flush_sem = nullptr
 };
 
-// LVGL flush callback
-extern "C" void lvgl_flush_cb(lv_display_t* display, const lv_area_t* area, uint8_t* px_map) {
-    ESP_LOGD(TAG, "Flush request: area (%d,%d) to (%d,%d)",
-             area->x1, area->y1, area->x2, area->y2);
-
-    // TODO: Implement hardware-specific flush
-    // For MIPI-DSI: Send data to display controller
-    // For SPI: Send data via SPI interface
-    // For RGB: Copy to framebuffer
-
-    // Example for hardware implementation:
-    // 1. Calculate offset in framebuffer
-    // 2. Convert color format if needed (LVGL -> native)
-    // 3. Send to display hardware
-
-    // For now, just notify LVGL that we're done
-    // This makes the UI work on simulators/emulators
+// The fallback keeps the LVGL event loop alive without a physical panel.
+void DisplayDriver::flushCallback(lv_display_t* display, const lv_area_t*, uint8_t*) {
     lv_display_flush_ready(display);
 }
 
@@ -122,7 +107,7 @@ esp_err_t DisplayDriver::init(const DisplayConfig& config) {
     }
 
     // Set flush callback
-    lv_display_set_flush_cb(state.display, lvgl_flush_cb);
+    lv_display_set_flush_cb(state.display, flushCallback);
 
     // Set draw buffers
     lv_display_set_draw_buffers(state.display, state.dbuf1, state.double_buffer ? state.dbuf2 : nullptr);
@@ -130,7 +115,7 @@ esp_err_t DisplayDriver::init(const DisplayConfig& config) {
     // Set default color format
     lv_display_set_color_format(state.display, LV_COLOR_FORMAT_RGB565);
 
-    ESP_LOGI(TAG, "Display driver initialized successfully");
+    ESP_LOGW(TAG, "Headless fallback. Panel flush, rotation, backlight and power controls unavailable.");
     ESP_LOGI(TAG, "  Resolution: %dx%d", hor_res, ver_res);
     ESP_LOGI(TAG, "  Buffering: %s", state.double_buffer ? "double" : "single");
 
@@ -148,32 +133,7 @@ esp_err_t DisplayDriver::setRotation(int rotation_degrees) {
         return ESP_ERR_INVALID_ARG;
     }
 
-    rotation_degrees = rotation_degrees % 360;
-
-    ESP_LOGI(TAG, "Setting rotation to %d degrees", rotation_degrees);
-
-    // Swap dimensions if rotating 90 or 270
-    if ((rotation_degrees == 90 || rotation_degrees == 270) !=
-        (state.rotation == 90 || state.rotation == 270)) {
-        std::swap(state.width, state.height);
-    }
-
-    state.rotation = rotation_degrees;
-
-    // Update LVGL display size
-    int hor_res = state.width;
-    int ver_res = state.height;
-
-    if (rotation_degrees == 90 || rotation_degrees == 270) {
-        std::swap(hor_res, ver_res);
-    }
-
-    lv_display_set_resolution(state.display, hor_res, ver_res);
-
-    // TODO: Send rotation command to hardware
-    // Example: mipi_dsi_set_rotation(hw_handle, rotation_degrees);
-
-    return ESP_OK;
+    return ESP_ERR_NOT_SUPPORTED;
 }
 
 void DisplayDriver::getDimensions(int* width, int* height) {
@@ -186,29 +146,11 @@ esp_err_t DisplayDriver::setBacklight(int percent) {
         return ESP_ERR_INVALID_ARG;
     }
 
-    ESP_LOGD(TAG, "Setting backlight to %d%%", percent);
-
-    // TODO: Implement hardware backlight control
-    // Example for PWM backlight:
-    //     ledc_set_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_0, percent * 8191 / 100);
-    //     ledc_update_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_0);
-
-    // Example for GPIO backlight (on/off only):
-    //     gpio_set_level(BACKLIGHT_GPIO, percent > 0 ? 1 : 0);
-
-    return ESP_OK;
+    return ESP_ERR_NOT_SUPPORTED;
 }
 
-esp_err_t DisplayDriver::displayOn(bool on) {
-    ESP_LOGI(TAG, "Turning display %s", on ? "on" : "off");
-
-    // TODO: Implement hardware display power control
-    // Example:
-    //     gpio_set_level(DISPLAY_PWR_GPIO, on ? 1 : 0);
-    //     vTaskDelay(pdMS_TO_TICKS(50));  // Wait for power rail to stabilize
-    //     mipi_dsi_send_cmd(on ? MIPI_DSI_CMD_ON : MIPI_DSI_CMD_OFF);
-
-    return ESP_OK;
+esp_err_t DisplayDriver::displayOn(bool) {
+    return ESP_ERR_NOT_SUPPORTED;
 }
 
 void DisplayDriver::deinit() {

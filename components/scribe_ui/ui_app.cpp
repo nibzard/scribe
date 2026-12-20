@@ -96,28 +96,6 @@ const char* aiErrorText(AIError error) {
     }
 }
 
-std::string getLineAtCursor(const std::string& text, size_t cursor) {
-    if (text.empty()) {
-        return "";
-    }
-    if (cursor > text.size()) {
-        cursor = text.size();
-    }
-    size_t start = 0;
-    if (cursor > 0) {
-        size_t found = text.rfind('\n', cursor - 1);
-        start = (found == std::string::npos) ? 0 : found + 1;
-    }
-    size_t end = text.find('\n', cursor);
-    if (end == std::string::npos) {
-        end = text.size();
-    }
-    if (end < start) {
-        end = start;
-    }
-    return text.substr(start, end - start);
-}
-
 bool getImuOrientation(MIPIDSI::Orientation& orientation) {
     ImuManager& imu = ImuManager::getInstance();
     if (!imu.isAvailable() || !imu.hasSample()) {
@@ -437,6 +415,18 @@ esp_err_t UIApp::init() {
     // Initialize screens
     editor_screen_ = new ScreenEditor();
     editor_screen_->init();
+    editor_screen_->warning_action = [this](bool retry) {
+        runOnUi([this, retry]() {
+            if (!isEditorActive()) return;
+            if (!retry || !StorageManager::getInstance().isMounted()) {
+                showStorage();
+            } else if (current_project_id_.empty()) {
+                ensureProjectForLooseText();
+            } else if (save_request_cb_ && !saving_) {
+                save_request_cb_();
+            }
+        });
+    };
 
     menu_screen_ = new ScreenMenu();
     menu_screen_->init();
@@ -792,6 +782,7 @@ void UIApp::showEditor() {
     ensureProjectOpen();
     if (editor_screen_) {
         editor_screen_->show();
+        editor_screen_->update();
     }
     current_screen_ = ScreenType::Editor;
     if (hud_visible_) {
@@ -868,8 +859,9 @@ void UIApp::showRecovery() {
     if (recovery_screen_) {
         // The editor shows the manuscript that is on the card. The screen shows it next to
         // the recovered text.
-        recovery_screen_->show(editor_ ? editor_->getText() : std::string(),
-                               recovered_content_.get());
+        static const std::string empty;
+        recovery_screen_->show(current_project_name_, editor_ ? editor_->textRef() : empty,
+                               recovered_content_.get(), !unsaved_changes_);
         recovery_screen_->setSelectedRestore(recovery_select_restore_);
     }
     current_screen_ = ScreenType::Recovery;
@@ -934,14 +926,8 @@ void UIApp::handleStorageMountResult(bool success) {
         storage_screen_->setBusy(false);
         storage_screen_->refreshStatus();
     }
-    if (!success) {
-        return;
-    }
-    // The storage task read the project list from the card.
-    refreshProjectList();
-
-    // Text that the user wrote without a card gets a project now
-    ensureProjectForLooseText();
+    // Successful mounts follow the same reload and recovery path as USB return.
+    if (!success) showToast(Strings::getInstance().get("storage.read_error"));
 }
 
 void UIApp::showUsbStorage() {
@@ -1400,6 +1386,8 @@ void UIApp::showAIPrompt() {
         hideMagicBar();
     }
 
+    ai_prompt_->cycle_scope = [this]() { changeAIScope(false); };
+    changeAIScope(true);
     ai_prompt_->show();
     current_screen_ = ScreenType::AIPrompt;
 }
@@ -1409,6 +1397,49 @@ void UIApp::hideAIPrompt() {
         ai_prompt_->hide();
     }
     current_screen_ = ScreenType::Editor;
+}
+
+void UIApp::invalidateAISuggestion() {
+    if (magic_bar_ && magic_bar_->isVisible()) magic_bar_->hide();
+    if (ai_prompt_ && ai_prompt_->isVisible()) hideAIPrompt();
+    cancelAIRequest();
+}
+
+void UIApp::changeAIScope(bool first) {
+    if (!editor_) return;
+    using ai_context::Scope;
+    const auto& text = editor_->textRef();
+    const auto& selection = editor_->getSelection();
+    const auto cursor = editor_->getCursor().pos;
+    const auto paragraph = ai_context::range(text, Scope::Paragraph, cursor, 0, 0);
+    const bool distinct = paragraph.length && paragraph.length < text.size();
+    if (first) {
+        ai_scope_ = selection.isActive() ? Scope::Selection :
+                    distinct ? Scope::Paragraph : Scope::Prompt;
+    } else {
+        switch (ai_scope_) {
+            case Scope::Prompt:
+                ai_scope_ = selection.isActive() ? Scope::Selection :
+                            distinct ? Scope::Paragraph : Scope::Manuscript;
+                break;
+            case Scope::Selection: ai_scope_ = distinct ? Scope::Paragraph : Scope::Manuscript; break;
+            case Scope::Paragraph: ai_scope_ = Scope::Manuscript; break;
+            case Scope::Manuscript: ai_scope_ = Scope::Prompt; break;
+        }
+    }
+    const auto r = ai_context::range(text, ai_scope_, cursor, selection.min(), selection.max());
+    auto& strings = Strings::getInstance();
+    const char* key = ai_scope_ == Scope::Selection ? "ai.selection" :
+                      ai_scope_ == Scope::Paragraph ? "ai.paragraph" :
+                      ai_scope_ == Scope::Manuscript ? "ai.manuscript" : "ai.prompt_only";
+    std::string label = strings.get(key);
+    if (r.fits()) {
+        label += " (" + std::to_string(ai_context::words(text, r)) + " " + strings.get("ai.words") + ")";
+    } else {
+        label += " - ";
+        label += strings.get("ai.too_large");
+    }
+    ai_prompt_->setScopeLabel(label);
 }
 
 void UIApp::submitAIPrompt() {
@@ -1422,11 +1453,21 @@ void UIApp::submitAIPrompt() {
         return;
     }
 
+    if (!editor_) return;
+    const auto& selection = editor_->getSelection();
+    const auto& text = editor_->textRef();
+    const auto r = ai_context::range(text, ai_scope_, editor_->getCursor().pos,
+                                     selection.min(), selection.max());
+    std::string input;
+    if (!ai_context::build(prompt, text, r, input)) {
+        showToast(Strings::getInstance().get("ai.input_error"));
+        return;
+    }
     hideAIPrompt();
-    startAIPromptRequest(prompt);
+    startAIPromptRequest(input);
 }
 
-void UIApp::startAIPromptRequest(const std::string& prompt) {
+void UIApp::startAIPromptRequest(const std::string& input) {
     if (!magic_bar_ || !editor_) {
         return;
     }
@@ -1435,18 +1476,6 @@ void UIApp::startAIPromptRequest(const std::string& prompt) {
     // The new request replaces the request that runs, if there is one.
     cancelAIRequest();
     const uint32_t request_id = ai_request_id_.load();
-
-    std::string full_text = editor_->getText();
-    std::string selected = editor_->getSelectedText();
-    if (selected.empty()) {
-        selected = getLineAtCursor(full_text, editor_->getCursor().pos);
-    }
-
-    std::string input = prompt;
-    input.append("\n# SELECTED LINE OF TEXT\n");
-    input.append(selected);
-    input.append("\n# FULL PAGE FOR CONTEXT\n");
-    input.append(full_text);
 
     // The functions of the request run on the task of the request. The number of the request
     // is in each event, so that the UI task can discard the events of an old request.
@@ -1480,6 +1509,13 @@ void UIApp::startAIPromptRequest(const std::string& prompt) {
 }
 
 void UIApp::processAsyncEvents() {
+    if (editor_screen_ && isEditorActive()) {
+        auto& storage = StorageManager::getInstance();
+        const bool waiting = unsaved_changes_ && (current_project_id_.empty() ||
+            !storage.isMounted() || storage.isSuspended() || isRecoveryPending());
+        const char* key = waiting ? "hud.save_waiting" : save_failed_ ? "hud.save_failed" : nullptr;
+        editor_screen_->setSaveWarning(key ? Strings::getInstance().get(key) : nullptr);
+    }
     if (BleKeyboard::available) {
         const auto status = BleKeyboard::status();
         bool connected = status.state == BleKeyboard::State::Connected;
@@ -1907,7 +1943,7 @@ bool UIApp::openProjectInternal(const std::string& id) {
 
     // Put the files of the project in a known state and look for the complete text of a save
     // that did not end. The check comes before the manuscript is read.
-    const RecoveryCheck recovery = checkProjectRecovery(id);
+    RecoveryCheck recovery = checkProjectRecovery(id);
     if (recovery.repair != ESP_OK) {
         // A file could not move. The manuscript is missing, and the text is where it was.
         // The project does not open: an open project without a manuscript takes the next
@@ -1923,6 +1959,7 @@ bool UIApp::openProjectInternal(const std::string& id) {
 
     std::string content;
     esp_err_t err = scribe::readWholeFile(path + "manuscript.md", content, scribe::kMaxManuscriptBytes);
+    if (err == ESP_OK && !fitsDocument(content)) err = ESP_ERR_INVALID_SIZE;
     if (err != ESP_OK && err != ESP_ERR_NOT_FOUND) {
         // Do not replace a manuscript that the card cannot give back, or that is too large
         // for the memory. The editor keeps the open document.
@@ -1946,12 +1983,13 @@ bool UIApp::openProjectInternal(const std::string& id) {
     if (recovery.needed) {
         // The recovery screen comes after the project is open (see `showEditor`). The text of
         // the stopped save stays on the card until the user decides.
-        setRecoveredContent(id, recovery.content, recovery.content_valid);
+        setRecoveredContent(id, std::move(recovery.content), recovery.content_valid);
     } else {
         recovered_project_id_.clear();
         recovered_content_.reset();
     }
 
+    invalidateAISuggestion();
     current_project_id_ = id;
     current_project_name_ = info.name;
     current_project_path_ = path;
@@ -2029,6 +2067,7 @@ void UIApp::completeProjectArchive(const std::string& id) {
 }
 
 void UIApp::detachCurrentProject() {
+    invalidateAISuggestion();
     current_project_id_.clear();
     current_project_name_.clear();
     current_project_path_.clear();
@@ -2073,7 +2112,18 @@ bool UIApp::reloadCurrentProject() {
     ProjectLibrary& lib = ProjectLibrary::getInstance();
     ProjectInfo info;
     if (!lib.getProjectById(current_project_id_, info) || !lib.projectFolderExists(info)) {
-        // The computer deleted the project
+        // The card may have changed, or a duplicate ID may block this folder.
+        // Never clear a draft that has not reached the card.
+        if (unsaved_changes_) {
+            invalidateAISuggestion();
+            current_project_id_.clear();
+            current_project_name_.clear();
+            current_project_path_.clear();
+            recovered_project_id_.clear();
+            recovered_content_.reset();
+            showToast(Strings::getInstance().get("storage.project_missing"));
+            return false;
+        }
         detachCurrentProject();
         showToast(Strings::getInstance().get("storage.project_missing"));
         return true;
@@ -2081,7 +2131,7 @@ bool UIApp::reloadCurrentProject() {
 
     // The card comes back (USB drive mode, a new card): the files can be in the state of a
     // stopped save. The recovery check comes before the manuscript is read.
-    const RecoveryCheck recovery = checkProjectRecovery(current_project_id_);
+    RecoveryCheck recovery = checkProjectRecovery(current_project_id_);
     if (recovery.repair != ESP_OK) {
         // The manuscript is missing and the repair could not put it back. The reload reads
         // nothing then and the editor would show an empty document. The editor keeps its
@@ -2092,7 +2142,7 @@ bool UIApp::reloadCurrentProject() {
     }
     const RecoveryDecision decision = decideRecovery(recovery, unsaved_changes_);
     if (decision != RecoveryDecision::Nothing) {
-        setRecoveredContent(current_project_id_, recovery.content, recovery.content_valid);
+        setRecoveredContent(current_project_id_, std::move(recovery.content), recovery.content_valid);
         if (decision == RecoveryDecision::KeepTheEditorText) {
             // The text on the card is older than the text in the editor. It goes to the
             // snapshots folder without a question.
@@ -2109,6 +2159,7 @@ bool UIApp::reloadCurrentProject() {
 
     std::string content;
     esp_err_t err = scribe::readWholeFile(current_project_path_ + "manuscript.md", content, scribe::kMaxManuscriptBytes);
+    if (err == ESP_OK && !fitsDocument(content)) err = ESP_ERR_INVALID_SIZE;
     if (err == ESP_ERR_NOT_FOUND) {
         // The computer deleted the manuscript
         content.clear();
@@ -2119,11 +2170,12 @@ bool UIApp::reloadCurrentProject() {
         return false;
     }
 
-    if (content == editor_->getText()) {
+    if (content == editor_->textRef()) {
         return true;
     }
 
     const size_t cursor = editor_->getCursor().pos;
+    invalidateAISuggestion();
     editor_->load(content);
     editor_->moveCursor(cursor > content.size() ? content.size() : cursor);
     updateEditor();
@@ -2183,7 +2235,7 @@ void UIApp::exportToCard(const char* extension) {
     export_in_progress_ = true;
 
     // The storage task writes the file. The SD card is slow: the write must not stop the UI.
-    if (!export_request_cb_(current_project_path_, editor_->getText(), extension)) {
+    if (!export_request_cb_(current_project_id_, editor_->textRef(), extension)) {
         export_in_progress_ = false;
         export_screen_->showComplete(Strings::getInstance().get("export.failed"));
     }
@@ -2335,7 +2387,7 @@ void UIApp::checkCurrentProjectRecovery() {
     if (current_project_id_.empty() || isRecoveryPending()) {
         return;
     }
-    const RecoveryCheck recovery = checkProjectRecovery(current_project_id_);
+    RecoveryCheck recovery = checkProjectRecovery(current_project_id_);
     if (recovery.repair != ESP_OK) {
         // The repair could not put the manuscript back. Nothing moves here: the save stays
         // blocked, the user hears it, and the next open of the project runs the repair again.
@@ -2348,7 +2400,7 @@ void UIApp::checkCurrentProjectRecovery() {
         // The repair put the files in order. The next save starts.
         return;
     }
-    setRecoveredContent(current_project_id_, recovery.content, recovery.content_valid);
+    setRecoveredContent(current_project_id_, std::move(recovery.content), recovery.content_valid);
     if (decision == RecoveryDecision::KeepTheEditorText) {
         // The text on the card is older than the text in the editor. It goes to the snapshots
         // folder without a question. The save starts when the storage task is done.
@@ -2387,6 +2439,7 @@ bool UIApp::handleRecoveryRestored(bool ok) {
         showToast(strings.get("storage.write_error"));
         return false;
     }
+    invalidateAISuggestion();
     editor_->load(*recovered_content_);
     session_start_words_ = editor_->getWordCount();
     unsaved_changes_ = false;
@@ -2434,6 +2487,10 @@ bool UIApp::handleKeyEvent(const KeyEvent& event) {
     PowerManager::getInstance().resetActivityTimer();
 
     if (current_screen_ == ScreenType::AIPrompt && ai_prompt_) {
+        if (event.key == KeyEvent::Key::TAB) {
+            changeAIScope(false);
+            return true;
+        }
         if (event.key == KeyEvent::Key::ESC) {
             hideAIPrompt();
             return true;
@@ -2844,10 +2901,10 @@ bool UIApp::isEditorActive() const {
     return current_screen_ == ScreenType::Editor;
 }
 
-void UIApp::setRecoveredContent(const std::string& project_id, const std::string& content,
+void UIApp::setRecoveredContent(const std::string& project_id, std::string content,
                                 bool valid) {
     recovered_project_id_ = project_id;
-    recovered_content_ = valid ? std::make_shared<const std::string>(content) : nullptr;
+    recovered_content_ = valid ? std::make_shared<const std::string>(std::move(content)) : nullptr;
     recovery_select_restore_ = valid;
 }
 
@@ -2879,7 +2936,8 @@ void UIApp::updateHUD() {
     } else if (unsaved_changes_) {
         StorageManager& storage = StorageManager::getInstance();
         const bool card_ready =
-            storage.isMounted() && !storage.isSuspended() && !isRecoveryPending();
+            storage.isMounted() && !storage.isSuspended() && !isRecoveryPending() &&
+            !current_project_id_.empty();
         editor_screen_->setHUDSaveState(strings.get(card_ready ? "hud.unsaved" : "hud.save_waiting"),
                                         !card_ready);
     } else {

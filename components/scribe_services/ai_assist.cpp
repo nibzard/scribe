@@ -228,6 +228,7 @@ esp_err_t AIAssist::requestSuggestion(AIStyle style, const std::string& text, ui
     req->complete_cb = std::move(complete_cb);
 
     // The new request replaces the request that runs.
+    std::lock_guard<std::mutex> lock(request_mutex_);
     RequestData* old = active_.exchange(req);
     if (old) {
         old->cancel_flag.store(true);
@@ -247,6 +248,7 @@ esp_err_t AIAssist::requestSuggestion(AIStyle style, const std::string& text, ui
 }
 
 void AIAssist::cancel() {
+    std::lock_guard<std::mutex> lock(request_mutex_);
     RequestData* req = active_.exchange(nullptr);
     if (req) {
         req->cancel_flag.store(true);
@@ -261,8 +263,11 @@ void AIAssist::generationTask(void* arg) {
     ai.runRequest(req);
 
     // Make the slot free only when no other request replaced this request.
-    RequestData* expected = req;
-    ai.active_.compare_exchange_strong(expected, nullptr);
+    {
+        std::lock_guard<std::mutex> lock(ai.request_mutex_);
+        RequestData* expected = req;
+        ai.active_.compare_exchange_strong(expected, nullptr);
+    }
     delete req;
     vTaskDelete(nullptr);
 }

@@ -4,6 +4,7 @@
 #include "../widgets/text_view.h"
 #include "editor_core.h"
 #include <string>
+#include <functional>
 
 // Main editor screen - full-screen text editor
 class ScreenEditor {
@@ -37,6 +38,8 @@ public:
     void setHUDBattery(int percentage, bool charging);
     // `warning` is true when the text is in the memory only: the status has the warning color.
     void setHUDSaveState(const std::string& status, bool warning = false);
+    void setSaveWarning(const char* message);
+    std::function<void(bool retry)> warning_action;
     void setHUDBackupState(const std::string& status);
     void setHUDAIState(const std::string& status);
     void setEditorFont(const lv_font_t* font);
@@ -48,6 +51,10 @@ private:
     lv_obj_t* screen_;
     TextView* text_view_ = nullptr;
     lv_obj_t* hud_panel_;
+    lv_obj_t* warning_ = nullptr;
+    lv_obj_t* warning_text_ = nullptr;
+    std::string warning_message_;
+    bool warning_top_ = false;
     lv_obj_t* hud_project_label_ = nullptr;
     lv_obj_t* hud_project_value_ = nullptr;
     lv_obj_t* hud_today_label_ = nullptr;

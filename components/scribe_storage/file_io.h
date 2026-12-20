@@ -3,7 +3,12 @@
 // ABOUTME: The seam between the storage code and the C library file functions.
 // ABOUTME: The device keeps the C library; a host test replaces entries to simulate a failing card.
 
+#include <algorithm>
 #include <cstdio>
+#ifdef ESP_PLATFORM
+#include <freertos/FreeRTOS.h>
+#include <freertos/task.h>
+#endif
 #include <dirent.h>
 #include <sys/stat.h>
 #include <sys/types.h>
@@ -88,6 +93,40 @@ inline size_t ioRead(void* ptr, size_t size, size_t count, FILE* file) {
 inline size_t ioWrite(const void* ptr, size_t size, size_t count, FILE* file) {
     return fileIo().write(ptr, size, count, file);
 }
+// A single 4 MiB FAT write can starve the idle task for longer than the
+// watchdog interval. Keep the budget across pieces and stop at any short I/O.
+class TransferBudget {
+public:
+    template<typename Operation>
+    size_t transfer(size_t length, Operation operation) {
+        size_t offset = 0;
+        while (offset < length) {
+            if (remaining_ == 0) {
+#ifdef ESP_PLATFORM
+                vTaskDelay(1);
+#endif
+                remaining_ = kChunk;
+            }
+            const size_t count = std::min(length - offset, remaining_);
+            const size_t done = operation(offset, count);
+            remaining_ -= done;
+            offset += done;
+            if (done != count) break;
+        }
+        return offset;
+    }
+
+    size_t write(FILE* file, const char* data, size_t length) {
+        return transfer(length, [&](size_t offset, size_t count) {
+            return ioWrite(data + offset, 1, count, file);
+        });
+    }
+
+private:
+    static constexpr size_t kChunk = 128 * 1024;
+    size_t remaining_ = kChunk;
+};
+
 inline int ioFlush(FILE* file) { return fileIo().flush(file); }
 inline int ioSync(int fd) { return fileIo().sync(fd); }
 inline int ioStat(const char* path, struct stat* st) { return fileIo().stat(path, st); }

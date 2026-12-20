@@ -170,6 +170,7 @@ esp_err_t AutosaveManager::writeSnapshot(FILE* f, const PieceTableSnapshot& tabl
     const std::string& original = *table.original_buffer;
     const std::string& add = *table.add_buffer;
 
+    scribe::TransferBudget budget;
     for (const auto& piece : table.pieces) {
         const std::string& buffer = (piece.type == Piece::Type::ORIGINAL) ? original : add;
         if (piece.start + piece.length > buffer.size()) {
@@ -178,7 +179,7 @@ esp_err_t AutosaveManager::writeSnapshot(FILE* f, const PieceTableSnapshot& tabl
         }
 
         if (piece.length > 0) {
-            size_t written = scribe::ioWrite(buffer.data() + piece.start, 1, piece.length, f);
+            size_t written = budget.write(f, buffer.data() + piece.start, piece.length);
             if (written != piece.length) {
                 ESP_LOGE(TAG, "Failed to write snapshot data: wrote %zu/%zu errno %d (%s)",
                          written, piece.length, errno, strerror(errno));

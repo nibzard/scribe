@@ -11,6 +11,7 @@
 #include <ctime>
 #include <algorithm>
 #include <cstring>
+#include <strings.h>
 #include <esp_random.h>
 #include <inttypes.h>
 
@@ -83,7 +84,7 @@ bool isValidProjectId(const std::string& id) {
 }
 
 bool hasUsableFolder(const ProjectInfo& project) {
-    return isValidProjectId(project.id) && !project.path_conflict;
+    return isValidProjectId(project.id) && !project.path_conflict && !project.duplicate_id;
 }
 
 namespace {
@@ -111,7 +112,7 @@ esp_err_t readProjectJson(const std::string& path, std::string& content) {
 void removeIncompleteProject(const std::string& path) {
     const char* files[] = {"project.json",      "project.json.tmp", "project.json.old",
                            "manuscript.md",     "manuscript.md.tmp", "manuscript.md.old",
-                           "autosave.tmp",      "autosave.new",      nullptr};
+                           nullptr};
     for (int i = 0; files[i] != nullptr; i++) {
         scribe::ioUnlink((path + "/" + files[i]).c_str());
     }
@@ -203,11 +204,12 @@ esp_err_t ProjectLibrary::load() {
                 // folder for it.
                 ESP_LOGW(TAG, "The project \"%s\" has an id that is not valid: no folder is used",
                          info.id.c_str());
-            } else if (findProject(info.id)) {
-                // Two entries for one folder. The first entry is the project.
-                ESP_LOGW(TAG, "library.json has a second entry for %s. The first one stays.",
-                         info.id.c_str());
-                continue;
+            } else if (auto* previous = findFolderOwner(info.id)) {
+                // Preserve both records through unrelated library writes. FAT aliases
+                // differently cased IDs, and neither record is authoritative.
+                previous->duplicate_id = true;
+                info.duplicate_id = true;
+                ESP_LOGW(TAG, "Ambiguous project id %s. Folder access blocked.", info.id.c_str());
             }
 
             cJSON* path = cJSON_GetObjectItem(proj, "path");
@@ -281,7 +283,7 @@ void ProjectLibrary::addProjectsFromCard() {
         }
         const std::string folder = std::string(SCRIBE_PROJECTS_DIR) + "/" + folder_name;
         struct stat st;
-        if (scribe::ioStat(folder.c_str(), &st) != 0 || !S_ISDIR(st.st_mode) || findProject(folder_name)) {
+        if (scribe::ioStat(folder.c_str(), &st) != 0 || !S_ISDIR(st.st_mode) || findFolderOwner(folder_name)) {
             continue;
         }
 
@@ -418,10 +420,21 @@ bool ProjectLibrary::projectFolderExists(const ProjectInfo& project) const {
     return scribe::ioStat(folder.c_str(), &st) == 0 && S_ISDIR(st.st_mode);
 }
 
+bool ProjectLibrary::canAccessProject(const std::string& id) const {
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
+    for (const auto& entry : library_.projects) {
+        if (entry.id == id) return projectFolderExists(entry);
+    }
+    return false;
+}
+
 esp_err_t ProjectLibrary::updateProject(const ProjectInfo& project) {
     std::lock_guard<std::recursive_mutex> lock(mutex_);
     // The entry says whether its path is the folder of its id.
+    auto* owner = findFolderOwner(project.id);
+    if (owner && (owner->duplicate_id || owner->id != project.id)) return ESP_ERR_INVALID_STATE;
     ProjectInfo entry = project;
+    entry.duplicate_id = false;
     entry.path_conflict = pathConflicts(entry);
     ProjectInfo* info = findProject(project.id);
     if (info) {
@@ -445,6 +458,7 @@ esp_err_t ProjectLibrary::touchProjectOpened(const std::string& id, const std::s
     if (!info) {
         return ESP_ERR_NOT_FOUND;
     }
+    if (!hasUsableFolder(*info)) return ESP_ERR_INVALID_STATE;
 
     std::string newest;
     for (const ProjectInfo& project : library_.projects) {
@@ -466,6 +480,7 @@ esp_err_t ProjectLibrary::updateProjectWordCount(const std::string& id, size_t t
     if (!info) {
         return ESP_ERR_NOT_FOUND;
     }
+    if (!hasUsableFolder(*info)) return ESP_ERR_INVALID_STATE;
     info->total_words = total_words;
     dirty_ = true;
     return ESP_OK;
@@ -482,9 +497,9 @@ esp_err_t ProjectLibrary::updateProjectSavedState(const std::string& id, size_t 
     if (!info) {
         return ESP_ERR_NOT_FOUND;
     }
-    if (info->path_conflict) {
+    if (!hasUsableFolder(*info)) {
         // The entry names another folder. Nothing is written until the entry is repaired.
-        ESP_LOGW(TAG, "The save state of %s is not written: its entry names another folder",
+        ESP_LOGW(TAG, "The save state of %s is not written: its folder mapping is ambiguous",
                  id.c_str());
         return ESP_ERR_INVALID_STATE;
     }
@@ -545,19 +560,30 @@ esp_err_t ProjectLibrary::createProject(const std::string& name, std::string& ou
         return ESP_ERR_INVALID_STATE;
     }
 
-    const std::string id = generateId();
-    const std::string path = getProjectDir(id);
-    const std::string time_text = isoTime(time(nullptr));
-
-    // Create the project folders
-    const std::string snapshots_path = path + "/snapshots";
-    const char* folders[] = {path.c_str(), snapshots_path.c_str()};
-    for (const char* folder : folders) {
-        if (scribe::ioMkdir(folder, 0755) != 0 && errno != EEXIST) {
-            ESP_LOGE(TAG, "Failed to create directory %s: %s", folder, strerror(errno));
-            return ESP_FAIL;
+    // Only a successful mkdir grants ownership. An unlisted folder may
+    // contain a manuscript from another card or an interrupted library write.
+    std::string id;
+    std::string path;
+    for (int attempt = 0; attempt < 8; ++attempt) {
+        char buf[32];
+        snprintf(buf, sizeof(buf), "p_%08" PRIx32, esp_random());
+        if (findFolderOwner(buf)) continue;
+        path = getProjectDir(buf);
+        if (scribe::ioMkdir(path.c_str(), 0755) == 0) {
+            id = buf;
+            break;
         }
+        if (errno == EEXIST) continue;
+        ESP_LOGE(TAG, "Failed to create directory %s: %s", path.c_str(), strerror(errno));
+        return ESP_FAIL;
     }
+    if (id.empty()) return ESP_ERR_INVALID_STATE;
+    if (scribe::ioMkdir((path + "/snapshots").c_str(), 0755) != 0) {
+        // No files of ours exist yet. Only remove the empty parent we made.
+        scribe::ioRmdir(path.c_str());
+        return ESP_FAIL;
+    }
+    const std::string time_text = isoTime(time(nullptr));
 
     // Create project.json
     cJSON* proj_json = cJSON_CreateObject();
@@ -612,11 +638,21 @@ esp_err_t ProjectLibrary::createProject(const std::string& name, std::string& ou
     info.last_opened_utc = timeAfterNewest(time_text, newest);
     info.total_words = 0;
 
+    const auto previous_id = library_.last_open_project_id;
+    const bool was_dirty = dirty_;
     library_.projects.push_back(info);
     library_.last_open_project_id = id;
     dirty_ = true;
     ret = save();
     if (ret != ESP_OK) {
+        // save() sorts the vector before writing, so the new entry can be anywhere.
+        auto& projects = library_.projects;
+        projects.erase(std::remove_if(projects.begin(), projects.end(),
+                                      [&id](const ProjectInfo& p) { return p.id == id; }),
+                       projects.end());
+        library_.last_open_project_id = previous_id;
+        dirty_ = was_dirty;
+        removeIncompleteProject(path);
         return ret;
     }
 
@@ -625,19 +661,11 @@ esp_err_t ProjectLibrary::createProject(const std::string& name, std::string& ou
     return ESP_OK;
 }
 
-std::string ProjectLibrary::generateId() {
-    for (int i = 0; i < 5; i++) {
-        uint32_t rand = esp_random();
-        char buf[32];
-        snprintf(buf, sizeof(buf), "p_%08" PRIx32, rand);
-        if (!findProject(buf)) {
-            return buf;
-        }
+ProjectInfo* ProjectLibrary::findFolderOwner(const std::string& id) {
+    for (auto& project : library_.projects) {
+        if (strcasecmp(project.id.c_str(), id.c_str()) == 0) return &project;
     }
-    char fallback[32];
-    uint32_t t = static_cast<uint32_t>(time(nullptr));
-    snprintf(fallback, sizeof(fallback), "p_%08" PRIx32, t);
-    return fallback;
+    return nullptr;
 }
 
 esp_err_t ProjectLibrary::archiveProject(const std::string& id) {
@@ -650,9 +678,9 @@ esp_err_t ProjectLibrary::archiveProject(const std::string& id) {
     if (!info) {
         return ESP_ERR_NOT_FOUND;
     }
-    if (info->path_conflict) {
+    if (!hasUsableFolder(*info)) {
         // The entry names another folder. No folder moves until the entry is repaired.
-        ESP_LOGW(TAG, "The project %s is not archived: its entry names another folder", id.c_str());
+        ESP_LOGW(TAG, "The project %s is not archived: its folder mapping is ambiguous", id.c_str());
         return ESP_ERR_INVALID_STATE;
     }
 

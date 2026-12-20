@@ -202,6 +202,10 @@ A user can replace the file on the card (`/sdcard/Scribe/strings/en.json`).
 
 ### 3.2 HUD
 The HUD (heads-up display) shows for a short time: F1 or a hold of Space.
+- `hud.details` → **Details**
+- `hud.retry` → **Retry**
+- `hud.save_waiting` → **Waiting for card**
+- `hud.save_failed` → **Not saved - will retry**
 - `hud.saved` → **Saved**
 - `hud.saving` → **Saving…**
 - `hud.unsaved` → **Unsaved**
@@ -401,9 +405,16 @@ Advanced has: Wi‑Fi, Storage, USB storage, Cloud backup, AI assistance, Diagno
 
 ### 3.10 AI setup + Magic Bar (Advanced / opt-in)
 **Flow:** Cmd+P / Win+P opens the prompt. Enter sends, and Esc cancels. The answer shows in the Magic Bar as a preview. Enter inserts the suggestion, and Esc discards it.
-The request sends the prompt, the selected text (or the line at the cursor), and the full page to the AI (artificial intelligence) service.
+Tab or a tap changes scope. Enter sends the prompt and the displayed scope. The full manuscript requires explicit selection.
+- `ai.input_error` → **Nothing sent. Use a shorter prompt or select a smaller passage.**
+- `ai.too_large` → **Over 16 KiB**
+- `ai.words` → **words**
+- `ai.prompt_only` → **Prompt only**
+- `ai.manuscript` → **Full manuscript**
+- `ai.paragraph` → **Current paragraph**
+- `ai.selection` → **Selection**
 - `ai.title` → **AI assistance**
-- `ai.off_desc` → **AI is optional. When you use it, your prompt, selected text, and the full page are sent to an AI service to generate suggestions.**
+- `ai.off_desc` → **AI is optional. Enter sends your prompt and the text scope shown in the dialog to an AI service.**
 - `ai.enable` → **Enable AI**
 - `ai.disable` → **Disable AI**
 - `ai.key_prompt` → **Paste your API key**
@@ -415,7 +426,7 @@ The request sends the prompt, the selected text (or the line at the cursor), and
 - `ai.status_disabled` → **AI is off**
 - `ai.prompt_title` → **Ask AI**
 - `ai.prompt_placeholder` → **Ask AI to rewrite, continue, or summarize...**
-- `ai.prompt_hint` → **Enter to send | Esc to cancel**
+- `ai.prompt_hint` → **Tab or tap to change scope | Enter to send | Esc to cancel**
 - `ai.prompt_empty` → **Type a prompt first.**
 - `ai.magic_bar_placeholder` → **Ask AI to rewrite, continue, or summarize…**
 - `ai.generating` → **Thinking…**
@@ -434,13 +445,14 @@ The request sends the prompt, the selected text (or the line at the cursor), and
 
 ### 3.11 Storage + recovery
 The recovery offers only a complete file (`autosave.new`). It never offers a file that a failure cut off (`autosave.tmp`).
+- `storage.repair_failed` → **Repair failed. Check the project files on the card before retrying.**
 - `storage.sd_missing_title` → **No storage found**
 - `storage.sd_missing_body` → **Insert a microSD card to save your writing.**
 - `storage.sd_missing_action` → **Press Enter to retry**
 - `storage.recovery_title` → **Recovered text found**
-- `storage.recovery_body` → **We recovered unsaved text from your last session.**
+- `storage.recovery_body` → **Interrupted save. Choose a version to keep.**
 - `storage.recovery_restore` → **Restore**
-- `storage.recovery_keep` → **Keep current**
+- `storage.recovery_keep` → **Keep saved**
 - `storage.recovery_done` → **Recovered ✓**
 - `storage.write_error` → **Couldn't save to storage. Your draft is still in memory.**
 - `storage.read_error` → **Couldn't read the file from the SD card. Nothing was changed.**
@@ -834,7 +846,7 @@ References (official docs):
 
 **AI UX rules:**
 - AI is opt‑in, off by default
-- AI operates on the selection, or on the line at the cursor when there is no selection
+- AI operates on the chosen scope, shown with its word count
 - Output is always a preview with **Insert (Enter)** / **Discard (Esc)**
 
 **Request shape (implemented):**
@@ -842,10 +854,9 @@ References (official docs):
 - `stream: true`. The device parses the SSE (server-sent events) for text deltas and shows them in the Magic Bar.
 - input includes:
   - the prompt of the user
-  - the selected text, or the line at the cursor when there is no selection
-  - the full page for context
+  - only the passage chosen in the prompt dialog, up to 16 KiB
 
-**Privacy copy:** the AI screen always shows `ai.off_desc`: “AI is optional. When you use it, your prompt, selected text, and the full page are sent to an AI service to generate suggestions.”
+**Privacy copy:** the AI screen always shows `ai.off_desc`: “AI is optional. Enter sends your prompt and the text scope shown in the dialog to an AI service.”
 
 ---
 

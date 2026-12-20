@@ -326,3 +326,7 @@ Branch `feat/storage-fault-injection`, steps 1 to 7 and the UX1 slice of `docs/p
 - A pre-completion dirty flag includes the snapshot being acknowledged. Pass the live editor revision and compare after recording success.
 - A repeated Restore could move the newly restored manuscript away. Serialize decisions and verify the candidate against the immutable preview before moving anything. A failed read must never become an empty draft.
 - Identical autosaves skipped the prompt but blocked writes. Require a complete size and byte comparison before removing a duplicate. Inject short reads and failed promotion, then retry and compare both files.
+
+### Tab5 manuscript and recovery checks, 2026-12-20
+
+A 4 MiB save could trip the watchdog. Yielding every 128 KiB allowed a save with a live snapshot in 12.29 s and a read in 4.05 s with 10,419,060 bytes minimum free PSRAM. LVGL EXPAND measured through the terminating NUL. Use text_local for individual lines and refresh the view at startup. A first-character replacement including layout fell from 212,688 to 1,189 µs in a single debug probe, excluding paint. Synthetic recovery and reboot checks passed on a disposable card. Repeat with physical input and power cuts before release. Restore production firmware after using the temporary benchmark.

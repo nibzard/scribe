@@ -236,6 +236,11 @@ of `docs/plans/remediation.md` until its step lands; no test has that name today
 document, a queue that is full, the retry after a failed save. The logic has no FreeRTOS
 and no I/O; `app_main.cpp` reports what happened and does what the decision says.
 
+`test/test_ai_context.cpp` checks the transmitted text using synthetic manuscripts.
+`test/test_file_utils.cpp` exercises the SD exporter, including a failed copy.
+Run `make -C test benchmark` for seven samples of 500 edits per workload. The
+median excludes initial load and cursor placement. Display timing is separate.
+
 The simulator has its own configuration file. `README.md` has the rules of the configuration.
 
 ```bash
@@ -246,9 +251,11 @@ idf.py -B build-wokwi -D SDKCONFIG=build-wokwi/sdkconfig -D SDKCONFIG_DEFAULTS="
 Refactor summary:
 - Removed the always-visible AI input field from the Magic Bar UI.
 - Added a centered AI prompt popup that appears on Cmd+P / Win+P.
-- Prompt submission sends: `PROMPT`, newline, `# SELECTED LINE OF TEXT`, newline,
-  `# FULL PAGE FOR CONTEXT`.
-- If no selection exists, the "selected line" is the line at the cursor.
+- Tab or a tap on the scope label cycles through the available scopes. The initial scope
+  is the selection, otherwise the current paragraph when it is a proper subset of the
+  draft, otherwise prompt only. The label shows the scope and word count.
+- A full manuscript requires an explicit choice. The prompt limit is 2 KiB and the
+  context limit is 16 KiB. Oversized requests stay in the dialog without sending.
 - AI responses stream into the Magic Bar preview; Enter inserts, Esc discards.
 
 Key behavior details:
@@ -256,9 +263,11 @@ Key behavior details:
   “AI is off. Add an API key in Settings to turn it on.”
 - Prompt UI handles: Enter to send, Esc to cancel, Backspace to delete, printable input.
 - Magic Bar is now preview-only (no input field or style selector).
-- AI settings copy updated to reflect sending prompt + selection + full page.
+- Switching documents cancels generation and invalidates queued replies. The service
+  synchronizes cancellation with request teardown. No remote service runs in host tests.
 
 Key files:
+- `components/scribe_services/ai_context.h` selects byte ranges and validates request size.
 - Prompt UI: `components/scribe_ui/ui_screens/screen_ai_prompt.cpp`
 - Prompt UI header: `components/scribe_ui/ui_screens/screen_ai_prompt.h`
 - Prompt wiring + payload building: `components/scribe_ui/ui_app.cpp`
@@ -385,7 +394,10 @@ responsibilities and the core files to start with.
   The version is `PROJECT_VER` in `CMakeLists.txt`.
 
 #### 3.6.2 Editor Core (Text Model)
-- `components/scribe_editor/editor_core.*`: Cursor, selection, edit operations, undo/redo, find, snapshots.
+- `components/scribe_editor/editor_core.*` handles cursor, selection, editing, undo/redo, find and snapshots.
+  Word counts use the edited span and one character on either side. Plain inserts
+  advance the column by code points. Loads and edits allow up to 4 MiB and 131,072
+  hard lines. Soft wrapping also uses memory, so capacity depends on the layout.
 - `components/scribe_editor/piece_table.*`: Piece-table backing store and snapshots.
 - `components/scribe_editor/undo_stack.*`: Undo/redo stack with text ops.
 - `components/scribe_editor/selection.*`: Selection range utilities.
@@ -396,7 +408,12 @@ responsibilities and the core files to start with.
 - `components/scribe_storage/storage_manager.*`:
   - SD card mount/unmount, directory setup, format + verify, USB MSC handoff.
   - Defines Scribe path constants (Projects/Archive/Exports/etc).
-- `components/scribe_storage/project_library.*`: `library.json` persistence, project list + metadata.
+- `components/scribe_storage/project_library.*` persists the library and project metadata.
+  Duplicate IDs and FAT case aliases stay in the library but block folder access until
+  corrected. Project creation reserves an unused directory with mkdir. A failed
+  creation rolls back its own files and restores pending library edits.
+- `components/scribe_storage/file_io.h` splits large transfers at 128 KiB and yields
+  between chunks. Short transfers stop the write before promotion.
 - `components/scribe_storage/autosave.*`: Background saves, snapshot rotation, atomic save path.
 - `components/scribe_storage/file_utils.*`: File helpers. A helper writes to a new file first,
   then puts it in place of the old file.
@@ -409,10 +426,15 @@ responsibilities and the core files to start with.
 
 #### 3.6.4 UI System (LVGL)
 - `components/scribe_ui/ui_app.*`: Screen routing, editor binding, async queues, and app-level UI state.
-- `components/scribe_ui/display_driver.*`: LVGL display setup, flush callback, backlight control.
+- `components/scribe_ui/display_driver.*` is the headless fallback. It completes LVGL
+  flushes without panel output. Hardware rotation, backlight and power controls return
+  `ESP_ERR_NOT_SUPPORTED` here. The physical Tab5 uses the MIPI driver.
 - `components/scribe_ui/touch_controller.*`: Touch controller auto-detect (GT911/ST7123).
 - `components/scribe_ui/theme/*`: Theme colors, fonts, and generated font assets.
-- `components/scribe_ui/widgets/*`: TextView, HUD overlay, and toast UI elements.
+- `components/scribe_ui/widgets/*` contains TextView and toast UI elements.
+  `ui_screens/screen_editor.cpp` owns the HUD and the independent save warning.
+  Retry attempts a save or opens storage for remount. Details opens storage.
+  The warning moves away from the caret without changing the wrap width.
 - `components/scribe_ui/key_input.*`: Focus and key handling for forms.
 - `components/scribe_ui/ui_dialog.*`: The layer and the parts of a dialog. The layer stops
   clicks on the screen behind a dialog.

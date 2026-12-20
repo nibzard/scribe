@@ -18,6 +18,7 @@ struct ProjectInfo {
     // the library file, but no function of this class reads or writes for the project until
     // the entry says the folder of its id. See `hasUsableFolder`.
     bool path_conflict = false;
+    bool duplicate_id = false;  // Includes case aliases on FAT.
 };
 
 // True when the text can be the id of a project: one to 64 letters, digits, '_' or '-'.
@@ -71,6 +72,8 @@ public:
     // True when the folder of the project is on the card. The folder is the folder of the
     // id of the project, whatever `path` says. False when the id is not valid.
     bool projectFolderExists(const ProjectInfo& project) const;
+    // Recheck the current library and card when dispatching queued I/O.
+    bool canAccessProject(const std::string& id) const;
 
     // Add or update a project in the library. The function writes the library file.
     esp_err_t updateProject(const ProjectInfo& project);
@@ -108,7 +111,7 @@ private:
     std::string filepath_;
     bool dirty_ = false;
 
-    std::string generateId();
+    ProjectInfo* findFolderOwner(const std::string& id);
     void sortProjects();
     ProjectInfo* findProject(const std::string& id);
     void addProjectsFromCard();

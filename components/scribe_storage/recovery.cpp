@@ -93,7 +93,8 @@ bool checkRecoveryNeeded(const std::string& project_id) {
 }
 
 bool readRecoveredContent(const std::string& project_id, std::string& out) {
-    return scribe::readWholeFile(getAutosaveNewPath(project_id), out, scribe::kMaxManuscriptBytes) == ESP_OK;
+    return scribe::readWholeFile(getAutosaveNewPath(project_id), out, scribe::kMaxManuscriptBytes) == ESP_OK &&
+           fitsDocument(out);
 }
 
 RecoveryCheck checkProjectRecovery(const std::string& project_id) {
@@ -176,7 +177,7 @@ esp_err_t restoreRecoveredContent(const std::string& project_id) {
 }
 
 esp_err_t restoreVerified(const std::string& project_id, const std::string& preview) {
-    if (preview.size() > scribe::kMaxManuscriptBytes) return ESP_ERR_INVALID_SIZE;
+    if (!fitsDocument(preview)) return ESP_ERR_INVALID_SIZE;
     FILE* file = scribe::ioOpen(getAutosaveNewPath(project_id).c_str(), "rb");
     if (!file) return ESP_FAIL;
 

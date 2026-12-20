@@ -28,7 +28,7 @@ void ScreenAIPrompt::createWidgets() {
         width = max_width;
     }
 
-    int height = Theme::scalePx(180);
+    int height = Theme::scalePx(220);
     int max_height = LV_VER_RES - Theme::scalePx(80);
     if (height > max_height) {
         height = max_height;
@@ -66,6 +66,15 @@ void ScreenAIPrompt::createWidgets() {
     lv_obj_set_style_text_color(prompt_input_, colors.text_secondary, LV_PART_TEXTAREA_PLACEHOLDER);
     lv_obj_set_style_text_font(prompt_input_, Theme::getUIFont(Theme::UiFontRole::Body), 0);
 
+    scope_label_ = lv_label_create(dialog_);
+    lv_obj_align(scope_label_, LV_ALIGN_TOP_LEFT, 0, Theme::scalePx(104));
+    lv_obj_add_flag(scope_label_, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_ext_click_area(scope_label_, Theme::scalePx(8));
+    lv_obj_add_event_cb(scope_label_, [](lv_event_t* e) {
+        auto* self = static_cast<ScreenAIPrompt*>(lv_event_get_user_data(e));
+        if (self->cycle_scope) self->cycle_scope();
+    }, LV_EVENT_CLICKED, this);
+
     hint_label_ = lv_label_create(dialog_);
     lv_label_set_text(hint_label_, Strings::getInstance().get("ai.prompt_hint"));
     lv_obj_align(hint_label_, LV_ALIGN_BOTTOM_LEFT, 0, 0);
@@ -85,7 +94,7 @@ void ScreenAIPrompt::show() {
         width = max_width;
     }
 
-    int height = Theme::scalePx(180);
+    int height = Theme::scalePx(220);
     int max_height = LV_VER_RES - Theme::scalePx(80);
     if (height > max_height) {
         height = max_height;
@@ -115,6 +124,8 @@ void ScreenAIPrompt::show() {
         lv_obj_add_state(prompt_input_, LV_STATE_FOCUSED);
     }
 
+    lv_obj_set_style_text_color(scope_label_, colors.text, 0);
+    lv_obj_set_style_text_font(scope_label_, Theme::getUIFont(Theme::UiFontRole::Body), 0);
     if (hint_label_) {
         lv_obj_set_style_text_color(hint_label_, colors.text_secondary, 0);
         lv_obj_set_style_text_font(hint_label_, Theme::getUIFont(Theme::UiFontRole::Small), 0);
@@ -157,4 +168,8 @@ std::string ScreenAIPrompt::getPrompt() const {
         return std::string(text ? text : "");
     }
     return "";
+}
+
+void ScreenAIPrompt::setScopeLabel(const std::string& caption) {
+    lv_label_set_text(scope_label_, caption.c_str());
 }

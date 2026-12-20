@@ -74,6 +74,26 @@ void ScreenEditor::createWidgets() {
         }
     }
 
+    // The warning belongs to the editor, independent of the optional HUD.
+    warning_ = lv_obj_create(screen_);
+    lv_obj_set_size(warning_, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(warning_, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(warning_, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_all(warning_, Theme::scalePx(6), 0);
+    lv_obj_add_flag(warning_, LV_OBJ_FLAG_HIDDEN);
+    warning_text_ = lv_label_create(warning_);
+    for (const char* key : {"hud.retry", "hud.details"}) {
+        auto* button = lv_button_create(warning_);
+        lv_obj_set_style_pad_all(button, Theme::scalePx(10), 0);
+        auto* label = lv_label_create(button);
+        lv_label_set_text(label, Strings::getInstance().get(key));
+        lv_obj_add_event_cb(button, [](lv_event_t* e) {
+            auto* self = static_cast<ScreenEditor*>(lv_event_get_user_data(e));
+            const bool retry = lv_event_get_target_obj(e) == lv_obj_get_child(self->warning_, 1);
+            if (self->warning_action) self->warning_action(retry);
+        }, LV_EVENT_CLICKED, this);
+    }
+
     // HUD panel (hidden by default)
     hud_panel_ = lv_obj_create(screen_);
     lv_obj_set_size(hud_panel_, Theme::scalePx(240), Theme::scalePx(180));
@@ -184,9 +204,10 @@ void ScreenEditor::update() {
     // the piece list, and it wraps only the paragraphs that changed.
     const uint64_t revision = editor_->getRevision();
     if (!revision_valid_ || revision != last_revision_) {
+        text_view_->setText(editor_->textRef(),
+                            revision_valid_ ? editor_->changeSince(last_revision_) : nullptr);
         last_revision_ = revision;
         revision_valid_ = true;
-        text_view_->setText(editor_->textRef());
     }
 
     text_view_->setCursor(editor_->getCursor().pos);
@@ -232,6 +253,25 @@ void ScreenEditor::setHUDBattery(int percentage, bool charging) {
     if (hud_battery_value_) {
         lv_label_set_text_fmt(hud_battery_value_, "%d%%%s", percentage, charging ? "+" : "");
     }
+}
+
+void ScreenEditor::setSaveWarning(const char* message) {
+    if (!message) {
+        if (!warning_message_.empty()) {
+            lv_obj_add_flag(warning_, LV_OBJ_FLAG_HIDDEN);
+            warning_message_.clear();
+        }
+        return;
+    }
+    const bool top = text_view_ && text_view_->cursorInLowerHalf();
+    if (warning_message_ == message && warning_top_ == top) return;
+    warning_message_ = message;
+    warning_top_ = top;
+    lv_label_set_text(warning_text_, message);
+    lv_obj_align(warning_, top ? LV_ALIGN_TOP_LEFT : LV_ALIGN_BOTTOM_LEFT,
+                 Theme::scalePx(8), top ? Theme::scalePx(8) : -Theme::scalePx(8));
+    lv_obj_move_foreground(warning_);
+    lv_obj_clear_flag(warning_, LV_OBJ_FLAG_HIDDEN);
 }
 
 void ScreenEditor::setHUDSaveState(const std::string& status, bool warning) {
@@ -321,6 +361,12 @@ void ScreenEditor::applyTheme() {
     if (text_view_) {
         text_view_->applyTheme();
         updateTextViewLayout();
+    }
+    if (warning_) {
+        lv_obj_set_style_bg_color(warning_, Theme::getColors().fg, 0);
+        lv_obj_set_style_border_color(warning_, Theme::getColors().warning, 0);
+        lv_obj_set_style_text_color(warning_text_, Theme::getColors().text, 0);
+        lv_obj_set_style_text_font(warning_, Theme::getUIFont(Theme::UiFontRole::Small), 0);
     }
     if (hud_panel_) {
         const Theme::Colors& colors = Theme::getColors();

@@ -24,8 +24,9 @@ size_t countWords(const std::string& text, size_t start, size_t end) {
     size_t count = 0;
     bool in_word = false;
     for (size_t i = start; i < end;) {
-        const size_t len = std::max<size_t>(1, utf8::charLengthAt(text, i));
-        if (utf8::isSpace(utf8::decodeAt(text, i))) {
+        const auto first = static_cast<unsigned char>(text[i]);
+        const size_t len = first < 128 ? 1 : utf8::charLengthAt(text, i);
+        if (utf8::isSpace(first < 128 ? first : utf8::decodeAt(text, i))) {
             in_word = false;
         } else if (!in_word) {
             in_word = true;
@@ -43,6 +44,7 @@ EditorCore::EditorCore() : mode_(EditorMode::DRAFT) {
 }
 
 void EditorCore::load(const std::string& text) {
+    has_change_ = false;
     piece_table_.load(text);
     text_cache_ = text;
     cursor_ = Cursor{0, 0, 0};
@@ -273,6 +275,8 @@ void EditorCore::editText(size_t pos, size_t removed_len, const std::string& ins
     piece_table_.maybeCompact();
 
     text_cache_.replace(pos, removed_len, inserted);
+    change_ = {pos, removed_len, inserted.size()};
+    has_change_ = true;
 
     const size_t new_words = windowWordCount(pos, inserted.length());
     word_count_ = (word_count_ + new_words) - old_words;
@@ -303,7 +307,10 @@ bool EditorCore::insert(const std::string& text) {
     const bool replaces = hasSelection();
     const size_t pos = replaces ? selection_.min() : cursor_.pos;
     const size_t removed_len = replaces ? selection_.length() : 0;
-    if (getLength() - removed_len + text.length() > kMaxDocumentBytes) {
+    const size_t added_lines = countNewlines(text, 0, text.size());
+    if (text.size() > kMaxDocumentBytes - (getLength() - removed_len) ||
+        (line_count_ + added_lines > kMaxDocumentLines &&
+         line_count_ + added_lines - countNewlines(text_cache_, pos, pos + removed_len) > kMaxDocumentLines)) {
         // The document is at the size limit of the device. The edit does not go in: a larger
         // document could not be read back from the card.
         edit_refused_ = true;
@@ -311,6 +318,7 @@ bool EditorCore::insert(const std::string& text) {
     }
     const std::string replaced = replaces ? text_cache_.substr(pos, removed_len) : std::string();
 
+    const bool extend_line = !replaces && !added_lines;
     editText(pos, removed_len, text);
 
     // The replacement of the selection is one undo step. A user sees "type over a word" as one
@@ -325,7 +333,12 @@ bool EditorCore::insert(const std::string& text) {
 
     cursor_.pos = pos + text.length();
     selection_.start = selection_.end = cursor_.pos;
-    updateCursorLineCol();
+    if (extend_line) {
+        // editText already advanced the line anchor with the insertion.
+        cursor_.col += utf8::countChars(text, 0, text.size());
+    } else {
+        updateCursorLineCol();
+    }
     return true;
 }
 
@@ -447,8 +460,12 @@ size_t EditorCore::findPrev(const std::string& query, size_t from) const {
 }
 
 std::string EditorCore::getTextAroundCursor(size_t chars_before, size_t chars_after) const {
-    size_t start = (cursor_.pos > chars_before) ? cursor_.pos - chars_before : 0;
-    size_t end = std::min(cursor_.pos + chars_after, text_cache_.length());
+    size_t start = cursor_.pos;
+    size_t end = cursor_.pos;
+    for (size_t i = 0; i < chars_before && start > 0; ++i)
+        start = utf8::prevCharStart(text_cache_, start);
+    for (size_t i = 0; i < chars_after && end < text_cache_.size(); ++i)
+        end = utf8::nextCharStart(text_cache_, end);
     return text_cache_.substr(start, end - start);
 }
 
@@ -457,18 +474,13 @@ std::string EditorCore::getTextAroundCursor(size_t chars_before, size_t chars_af
 // ============================================================================
 
 size_t EditorCore::windowWordCount(size_t pos, size_t removed_len) const {
-    // The range starts at a space before `pos` and ends at a space after the edit. A word is a
-    // run of characters that are not spaces. Thus the range holds all the words that the edit can
-    // change, and no word crosses the ends of the range.
+    // A word starts at a transition from whitespace to non-whitespace.
+    // Include one unchanged character on each side. The left edge contributes
+    // the same count before and after the edit, even in a very long word.
     const std::string& text = text_cache_;
-    size_t start = pos;
-    while (start > 0 && !utf8::isSpace(utf8::decodeAt(text, utf8::prevCharStart(text, start)))) {
-        start = utf8::prevCharStart(text, start);
-    }
+    const size_t start = pos ? utf8::prevCharStart(text, pos) : 0;
     size_t end = pos + removed_len;
-    while (end < text.length() && !utf8::isSpace(utf8::decodeAt(text, end))) {
-        end = utf8::nextCharStart(text, end);
-    }
+    if (end < text.size()) end = utf8::nextCharStart(text, end);
     return countWords(text, start, end);
 }
 

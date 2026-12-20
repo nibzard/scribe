@@ -47,10 +47,10 @@ STORAGE_FLAGS = -I$(STORAGE_DIR) -I$(HOST_DIR) -I$(IDF_PATH)/components/json/cJS
 
 TESTS = test_piece_table test_undo_stack test_editor_core test_line_layout \
         test_keymap test_key_report_tracker test_ble_hid test_key_pipeline test_keybinding \
-        test_fonts test_wifi_policy test_save_coordinator \
+        test_fonts test_wifi_policy test_ai_context test_save_coordinator \
         test_file_utils test_storage_recovery test_storage_metadata
 
-.PHONY: all run clean $(TESTS)
+.PHONY: all run clean benchmark $(TESTS)
 
 all: $(TESTS)
 
@@ -99,14 +99,16 @@ test_wifi_policy: test_wifi_policy.cpp $(SERVICES_DIR)/wifi_policy.cpp
 test_save_coordinator: test_save_coordinator.cpp $(MAIN_DIR)/save_coordinator.cpp
 	$(CXX) $(CXXFLAGS) -I$(MAIN_DIR) -o $@ $^ $(UNITY_OBJ)
 
-$1
 $(UNITY_OBJ): $(UNITY_SRC)
 	$(CC) -std=c11 -O1 -c -o $@ $<
 
 $(CJSON_OBJ): $(CJSON_SRC)
 	$(CC) -std=c11 -O1 -c -o $@ $<
 
-test_file_utils: test_file_utils.cpp $(HOST_STORAGE_SRCS)
+test_ai_context: test_ai_context.cpp
+	$(CXX) $(CXXFLAGS) -o $@ $^ $(UNITY_OBJ)
+
+test_file_utils: test_file_utils.cpp ../components/scribe_export/export_sd.cpp $(HOST_STORAGE_SRCS)
 	$(CXX) $(CXXFLAGS) $(STORAGE_FLAGS) -o $@ $^ $(UNITY_OBJ)
 
 test_storage_recovery: test_storage_recovery.cpp $(HOST_STORAGE_SRCS)
@@ -118,5 +120,9 @@ test_storage_metadata: test_storage_metadata.cpp $(HOST_STORAGE_SRCS)
 run: all
 	@status=0; for test in $(TESTS); do echo "== $$test"; ./$$test || status=1; done; exit $$status
 
+benchmark: bench_editor.cpp $(EDITOR_CORE_SRCS)
+	$(CXX) $(CXXFLAGS) -O2 -o test_bench_editor $^
+	./test_bench_editor
+
 clean:
-	rm -f $(TESTS) $(UNITY_OBJ) $(CJSON_OBJ)
+	rm -f test_bench_editor $(TESTS) $(UNITY_OBJ) $(CJSON_OBJ)

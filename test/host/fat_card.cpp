@@ -124,8 +124,9 @@ size_t hookRead(void* ptr, size_t size, size_t count, FILE* file) {
     size_t read;
     if (f) {
         // The file is shorter than the caller expects
-        const size_t bytes = std::min(size * count, f->limit);
+        const size_t bytes = f->limit == kNoLimit ? 0 : std::min(size * count, f->limit);
         read = (bytes > 0) ? fread(ptr, 1, bytes, file) : 0;
+        errno = f->error;
         retire(f);
     } else {
         read = fread(ptr, size, count, file);
@@ -140,7 +141,7 @@ size_t hookWrite(const void* ptr, size_t size, size_t count, FILE* file) {
     size_t written;
     if (f) {
         // The card takes a part of the data
-        const size_t bytes = std::min(size * count, f->limit);
+        const size_t bytes = f->limit == kNoLimit ? 0 : std::min(size * count, f->limit);
         written = (bytes > 0) ? fwrite(ptr, 1, bytes, file) : 0;
         errno = f->error;
         retire(f);

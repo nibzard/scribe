@@ -921,9 +921,44 @@ void test_an_edit_past_the_document_limit_is_refused(void) {
 }
 
 // Main test runner
+void test_multilingual_context_and_local_word_counts() {
+    EditorCore editor;
+    editor.load("Ač世🙂 Z");
+    editor.moveCursor(std::string("Ač").size());
+    TEST_ASSERT_EQUAL_STRING("č世🙂", editor.getTextAroundCursor(1, 2).c_str());
+    editor.insert("　");
+    TEST_ASSERT_EQUAL(3, editor.getWordCount());
+    TEST_ASSERT_EQUAL(3, editor.getCursor().col);
+    editor.undo();
+    TEST_ASSERT_EQUAL(2, editor.getWordCount());
+    editor.redo();
+    TEST_ASSERT_EQUAL(3, editor.getWordCount());
+    editor.insert("世\n🙂");
+    TEST_ASSERT_EQUAL(1, editor.getCursor().line);
+    TEST_ASSERT_EQUAL(1, editor.getCursor().col);
+}
+
+void test_line_limit_prevents_layout_exhaustion_and_allows_replacements() {
+    EditorCore editor;
+    const std::string lines(kMaxDocumentLines - 1, '\n');
+    TEST_ASSERT_TRUE(fitsDocument(lines));
+    TEST_ASSERT_FALSE(fitsDocument(lines + "\n"));
+    editor.load(lines);
+    const auto revision = editor.getRevision();
+    TEST_ASSERT_FALSE(editor.insert("\n"));
+    TEST_ASSERT_EQUAL(revision, editor.getRevision());
+    editor.selectRange(0, 1);
+    TEST_ASSERT_TRUE(editor.insert("x\n"));
+    TEST_ASSERT_EQUAL(kMaxDocumentLines, editor.getLineCount());
+    editor.undo();
+    TEST_ASSERT_TRUE(editor.textRef() == lines);
+}
+
 int main(void) {
     UNITY_BEGIN();
 
+    RUN_TEST(test_line_limit_prevents_layout_exhaustion_and_allows_replacements);
+    RUN_TEST(test_multilingual_context_and_local_word_counts);
     RUN_TEST(test_load_sets_counts_and_cursor);
     RUN_TEST(test_move_cursor_relative_bounds);
     RUN_TEST(test_move_cursor_word);

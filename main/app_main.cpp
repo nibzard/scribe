@@ -152,11 +152,10 @@ struct StorageRequest {
     // Save: the document of the UI task at the time of the request
     uint32_t generation = 0;
 
-    // Export: the document, the extension of the file, and the folder of the project.
+    // Export: the document and file extension. Resolve the project folder at dispatch.
     // ExportLogs: the report.
     std::string text;
     std::string extension;
-    std::string project_path;
 
     // PowerOff: the position of the cursor goes to the session file
     std::string project_id;
@@ -426,6 +425,7 @@ static bool tryQueueSave(bool user_requested) {
     StorageRequest* req = nullptr;
     if (!makeRequest(StorageRequestType::Save, req)) {
         SaveResult failed;
+        g_ui->setSaveFailed(true);
         failed.step = g_saves.saveNotQueued(user_requested, xTaskGetTickCount());
         handleStep(failed);
         return false;
@@ -438,6 +438,7 @@ static bool tryQueueSave(bool user_requested) {
         // The queue is full: one request is not executed. The command of the user must
         // not wait for a result that never comes.
         SaveResult failed;
+        g_ui->setSaveFailed(true);
         failed.step = g_saves.saveNotQueued(user_requested, xTaskGetTickCount());
         handleStep(failed);
         return false;
@@ -737,6 +738,7 @@ static void handleEvent(const Event& event) {
             break;
         case EventType::STORAGE_MOUNT_RESULT:
             g_ui->handleStorageMountResult(event.int_param == 1);
+            if (event.int_param == 1) handleCardMountedAgain();
             break;
         case EventType::STORAGE_FORMAT_STATUS: {
             std::unique_ptr<StorageFormatStatus> status(
@@ -1015,7 +1017,11 @@ static void handleSaveRequest(const StorageRequest& req) {
 
     bool success = false;
     bool recovery_pending = false;
-    if (storage.isMounted() && !storage.isSuspended()) {
+    auto& library = ProjectLibrary::getInstance();
+    // A card can change between enqueue and dispatch. Never recreate a missing
+    // folder or write a stale request through an ambiguous library mapping.
+    if (storage.isMounted() && !storage.isSuspended() &&
+        library.canAccessProject(req.snapshot.project_id)) {
         AutosaveManager& autosave = AutosaveManager::getInstance();
         DocSnapshot snap{
             .project_id = req.snapshot.project_id,
@@ -1060,7 +1066,7 @@ static void handleSaveRequest(const StorageRequest& req) {
         }
         storage.refreshFreeSpace();
     } else {
-        ESP_LOGW(TAG, "The save of %s did not start. The card is not available for the firmware.",
+        ESP_LOGW(TAG, "The save of %s did not start. The project or card is unavailable.",
                  req.snapshot.project_id.c_str());
     }
 
@@ -1149,7 +1155,7 @@ static esp_err_t mountAndLoadLibrary() {
     esp_err_t ret = storage.mountCard();
     if (ret == ESP_OK) {
         // The files on the card can be different from the files in the memory
-        ProjectLibrary::getInstance().load();
+        ret = ProjectLibrary::getInstance().load();
         storage.refreshFreeSpace();
     } else {
         ESP_LOGW(TAG, "The mount failed: %s", esp_err_to_name(ret));
@@ -1221,8 +1227,8 @@ static void storage_task(void* arg) {
 
             case StorageRequestType::Export: {
                 const esp_err_t ret =
-                    storage.isMounted() && !storage.isSuspended()
-                        ? exportToSD(req->project_path, req->text, req->extension)
+                    storage.isMounted() && !storage.isSuspended() && library.canAccessProject(req->project_id)
+                        ? exportToSD(getProjectDir(req->project_id), req->text, req->extension)
                         : ESP_ERR_INVALID_STATE;
                 if (ret != ESP_OK) {
                     ESP_LOGW(TAG, "The export failed: %s", esp_err_to_name(ret));
@@ -1315,7 +1321,7 @@ static void storage_task(void* arg) {
                 // The manuscript on the card goes to the snapshots folder, then the recovered
                 // text takes its place. The moves run on this task, one at a time.
                 esp_err_t ret = ESP_ERR_INVALID_STATE;
-                if (storage.isMounted() && !storage.isSuspended()) {
+                if (storage.isMounted() && !storage.isSuspended() && library.canAccessProject(req->project_id)) {
                     if (req->recovery_preview) {
                         ret = restoreVerified(req->project_id, *req->recovery_preview);
                     }
@@ -1330,7 +1336,7 @@ static void storage_task(void* arg) {
 
             case StorageRequestType::DiscardRecovered: {
                 esp_err_t ret = ESP_ERR_INVALID_STATE;
-                if (storage.isMounted() && !storage.isSuspended()) {
+                if (storage.isMounted() && !storage.isSuspended() && library.canAccessProject(req->project_id)) {
                     ret = discardRecoveredContent(req->project_id);
                 }
                 if (ret != ESP_OK) {
@@ -1343,7 +1349,7 @@ static void storage_task(void* arg) {
 
             case StorageRequestType::PowerOff: {
                 if (storage.isMounted()) {
-                    if (!req->project_id.empty()) {
+                    if (library.canAccessProject(req->project_id)) {
                         EditorState state;
                         state.cursor_pos = req->cursor_pos;
                         state.scroll_offset = 0;
@@ -1525,12 +1531,12 @@ extern "C" void app_main(void)
 
     // The storage task does the work that needs the card
     ui.setExportRequestCallback(
-        [](const std::string& project_path, const std::string& content, const std::string& extension) {
+        [](const std::string& project_id, const std::string& content, const std::string& extension) {
             StorageRequest* req = nullptr;
             if (!makeRequest(StorageRequestType::Export, req)) {
                 return false;
             }
-            req->project_path = project_path;
+            req->project_id = project_id;
             req->text = content;
             req->extension = extension;
             return queueStorageRequest(req);

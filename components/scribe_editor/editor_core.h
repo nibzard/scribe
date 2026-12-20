@@ -128,6 +128,9 @@ public:
     std::string getTextAroundCursor(size_t chars_before = 500, size_t chars_after = 500) const;
 
     // Revision counter (increments on text changes)
+    const TextChange* changeSince(uint64_t revision) const {
+        return has_change_ && revision + 1 == revision_ ? &change_ : nullptr;
+    }
     uint64_t getRevision() const { return revision_; }
 
 private:
@@ -147,6 +150,8 @@ private:
     size_t line_count_ = 1;
     size_t word_count_ = 0;
     uint64_t revision_ = 0;
+    TextChange change_{};
+    bool has_change_ = false;
 
     // Row navigation
     RowNavigator* row_navigator_ = nullptr;
