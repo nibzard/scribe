@@ -184,8 +184,10 @@ machine, so the checks were the device build, the simulator build, and the host 
   channels at 48 kHz and opens the ES8388 and ES7210 for the whole runtime, even when nothing
   plays.
 - The ESP32-C6 (Wi-Fi over esp_hosted) stays powered even when Wi-Fi is off in Settings.
-- `PowerManager::resumeFromSleep` sets the backlight to 50% instead of
-  `settings_.brightness`. Several items are still TODO: stop USB host, lower CPU frequency.
+- `PowerManager::resumeFromSleep` sets the backlight to 50%, then the wake callback
+  (`UIApp::init` in `ui_app.cpp`) sets `settings_.brightness`, so the user sees the saved
+  value. There is no brightness bug. Several items are still TODO: stop USB host, lower CPU
+  frequency.
 - The MIPI-DSI panel always refreshes from the PSRAM framebuffer. This load cannot be avoided.
 - The INA226 is not detected (log), so current draw cannot be measured and the battery
   percentage is estimated. If the battery gets hot while USB-C is connected, the main cause
@@ -197,6 +199,15 @@ machine, so the checks were the device build, the simulator build, and the host 
   cut of the C6 is possible.
 - Nothing plays a sound. Only `app_main` and diagnostics use `AudioManager`. The IMU polls at
   20 Hz, but the UI reads the orientation only every 250 ms.
-- LVGL 9 pauses its redraw timer when no area is invalid (`lv_refr.c`). The idle wakeups come
-  from the tick, the indev read timer, and the cursor blink.
+- LVGL 9 pauses its redraw timer when no area is invalid (`lv_refr.c`). The idle wakeups at
+  about 550/s come from the port tick (200/s), the 5 ms timeout of `ui_task` (200/s), the
+  three 10 ms timeouts of the `kbd_host` loop (`keyboard_host.cpp`, about 100/s), the indev
+  read timer (33 ms, with an I2C read each time), and the IMU poll (20 Hz). The editor caret
+  does not blink and the HUD has no clock; neither is a wakeup source.
+- The failure branch of `UIApp::init` (DSI init failed) is not safe on the device:
+  `lvgl_port_init` has already started the port task and timer, the branch calls `lv_init()`
+  again, and `ui_task` and the port task then both call `lv_timer_handler()` with no lock.
 - Design note: `/notes/2026-12-20-scribe-power-management-design.md`.
+- Issues (2026-12-20): #39 boot loop, #32 measurement baseline, #33 event-driven UI loop,
+  #34 C6 power and Wi-Fi modes, #35 audio and IMU, #36 USB host and sleep, #37 PM and DFS,
+  #38 Dim and Doze.
