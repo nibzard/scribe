@@ -832,6 +832,67 @@ void test_cursor_snaps_to_a_character_start(void) {
                              "b", editor.getText().c_str());
 }
 
+// An edit with more text than the undo limit is in the document, but the user cannot undo
+// it, and the edits before it are gone too. The editor tells the UI one time.
+void test_an_edit_over_the_undo_limit_is_applied_and_the_history_is_lost(void) {
+    EditorCore editor;
+    editor.load("");
+    editor.insert("first");
+    TEST_ASSERT_TRUE(editor.canUndo());
+    TEST_ASSERT_FALSE(editor.consumeUndoHistoryLost());
+
+    const std::string big(UndoStack::kMaxUndoableEditBytes + 1, 'x');
+    editor.insert(big);
+    TEST_ASSERT_EQUAL(5 + big.size(), editor.getLength());
+    TEST_ASSERT_FALSE(editor.canUndo());
+    TEST_ASSERT_TRUE(editor.consumeUndoHistoryLost());
+    TEST_ASSERT_FALSE(editor.consumeUndoHistoryLost());  // one time
+
+    // The edits after it are undoable again
+    editor.insert("last");
+    TEST_ASSERT_TRUE(editor.canUndo());
+    editor.undo();
+    TEST_ASSERT_EQUAL(5 + big.size(), editor.getLength());
+
+    // A deletion over the limit is the same
+    editor.selectRange(0, editor.getLength());
+    editor.deleteSelection();
+    TEST_ASSERT_EQUAL(0, editor.getLength());
+    TEST_ASSERT_FALSE(editor.canUndo());
+    TEST_ASSERT_TRUE(editor.consumeUndoHistoryLost());
+}
+
+// The limits hold after undo and redo: a push after undos drops the redo commands first.
+void test_undo_limits_hold_after_undo_and_redo(void) {
+    EditorCore editor;
+    editor.load("");
+    for (int i = 0; i < 6000; i++) {
+        editor.insert("ab");
+    }
+    TEST_ASSERT_EQUAL(12000, editor.getLength());
+    TEST_ASSERT_TRUE(editor.canUndo());
+
+    for (int i = 0; i < 50; i++) {
+        editor.undo();
+    }
+    TEST_ASSERT_EQUAL(11900, editor.getLength());
+    for (int i = 0; i < 50; i++) {
+        editor.redo();
+    }
+    TEST_ASSERT_EQUAL(12000, editor.getLength());
+    // One more edit: the stack has the command limit or less
+    editor.insert("c");
+    int undo_count = 0;
+    while (editor.canUndo()) {
+        editor.undo();
+        undo_count++;
+    }
+    TEST_ASSERT_TRUE(undo_count <= 5000);
+    // The undone commands are "ab" edits and the one "c" edit. The first edits are beyond
+    // the command limit, thus they stay in the document.
+    TEST_ASSERT_EQUAL(12001 - 1 - 2 * (undo_count - 1), editor.getLength());
+}
+
 // Main test runner
 int main(void) {
     UNITY_BEGIN();
@@ -867,6 +928,8 @@ int main(void) {
     RUN_TEST(test_undo_replace_selection_is_one_step);
     RUN_TEST(test_undo_history_has_a_command_limit);
     RUN_TEST(test_undo_history_has_a_text_limit);
+    RUN_TEST(test_an_edit_over_the_undo_limit_is_applied_and_the_history_is_lost);
+    RUN_TEST(test_undo_limits_hold_after_undo_and_redo);
     RUN_TEST(test_line_move_without_navigator_moves_by_paragraph);
     RUN_TEST(test_line_move_with_navigator_moves_by_rows);
     RUN_TEST(test_text_matches_piece_table_after_random_edits);

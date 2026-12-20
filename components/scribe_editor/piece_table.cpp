@@ -157,10 +157,44 @@ void PieceTable::compact() {
     pieces_.push_back(Piece(Piece::Type::ORIGINAL, 0, 0, original_buffer_->length()));
 }
 
+size_t PieceTable::unusedBytes() const {
+    size_t used_original = 0;
+    size_t used_add = 0;
+    for (const auto& p : pieces_) {
+        if (p.type == Piece::Type::ORIGINAL) {
+            used_original += p.length;
+        } else {
+            used_add += p.length;
+        }
+    }
+    const size_t unused_original = original_buffer_->size() > used_original
+                                       ? original_buffer_->size() - used_original
+                                       : 0;
+    const size_t unused_add =
+        add_buffer_->size() > used_add ? add_buffer_->size() - used_add : 0;
+    return unused_original + unused_add;
+}
+
 bool PieceTable::maybeCompact(size_t max_pieces) {
-    if (pieces_.size() <= max_pieces) return false;
-    compact();
-    return true;
+    if (pieces_.size() > max_pieces) {
+        compact();
+        return true;
+    }
+    // An empty document has no text to keep. The buffers of the text that the user deleted
+    // go away.
+    if (total_length_ == 0) {
+        if (original_buffer_->empty() && add_buffer_->empty() && pieces_.size() == 1) {
+            return false;
+        }
+        compact();
+        return true;
+    }
+    const size_t unused = unusedBytes();
+    if (unused > kMinUnusedBytes && unused > total_length_) {
+        compact();
+        return true;
+    }
+    return false;
 }
 
 PieceTableSnapshot PieceTable::createSnapshot() const {
@@ -173,7 +207,9 @@ PieceTableSnapshot PieceTable::createSnapshot() const {
 }
 
 void PieceTable::ensureUniqueAddBuffer() {
-    if (!add_buffer_.unique()) {
+    // A snapshot holds the add buffer (see the threading model in the header). The buffer of
+    // the snapshot must not change, thus the table takes a private copy before it appends.
+    if (add_buffer_.use_count() > 1) {
         add_buffer_ = std::make_shared<std::string>(*add_buffer_);
     }
 }

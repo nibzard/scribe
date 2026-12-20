@@ -9,6 +9,9 @@
     "on": "On",
     "off": "Off"
   },
+  "editor": {
+    "undo_lost": "That change is too large to undo. Earlier changes can't be undone either."
+  },
   "boot": {
     "tagline": "Open. Type. Your words are safe."
   },

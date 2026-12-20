@@ -29,14 +29,20 @@ class UndoStack {
 public:
     static constexpr size_t kDefaultMaxCommands = 5000;
     static constexpr size_t kDefaultMaxTextBytes = 512 * 1024;
+    // An edit with more text than this is not recorded. The edits before it cannot be undone
+    // safely either: their positions are not valid after the edit. The stack is empty after
+    // such an edit.
+    static constexpr size_t kMaxUndoableEditBytes = 1024 * 1024;
 
     UndoStack() = default;
 
     // Changes the limits. The change applies to the commands that are pushed later.
     void setLimits(size_t max_commands, size_t max_text_bytes);
 
-    // Record a command for undo. Commands that can be redone are discarded.
-    void push(const Command& cmd);
+    // Record a command for undo. Commands that can be redone are discarded. The function
+    // returns false when the command has more text than `kMaxUndoableEditBytes`: then the
+    // command is not recorded and the stack is empty.
+    bool push(const Command& cmd);
 
     // Perform undo
     Command undo();

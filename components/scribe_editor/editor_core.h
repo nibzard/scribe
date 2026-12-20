@@ -87,6 +87,14 @@ public:
     void setUndoLimits(size_t max_commands, size_t max_text_bytes) {
         undo_stack_.setLimits(max_commands, max_text_bytes);
     }
+    // True one time after an edit with more text than the undo limit: the device applied
+    // the edit, but the user cannot undo it, and the undo history before it is gone. The UI
+    // tells the user. The function clears the flag.
+    bool consumeUndoHistoryLost() {
+        const bool lost = undo_history_lost_;
+        undo_history_lost_ = false;
+        return lost;
+    }
 
     // Find
     struct Match {
@@ -115,6 +123,8 @@ public:
 private:
     PieceTable piece_table_;
     UndoStack undo_stack_;
+    // Set when `undo_stack_.push` refuses a command. See `consumeUndoHistoryLost`.
+    bool undo_history_lost_ = false;
     Cursor cursor_;
     Selection selection_;
     EditorMode mode_;

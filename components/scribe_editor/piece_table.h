@@ -28,10 +28,21 @@ struct PieceTableSnapshot {
     size_t total_length = 0;
 };
 
+// The piece table of a document.
+//
+// Threading model: all calls of a PieceTable run on the UI task, also `createSnapshot`. A
+// snapshot shares the buffers of the table through `shared_ptr`. The buffers of a snapshot
+// never change: before the table appends to the add buffer, it makes a private copy when a
+// snapshot holds that buffer. The original buffer is never changed, only replaced. The
+// storage task reads only the buffers of a snapshot that the UI task gave it.
 class PieceTable {
 public:
     // The piece list is rebuilt when it grows past this count. See maybeCompact().
     static constexpr size_t kCompactThreshold = 256;
+    // The table also compacts when the buffers hold more unused bytes than this and more
+    // than the live text. A compaction copies the live text, thus it must free more than
+    // it costs.
+    static constexpr size_t kMinUnusedBytes = 32 * 1024;
 
     PieceTable();
     ~PieceTable() = default;
@@ -64,12 +75,22 @@ public:
     // Snapshot for background serialization
     PieceTableSnapshot createSnapshot() const;
 
-    // Rebuild from the current text. The result is one piece.
+    // Rebuild from the current text. The result is one piece, and the buffers hold the text
+    // of the document only.
     void compact();
 
-    // Compacts when the piece list has more than `max_pieces` pieces. Returns true when it
-    // compacted. Without a limit, each edit adds a piece, and edits become slower over time.
+    // Compacts when the piece list has more than `max_pieces` pieces, or when the buffers
+    // hold more unused bytes than `kMinUnusedBytes` and more than the live text. An empty
+    // document releases its buffers. Returns true when it compacted. Without the piece
+    // limit, each edit adds a piece. Without the byte limit, the add buffer grows with
+    // every deletion and never shrinks while the user types at the end of the document.
     bool maybeCompact(size_t max_pieces = kCompactThreshold);
+
+    // The bytes of the buffers
+    size_t originalBufferBytes() const { return original_buffer_->size(); }
+    size_t addBufferBytes() const { return add_buffer_->size(); }
+    // The bytes of the buffers that no piece uses
+    size_t unusedBytes() const;
 
 private:
     // Original document buffer (immutable)

@@ -310,9 +310,11 @@ void EditorCore::insert(const std::string& text) {
     // The replacement of the selection is one undo step. A user sees "type over a word" as one
     // action, thus one undo brings the word back.
     if (replaces) {
-        undo_stack_.push(Command{CommandType::REPLACE, pos, text, removed_len, replaced});
+        undo_history_lost_ |= !undo_stack_.push(
+            Command{CommandType::REPLACE, pos, text, removed_len, replaced});
     } else {
-        undo_stack_.push(Command{CommandType::INSERT, pos, text, text.length(), std::string()});
+        undo_history_lost_ |= !undo_stack_.push(
+            Command{CommandType::INSERT, pos, text, text.length(), std::string()});
     }
 
     cursor_.pos = pos + text.length();
@@ -332,7 +334,8 @@ void EditorCore::removeRange(size_t start, size_t end) {
     const size_t length = end - start;
     const std::string deleted = text_cache_.substr(start, length);
     editText(start, length, "");
-    undo_stack_.push(Command{CommandType::DELETE, start, deleted, length, std::string()});
+    undo_history_lost_ |= !undo_stack_.push(
+        Command{CommandType::DELETE, start, deleted, length, std::string()});
 
     cursor_.pos = start;
     clearSelection();

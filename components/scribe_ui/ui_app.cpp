@@ -1715,6 +1715,10 @@ void UIApp::updateEditor() {
     if (hud_visible_) {
         updateHUD();
     }
+    if (editor_ && editor_->consumeUndoHistoryLost()) {
+        // The edit is in the document, but the user cannot undo it.
+        showToast(Strings::getInstance().get("editor.undo_lost"));
+    }
 }
 
 void UIApp::refreshHUD() {

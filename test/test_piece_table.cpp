@@ -3,6 +3,7 @@
 
 #include <unity.h>
 #include "piece_table.h"
+#include <algorithm>
 #include <string>
 
 // Unity test fixtures
@@ -406,6 +407,134 @@ void test_load_empty(void) {
     TEST_ASSERT_EQUAL(0, pt.length());
 }
 
+// ============================================================================
+// Memory: the buffers of a table (docs/plans/remediation.md, step 6)
+// ============================================================================
+
+// The text of a snapshot, piece by piece
+static std::string snapshotTextForTest(const PieceTableSnapshot& snapshot) {
+    std::string out;
+    for (const auto& p : snapshot.pieces) {
+        const std::string& buffer =
+            (p.type == Piece::Type::ORIGINAL) ? *snapshot.original_buffer : *snapshot.add_buffer;
+        out.append(buffer, p.start, p.length);
+    }
+    return out;
+}
+
+// 100,000 insert/backspace cycles at the end of an empty document. The piece count stays at
+// one, thus the piece limit never compacts. The table must release the add buffer on the
+// way: at the end, no text is live and no byte is in a buffer.
+void test_insert_backspace_cycles_release_the_buffers(void) {
+    PieceTable pt;
+    pt.load("");
+    size_t peak = 0;
+    for (int i = 0; i < 100000; i++) {
+        pt.insert(pt.length(), "x");
+        pt.remove(pt.length() - 1, pt.length());
+        pt.maybeCompact();
+        peak = std::max(peak, pt.addBufferBytes() + pt.originalBufferBytes());
+    }
+    TEST_ASSERT_EQUAL(0, pt.length());
+    TEST_ASSERT_EQUAL(1, pt.pieceCount());
+    TEST_ASSERT_EQUAL(0, pt.addBufferBytes());
+    TEST_ASSERT_EQUAL(0, pt.originalBufferBytes());
+    // The buffer never grows past the unused-byte limit plus one edit.
+    TEST_ASSERT_TRUE(peak <= PieceTable::kMinUnusedBytes + 1);
+}
+
+// Bytes that no piece uses go away when they are more than the live text. A compaction
+// copies the live text, thus it must free more than it costs.
+void test_unused_bytes_over_the_live_text_compact(void) {
+    PieceTable pt;
+    pt.load(std::string(10 * 1024, 'a'));
+    TEST_ASSERT_EQUAL(0, pt.unusedBytes());
+
+    const std::string block(100 * 1024, 'b');
+    pt.insert(pt.length(), block);
+    pt.remove(pt.length() - block.size(), pt.length());
+    TEST_ASSERT_TRUE(pt.unusedBytes() > PieceTable::kMinUnusedBytes);
+    TEST_ASSERT_TRUE(pt.maybeCompact());
+    TEST_ASSERT_EQUAL(0, pt.unusedBytes());
+    TEST_ASSERT_EQUAL(10 * 1024, pt.addBufferBytes() + pt.originalBufferBytes());
+    TEST_ASSERT_EQUAL(1, pt.pieceCount());
+    TEST_ASSERT_EQUAL_STRING(std::string(10 * 1024, 'a').c_str(), pt.getText().c_str());
+}
+
+// Unused bytes that are fewer than the live text stay: a compaction would copy more than
+// it frees.
+void test_unused_bytes_under_the_live_text_stay(void) {
+    PieceTable pt;
+    pt.load(std::string(200 * 1024, 'a'));
+    const std::string block(40 * 1024, 'b');
+    pt.insert(pt.length(), block);
+    pt.remove(pt.length() - block.size(), pt.length());
+    TEST_ASSERT_TRUE(pt.unusedBytes() > PieceTable::kMinUnusedBytes);
+    TEST_ASSERT_FALSE(pt.maybeCompact());
+    TEST_ASSERT_EQUAL(40 * 1024, pt.unusedBytes());
+}
+
+// A document that becomes empty releases the text that it had.
+void test_an_empty_document_releases_its_buffers(void) {
+    PieceTable pt;
+    pt.load(std::string(50 * 1024, 'a'));
+    pt.remove(0, pt.length());
+    TEST_ASSERT_TRUE(pt.maybeCompact());
+    TEST_ASSERT_EQUAL(0, pt.addBufferBytes());
+    TEST_ASSERT_EQUAL(0, pt.originalBufferBytes());
+    TEST_ASSERT_EQUAL(1, pt.pieceCount());
+    TEST_ASSERT_FALSE(pt.maybeCompact());  // nothing left to do
+}
+
+// A snapshot keeps its text when the table compacts after it: the snapshot holds the old
+// buffers.
+void test_a_snapshot_keeps_its_text_across_a_compaction(void) {
+    PieceTable pt;
+    pt.load("The original text.");
+    const PieceTableSnapshot snapshot = pt.createSnapshot();
+    const std::string block(100 * 1024, 'b');
+    pt.insert(pt.length(), block);
+    pt.remove(pt.length() - block.size(), pt.length());
+    TEST_ASSERT_TRUE(pt.maybeCompact());
+    TEST_ASSERT_EQUAL_STRING("The original text.", snapshotTextForTest(snapshot).c_str());
+}
+
+// Randomized edits against a reference string. The buffers stay within the live text, the
+// unused-byte limit and one edit.
+void test_random_edits_match_a_reference_and_bound_the_buffers(void) {
+    PieceTable pt;
+    std::string reference = "start";
+    pt.load(reference);
+    uint32_t seed = 4242;
+    auto next = [&seed]() {
+        seed = seed * 1103515245u + 12345u;
+        return (seed >> 8) & 0xFFFFFF;
+    };
+    size_t peak_unused = 0;
+    for (int i = 0; i < 5000; i++) {
+        const size_t length = pt.length();
+        if (next() % 2 == 0 || length == 0) {
+            const std::string text = (next() % 5 == 0) ? std::string(300, 'z') : "ab";
+            const size_t pos = next() % (length + 1);
+            pt.insert(pos, text);
+            reference.insert(pos, text);
+        } else {
+            const size_t start = next() % length;
+            const size_t end = std::min(length, start + (next() % 7));
+            pt.remove(start, end);
+            reference.erase(start, end - start);
+        }
+        pt.maybeCompact();
+        peak_unused = std::max(peak_unused, pt.unusedBytes());
+        if (i % 50 == 0) {
+            TEST_ASSERT_EQUAL_STRING(reference.c_str(), pt.getText().c_str());
+        }
+    }
+    TEST_ASSERT_EQUAL_STRING(reference.c_str(), pt.getText().c_str());
+    TEST_ASSERT_TRUE(peak_unused <= std::max<size_t>(PieceTable::kMinUnusedBytes, reference.size()) + 300);
+    TEST_ASSERT_TRUE(pt.pieceCount() <= PieceTable::kCompactThreshold);
+}
+
 // Main test runner
 int main(void) {
     UNITY_BEGIN();
@@ -445,6 +574,12 @@ int main(void) {
     RUN_TEST(test_get_range_uses_no_temporary_buffers);
     RUN_TEST(test_load_initial_content);
     RUN_TEST(test_load_empty);
+    RUN_TEST(test_insert_backspace_cycles_release_the_buffers);
+    RUN_TEST(test_unused_bytes_over_the_live_text_compact);
+    RUN_TEST(test_unused_bytes_under_the_live_text_stay);
+    RUN_TEST(test_an_empty_document_releases_its_buffers);
+    RUN_TEST(test_a_snapshot_keeps_its_text_across_a_compaction);
+    RUN_TEST(test_random_edits_match_a_reference_and_bound_the_buffers);
 
     return UNITY_END();
 }

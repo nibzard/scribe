@@ -6,13 +6,20 @@ void UndoStack::setLimits(size_t max_commands, size_t max_text_bytes) {
     trim();
 }
 
-void UndoStack::push(const Command& cmd) {
+bool UndoStack::push(const Command& cmd) {
+    if (commandBytes(cmd) > kMaxUndoableEditBytes) {
+        // The edit is too large to hold for undo. The edits before it are not safe to undo
+        // without it, thus the history starts again.
+        clear();
+        return false;
+    }
     // Remove any redo history
     discardRedo();
     stack_.push_back(cmd);
     undo_index_ = stack_.size();
     text_bytes_ += commandBytes(cmd);
     trim();
+    return true;
 }
 
 Command UndoStack::undo() {
