@@ -194,6 +194,12 @@ CONFIG_ESP_HOSTED_NIMBLE_HCI_VHCI=y
 # The pairing must survive a restart. Without this option the bonds are in the RAM only.
 CONFIG_BT_NIMBLE_NVS_PERSIST=y
 CONFIG_BT_NIMBLE_MAX_BONDS=1
+# The internal RAM of the P4 is nearly full when the Wi-Fi is up (about 22 KB free). The
+# Bluetooth controller is on the C6, thus the buffers of the host need no DMA memory and
+# can live in the PSRAM.
+CONFIG_BT_NIMBLE_MEM_ALLOC_MODE_EXTERNAL=y
+# The low-water mark of the host task was 1300 bytes of 4096 in a scan.
+CONFIG_BT_NIMBLE_HOST_TASK_STACK_SIZE=5120
 CONFIG_BT_NIMBLE_ROLE_PERIPHERAL=n
 CONFIG_BT_NIMBLE_ROLE_BROADCASTER=n
 ```
@@ -204,8 +210,11 @@ Facts behind the options:
   (`components/bt/host/nimble/Kconfig.in:1356`). The example of ESP-Hosted sets it off for
   the same reason.
 - `BT_NIMBLE_NVS_PERSIST` is off by default (`Kconfig.in:278`).
-- The host task of NimBLE has a stack of 4096 bytes by default (`Kconfig.in:58`). Phase 0
-  measures the high-water mark.
+- `BT_NIMBLE_MEM_ALLOC_MODE_INTERNAL` is the default (`Kconfig.in:2-35`). With it,
+  `nimble_port_init` fails after the Wi-Fi is up: the internal heap has 22 KB free, and the
+  host needs about 60 KB for its buffers. Phase 0 measured this.
+- The host task of NimBLE has a stack of 4096 bytes by default (`Kconfig.in:58`). The
+  low-water mark in a scan was 1300 bytes (Phase 0), thus the stack is 5120 bytes.
 
 `sdkconfig.wokwi` gets `# CONFIG_BT_ENABLED is not set`. The simulator has no C6.
 
@@ -317,8 +326,17 @@ request a larger MTU.
 | Ready | The link is lost | A wait of 1 second, then Searching |
 | Any | The setting goes off, or the device sleeps | Off |
 
-In `Searching`, the scan is fast for 5 seconds (window 30 ms, interval 60 ms), then it has
-a low duty cycle (window 15 ms, interval 1200 ms). `Ready` cancels the scan.
+The scan has no duplicate filter in the controller. With the filter, the C6 reports the
+advertisement of a connectable device and drops its scan response, and the name and the
+HID service UUID of a keyboard are in the scan response (Phase 0).
+
+The scan has a low duty cycle: a window of 11.25 ms and an interval of 80 ms (14 percent).
+A scan with a high duty cycle sends a burst of reports. The SDIO read task of ESP-Hosted
+cannot buffer the burst when the internal heap is low, and it asserts (risk R10).
+
+In `Pairing`, the scan restarts every 12 seconds, thus every device comes back in the next
+cycle. In `Searching`, the scan has a window of 15 ms and an interval of 1200 ms.
+`Ready` cancels the scan.
 
 Tasks:
 | Task | Work |
@@ -353,6 +371,10 @@ Rules:
 2. The Bluetooth stack stops before the last `release`: `nimble_port_stop`, then
    `nimble_port_deinit`, then `hosted_link_release`.
 3. The C6 has power when Wi-Fi is on or the Bluetooth keyboard is on.
+4. The Bluetooth stack starts after the Wi-Fi init. With the BLE host up before
+   `WiFiManager::init()`, the C6 does not answer the Wi-Fi init RPC, and ESP-Hosted
+   restarts the P4 in a loop (Phase 0, risk R9). `UIApp::applySettings` starts the service
+   after `WiFiManager::init`, and `BleKeyboard::start` waits until the Wi-Fi stack is up.
 
 Status of the two branches:
 - On `main`, `WiFiManager` powers the C6 in its own code and nothing stops the transport.
@@ -374,10 +396,14 @@ during the light sleep. The state of the transport after the wake is not known. 
 start give a known state.
 
 ### 4.9 Memory and latency budget
-- The NimBLE host needs about 60 to 80 KB of internal heap with its buffers and its task.
-- Target: at least 100 KB of internal heap is free with the Bluetooth keyboard on and
-  connected. Phase 0 and Phase 6 measure `esp_get_free_heap_size` and
-  `esp_get_minimum_free_heap_size`.
+- Measured on 2026-12-20 (Phase 0): with the Wi-Fi up, 22 KB of internal heap is free, and
+  the largest block is 19 KB. After `nimble_port_init` and the sync, 16 KB is free. The
+  NimBLE host uses about 5 KB of internal heap when its buffers are in the PSRAM (its task
+  stack and some structures).
+- The target was 100 KB of free internal heap with the keyboard on. The target is not met.
+  The heap of the P4 is the blocker of this feature (risk R10). The heap belongs to the
+  power plan; the candidates are `CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP=y` and a lower
+  `CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL`.
 - Target: a notification becomes a `KeyEvent` in 2 ms, and the connection interval is 15 ms
   or less. The device connects with an interval of 7.5 to 15 ms and accepts the requests of
   the keyboard (`BLE_GAP_EVENT_CONN_UPDATE_REQ` returns 0).
@@ -450,13 +476,15 @@ branch of `test/CMakeLists.txt` (`add_scribe_test`).
 | ID | Risk | Evidence | Mitigation |
 |---|---|---|---|
 | R1 | The C6 firmware of the M5Tab5 has no BLE controller. | The Tab5 ships with `ESP32C6-WiFi-SDIO-Interface-V1.4.1`. The Draftling project (same board) found that a C6 image without the BLE controller has no "HCI over SDIO" in its features. | Phase 0 reads the boot log. When the feature is absent: build the slave firmware of ESP-Hosted 1.4.x for the ESP32-C6 with `CONFIG_BT_ENABLED=y` (the slave defaults have it) and flash it. The C6 has no boot button: hold GPIO 9 low during the reset. A firmware update of the C6 from the device is a separate spec. |
-| R2 | The SDIO link is unstable with the HCI traffic. | Scribe runs the SDIO at 40 MHz (`CONFIG_ESP_HOSTED_SDIO_CLOCK_FREQ_KHZ=40000`). Draftling had CMD53 timeouts and lowered the clock to 20 MHz. | Phase 0 watches the log for SDIO errors. Lower the clock to 20000 when they show. |
+| R2 | The SDIO link is unstable with the HCI traffic. | Phase 0: the clock (40 MHz or 20 MHz) and the receive mode (streaming or packet) change nothing. The SDIO failures had the causes R9 and R10. | Closed for the clock. Phase 6 watches the log for SDIO errors. |
 | R3 | A target keyboard has no boot protocol. | Not verified. | Phase 0 reads the GATT table of each keyboard. When a keyboard has Report `0x2A4D` only, the Report Map parser moves into this version. |
 | R4 | The C6 is powered off by the Wi-Fi stop of the power-lifecycle branch. | `WiFiManager::powerOffModule` calls `esp_hosted_deinit` (uncommitted change). | Section 4.7: `hosted_link` is the one owner. The Wi-Fi branch adopts it when it merges. |
-| R5 | The stack uses more internal heap than expected. | The DSI buffers of LVGL need the internal RAM (`LESSONS_LEARNED.md:57-64`). | Phase 0 measures the heap. `BT_NIMBLE_ROLE_PERIPHERAL` and `BROADCASTER` are off. |
+| R5 | The stack uses more internal heap than expected. | Phase 0: 22 KB of internal heap is free with the Wi-Fi up. `nimble_port_init` fails with the internal allocation mode. | `BT_NIMBLE_MEM_ALLOC_MODE_EXTERNAL=y`. The host uses about 5 KB of internal heap. `BT_NIMBLE_ROLE_PERIPHERAL` and `BROADCASTER` are off. |
 | R6 | The first key is lost when the keyboard wakes and the device is not in a scan window. | The scan has a duty cycle. | Fast scan for 5 s after the start. The low-duty scan has a window of 15 ms every 1.2 s. Phase 6 measures the time to connect. |
 | R7 | A private address (RPA) of the keyboard breaks the reconnect. | Unknown for the two keyboards. | Phase 0 compares the address before and after a restart of each keyboard. An RPA needs `ble_hs_pvcy_rpa_config` and is a later version. |
 | R8 | The stop of the stack before the sleep is slow and delays the sleep. | Not measured. | Phase 5 measures. The sleep path waits for 500 ms at most. |
+| R9 | The Bluetooth stack starts before the Wi-Fi init. | Phase 0: the C6 does not answer the Wi-Fi init RPC (`sdmmc_send_cmd returned 0x107`), and ESP-Hosted restarts the P4 in a loop. The device plays the boot chime at each start. | Rule 4 of section 4.7: the stack starts after the Wi-Fi init. Phase 5 tests a Wi-Fi stop and start while the stack runs. |
+| R10 | The SDIO read task asserts when a burst of reports needs more DMA buffers than the pool has. | Phase 0: `assert failed: sdio_read_task (rxbuff)` and `esp_dma_capable_malloc: Not enough heap memory`. After 2 s with a scan at 100 percent duty, after 3 min with a scan at 14 percent duty. 16 KB of internal heap was free. | The heap of the P4 must grow (the power plan). The scan keeps a low duty cycle. Blocking for Phase 3. |
 
 ---
 
@@ -483,6 +511,11 @@ branch of `test/CMakeLists.txt` (`add_scribe_test`).
   UI reacts 250 ms late. Phase 5 does the change when the branch merges.
 - **A private address (RPA).** Phase 0 compares the address of each keyboard before and
   after a restart. A keyboard with a changing address is a later version (risk R7).
+- **A Wi-Fi stop and start while the Bluetooth stack runs.** Phase 0 found R9 for the first
+  Wi-Fi init. The power-lifecycle branch stops and starts the Wi-Fi driver while the stack
+  runs. Phase 5 tests that on that branch.
+- **The heap of the P4 (R10).** The Bluetooth keyboard needs more internal heap than the
+  device has with the Wi-Fi up. The power plan owns the heap.
 
 ---
 

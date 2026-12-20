@@ -8,13 +8,61 @@
 
 | Phase | State | Commit |
 |---|---|---|
-| 0 — Radio path spike | Not started. Needs the device. | — |
+| 0 — Radio path spike | In progress. The gate passed. The keyboard tests wait for the heap of the P4; see the findings below. The probe is on the local branch `test/ble-probe`. | — |
 | 1 — `KeyPipeline` | Done. Host tests and the device build pass. The USB check on the device is open. | `refactor(input): extract KeyPipeline from KeyboardHost` |
 | 2 — Component and HOGP helpers | Not started. Waits for Phase 0. | — |
 | 3 — Service | Not started | — |
 | 4 — Screen, setting, strings | Not started | — |
 | 5 — Lifecycle | Not started | — |
 | 6 — Validation, docs | Not started | — |
+
+---
+
+## Phase 0 findings (2026-12-20)
+
+Hardware: one M5Tab5, stock C6 firmware (`ESP32C6-WiFi-SDIO-Interface-V1.4.1`), Wi-Fi on
+and associated. Probe: local branch `test/ble-probe`, `main/ble_probe.cpp`.
+
+1. **The gate passed.** The boot log shows `transport: capabilities: 0xd`,
+   `Features supported are: * WLAN, - HCI over SDIO, - BLE only`. The NimBLE host on the P4
+   synchronizes with the controller of the C6 through ESP-Hosted: `GATE PASSED: HCI SYNC OK`.
+   Risk R1 is not a problem on this unit. No C6 firmware update is necessary.
+2. **The Bluetooth stack starts after the Wi-Fi init.** With the BLE host up before
+   `WiFiManager::init()`, the C6 does not answer the Wi-Fi init RPC: the SDIO write fails
+   with `0x107` (timeout), and ESP-Hosted restarts the P4 (`Unrecoverable host sdio state`).
+   The device then restarts in a loop. The SDIO clock (40 MHz or 20 MHz) and the receive
+   mode (streaming or packet) change nothing. With the Wi-Fi first, the same RPC passes.
+   Open: a Wi-Fi stop and start while the BLE stack runs (the power-lifecycle branch).
+3. **The internal heap of the P4 is nearly full.** With the Wi-Fi up, 22 KB of internal
+   heap is free (largest block 19 KB). The P4 has 387 KB of internal heap at boot; LVGL,
+   USB, the SDIO buffers, and lwIP use it. `nimble_port_init` fails without
+   `CONFIG_BT_NIMBLE_MEM_ALLOC_MODE_EXTERNAL=y` (the buffers of the host go to the PSRAM).
+   With BLE up, 16 KB of internal heap is free. This is the heap blocker of the power plan.
+4. **The SDIO read task asserts under a burst of advertising reports.** The task takes a
+   buffer from the pool of ESP-Hosted and falls back to a DMA-capable `malloc`
+   (`sdio_drv.c:878`). With 16 KB free, the fallback fails: `assert failed: sdio_read_task
+   (rxbuff)`. A scan with a 100 % duty cycle crashes in 2 s. A scan with a 14 % duty cycle
+   (window 11.25 ms, interval 80 ms) ran 3 minutes, then crashed. The heap (finding 3) is
+   the cause, not the scan.
+5. **The duplicate filter of the controller hides the scan response.** With the filter on,
+   the C6 reports the advertisement of a connectable device and drops its scan response.
+   The name and the HID service UUID of a keyboard are in the scan response. The service
+   scans with the filter off and with a low duty cycle.
+6. **The host task of NimBLE needs a larger stack.** The low-water mark was 1300 bytes of
+   4096 during a scan. Phase 2 sets `CONFIG_BT_NIMBLE_HOST_TASK_STACK_SIZE=5120`.
+7. **The K380 was not on the air.** In 6.5 minutes of scanning, no packet had the HID
+   service UUID (`12 18`) or the keyboard appearance (`19 c1 03`). The keyboard was
+   probably not in pairing mode. The test waits for a check of the LED and of a phone.
+
+What the keyboard tests need before they run: more internal heap (finding 3 and 4). The
+candidates are `CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP=y` and a lower
+`CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL`. Both change the Wi-Fi and belong to the power plan.
+
+Serial capture of this Mac: `/tmp/scribe_serial_reset.py PORT SECONDS OUTFILE [noreset]`
+resets the chip with the reset class of esptool, opens the port again when the USB device
+comes back, and writes the file as the bytes come. The opening of the port resets the
+device. `esptool.py --port PORT --chip esp32p4 --after no_reset read_mac` keeps the chip in
+the bootloader: no application, thus no boot chime, while a build runs.
 
 ---
 
@@ -247,7 +295,8 @@ at the end, or with Phase 3.
    `setWlanPower(false)`. `WiFiManager` does not change in this phase (spec section 4.7).
 2. Lifecycle of the stack on the worker task `ble_kbd` (4096 bytes, priority 4, created
    in `init`, waits on its queue):
-   - Start: `hosted_link_acquire()`, `nimble_port_init()`, the fields of `ble_hs_cfg`
+   - Start: the worker waits until `WiFiManager` has its stack up (spec section 4.7,
+     rule 4, risk R9). Then `hosted_link_acquire()`, `nimble_port_init()`, the fields of `ble_hs_cfg`
      (spec section 4.5, `store_status_cb = ble_store_util_status_rr`, `sync_cb`),
      `ble_store_config_init()`, `nimble_port_freertos_init(hostTask)`.
    - Stop: `ble_gap_terminate` when a connection is open, `nimble_port_stop()`,
@@ -276,17 +325,19 @@ at the end, or with Phase 3.
      and the address is the bonded address, `ble_gap_connect`.
 6. `startPairing()`: the worker ends the connection of the paired keyboard when there is
    one (spec section 2.2, "Change the keyboard"), cancels a scan that runs, sets
-   `Pairing`, and calls `ble_gap_disc(own_addr_type, 30000, ...)`. The scan is active.
-   `DISC_COMPLETE` after 30 s sets `Idle` when no keyboard is paired, else `Searching`,
-   and posts an empty list.
+   `Pairing`, and calls `ble_gap_disc(own_addr_type, 12000, ...)` with the parameters of
+   spec section 4.6: active, no duplicate filter in the controller, window 11.25 ms,
+   interval 80 ms. `DISC_COMPLETE` starts the next cycle until the 30 s are over. Then the
+   state is `Idle` when no keyboard is paired, else `Searching`, and the worker posts an
+   empty list.
 7. The GATT chain, each step in the callback of the step before:
    `ble_gattc_disc_svc_by_uuid(0x1812)` → `ble_gattc_disc_all_chrs(start, end)` → write
    0 to `0x2A4E` when present → write 1 to `0x2A4C` when present →
    `ble_gattc_register_for_notification(conn, val_handle of 0x2A22)`.
    An error in a callback ends the connection and posts `Failed` with the text of spec
    section 3 (`pair_failed`, `connect_failed`, or `unsupported`).
-8. The scan for the reconnect: fast for 5 s (window 30 ms, interval 60 ms), then with a
-   low duty cycle (window 15 ms, interval 1200 ms). `Ready` cancels the scan.
+8. The scan for the reconnect has a window of 15 ms and an interval of 1200 ms, with no
+   duplicate filter (spec section 4.6, risk R10). `Ready` cancels the scan.
 9. `selectDevice(index)`: the worker cancels the scan and calls `ble_gap_connect` with the
    address of the list, a timeout of 30 s, an interval of 7.5 to 15 ms, latency 0, and a
    supervision timeout of 4 s.
