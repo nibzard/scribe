@@ -172,3 +172,31 @@ machine, so the checks were the device build, the simulator build, and the host 
   dead weight when TinyTTF is enabled again.
   Research notes: `/notes/2026-12-19-scribe-sdkconfig-precedence.md`,
   `/notes/2026-12-19-scribe-font-fallback.md`.
+
+## Session Notes (2026-12-20) - Device and battery heat (analysis only, no code changed)
+- `CONFIG_PM_ENABLE` is not set. The ESP32-P4 stays at 360 MHz and PSRAM at 200 MHz all the
+  time. There is no DFS and no automatic light sleep. Light sleep only happens when the
+  auto-sleep timer runs out.
+- `ui_task` (`main/app_main.cpp`) wakes every 5 ms (`xQueueReceive(..., pdMS_TO_TICKS(5))`).
+  `lvgl_tick_task` (`ui_app.cpp`) also wakes every 5 ms. That is about 400 wakeups/s, and it
+  would also block DFS and light sleep if PM were turned on.
+- `AudioManager::init` turns on the speaker amp (`setSpeakerEnable(true)`), enables both I2S
+  channels at 48 kHz and opens the ES8388 and ES7210 for the whole runtime, even when nothing
+  plays.
+- The ESP32-C6 (Wi-Fi over esp_hosted) stays powered even when Wi-Fi is off in Settings.
+- `PowerManager::resumeFromSleep` sets the backlight to 50% instead of
+  `settings_.brightness`. Several items are still TODO: stop USB host, lower CPU frequency.
+- The MIPI-DSI panel always refreshes from the PSRAM framebuffer. This load cannot be avoided.
+- The INA226 is not detected (log), so current draw cannot be measured and the battery
+  percentage is estimated. If the battery gets hot while USB-C is connected, the main cause
+  is the IP2326 charging the 2S pack while the device also runs.
+- Correction: `lvgl_tick_task` runs only in the simulator. On the device, esp_lvgl_port runs its
+  own LVGL task and a 5 ms tick timer (`ESP_LVGL_PORT_INIT_CONFIG`, `timer_period_ms = 5`).
+- `WiFiManager::init` powers the C6 (`setWlanPower(true)`) and calls `esp_wifi_init` at boot,
+  even when `wifi_enabled` is false (the default). `esp_hosted_deinit` exists, so a full power
+  cut of the C6 is possible.
+- Nothing plays a sound. Only `app_main` and diagnostics use `AudioManager`. The IMU polls at
+  20 Hz, but the UI reads the orientation only every 250 ms.
+- LVGL 9 pauses its redraw timer when no area is invalid (`lv_refr.c`). The idle wakeups come
+  from the tick, the indev read timer, and the cursor blink.
+- Design note: `/notes/2026-12-20-scribe-power-management-design.md`.
