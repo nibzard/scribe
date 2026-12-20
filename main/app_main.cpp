@@ -339,6 +339,7 @@ static void resetSaveState() {
     g_saves.documentOnCard(g_editor ? g_editor->getRevision() : 0, xTaskGetTickCount());
     g_ui->setSaving(false);
     g_ui->setUnsavedChanges(false);
+    g_ui->setSaveFailed(false);
 }
 
 // The app does what a decision of the coordinator says about a command.
@@ -479,10 +480,14 @@ static void handleStorageSaveResult(const Event& event) {
     }
 
     g_ui->setSaving(g_saves.isSaving());
+    // The warning of a failed save stays in the HUD until a save of this document ends
+    // well. A result of an earlier document cannot clear it (see `ignored` above).
+    g_ui->setSaveFailed(!success);
 
     if (!success) {
         toastKey("storage.write_error");
         // The autosave tries again after a short time. A command that waited fails now.
+        g_ui->refreshHUD();
         handleStep(result);
         return;
     }
@@ -561,6 +566,8 @@ static void handleCardMountedAgain() {
     } else {
         syncUnsavedFlag();
     }
+    // The HUD shows whether the card can take the text now
+    g_ui->refreshHUD();
     // A complete text of a save that did not end is on the card. The decision comes before
     // the user writes on.
     if (g_ui->isRecoveryPending()) {

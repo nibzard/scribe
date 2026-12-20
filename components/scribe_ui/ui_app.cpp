@@ -866,7 +866,9 @@ void UIApp::showHelp() {
 
 void UIApp::showRecovery() {
     if (recovery_screen_) {
-        recovery_screen_->show(recovered_content_);
+        // The editor shows the manuscript that is on the card. The screen shows it next to
+        // the recovered text.
+        recovery_screen_->show(editor_ ? editor_->getText() : std::string(), recovered_content_);
         recovery_screen_->setSelectedRestore(recovery_select_restore_);
     }
     current_screen_ = ScreenType::Recovery;
@@ -2842,11 +2844,20 @@ void UIApp::updateHUD() {
     Battery& battery = Battery::getInstance();
     editor_screen_->setHUDBattery(battery.getPercentage(), battery.isCharging());
 
+    // The state of the save. Routine saves are quiet: "Saved" or "Saving". A warning stays
+    // visible while the text is in the memory only: after a failed save, or when the card
+    // cannot take the text now.
     Strings& strings = Strings::getInstance();
-    if (saving_) {
+    if (save_failed_) {
+        editor_screen_->setHUDSaveState(strings.get("hud.save_failed"), true);
+    } else if (saving_) {
         editor_screen_->setHUDSaveState(strings.get("hud.saving"));
     } else if (unsaved_changes_) {
-        editor_screen_->setHUDSaveState(strings.get("hud.unsaved"));
+        StorageManager& storage = StorageManager::getInstance();
+        const bool card_ready =
+            storage.isMounted() && !storage.isSuspended() && !isRecoveryPending();
+        editor_screen_->setHUDSaveState(strings.get(card_ready ? "hud.unsaved" : "hud.save_waiting"),
+                                        !card_ready);
     } else {
         editor_screen_->setHUDSaveState(strings.get("hud.saved"));
     }

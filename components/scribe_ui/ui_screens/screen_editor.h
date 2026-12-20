@@ -35,7 +35,8 @@ public:
     void setHUDProjectName(const std::string& name);
     void setHUDWordCounts(size_t today, size_t total);
     void setHUDBattery(int percentage, bool charging);
-    void setHUDSaveState(const std::string& status);
+    // `warning` is true when the text is in the memory only: the status has the warning color.
+    void setHUDSaveState(const std::string& status, bool warning = false);
     void setHUDBackupState(const std::string& status);
     void setHUDAIState(const std::string& status);
     void setEditorFont(const lv_font_t* font);

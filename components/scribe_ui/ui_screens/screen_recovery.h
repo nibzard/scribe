@@ -5,7 +5,8 @@
 #include <functional>
 
 // Recovery screen - Shown when a complete saved text is on the card and the manuscript
-// does not have that text yet
+// does not have that text yet. The screen shows the two versions: the manuscript that is on
+// the card, and the recovered text of the save that did not end.
 class ScreenRecovery {
 public:
     using RecoveryAction = std::function<void(bool restore)>;
@@ -14,7 +15,10 @@ public:
     ~ScreenRecovery();
 
     void init();
-    void show(const std::string& recovered_text);
+    // `saved_text` is the manuscript on the card. `recovered_text` is the text of the save
+    // that did not end. The screen shows the first characters of each one with the word
+    // count of the complete text.
+    void show(const std::string& saved_text, const std::string& recovered_text);
     void hide();
 
     void setRecoveryCallback(RecoveryAction cb) { recovery_cb_ = cb; }
@@ -25,7 +29,10 @@ private:
     lv_obj_t* icon_label_ = nullptr;
     lv_obj_t* title_label_ = nullptr;
     lv_obj_t* message_label_ = nullptr;
-    lv_obj_t* preview_label_ = nullptr;
+    lv_obj_t* saved_title_label_ = nullptr;
+    lv_obj_t* saved_preview_label_ = nullptr;
+    lv_obj_t* recovered_title_label_ = nullptr;
+    lv_obj_t* recovered_preview_label_ = nullptr;
     lv_obj_t* restore_btn_ = nullptr;
     lv_obj_t* keep_btn_ = nullptr;
 

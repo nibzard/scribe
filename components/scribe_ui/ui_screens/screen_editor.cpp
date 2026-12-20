@@ -234,9 +234,15 @@ void ScreenEditor::setHUDBattery(int percentage, bool charging) {
     }
 }
 
-void ScreenEditor::setHUDSaveState(const std::string& status) {
+void ScreenEditor::setHUDSaveState(const std::string& status, bool warning) {
     if (hud_save_label_) {
         lv_label_set_text(hud_save_label_, status.c_str());
+        if (warning) {
+            lv_obj_set_style_text_color(hud_save_label_, Theme::getColors().warning, 0);
+        } else {
+            // The color of the theme of the screen, also after a change of the theme
+            lv_obj_remove_local_style_prop(hud_save_label_, LV_STYLE_TEXT_COLOR, 0);
+        }
     }
 }
 

@@ -1,9 +1,45 @@
+// ABOUTME: The recovery screen: the manuscript on the card and the recovered text, side by side,
+// ABOUTME: each with its word count, and the two decisions of the user.
+
 #include "screen_recovery.h"
 #include "../../scribe_utils/localization.h"
 #include "../theme/theme.h"
 #include <esp_log.h>
+#include <cstdio>
+#include <cstring>
 
 static const char* TAG = "SCRIBE_SCREEN_RECOVERY";
+
+namespace {
+
+// The words of a text: the runs of bytes that are not spaces
+size_t countWords(const std::string& text) {
+    size_t words = 0;
+    bool in_word = false;
+    for (const char c : text) {
+        if (c == ' ' || c == '\n' || c == '\t' || c == '\r') {
+            in_word = false;
+        } else if (!in_word) {
+            in_word = true;
+            words++;
+        }
+    }
+    return words;
+}
+
+// The first characters of a text, cut at the start of a character
+std::string previewOf(const std::string& text, size_t chars) {
+    if (text.size() <= chars) {
+        return text;
+    }
+    size_t end = chars;
+    while (end > 0 && (static_cast<unsigned char>(text[end]) & 0xC0) == 0x80) {
+        end--;
+    }
+    return text.substr(0, end) + "\xE2\x80\xA6";  // ...
+}
+
+}  // namespace
 
 ScreenRecovery::ScreenRecovery() : screen_(nullptr) {
 }
@@ -28,37 +64,60 @@ void ScreenRecovery::createWidgets() {
     // Warning icon
     icon_label_ = lv_label_create(screen_);
     lv_label_set_text(icon_label_, LV_SYMBOL_WARNING);
-    lv_obj_align(icon_label_, LV_ALIGN_TOP_MID, 0, Theme::scalePx(40));
+    lv_obj_align(icon_label_, LV_ALIGN_TOP_MID, 0, Theme::scalePx(20));
     lv_obj_set_style_text_font(icon_label_, Theme::getUIFont(Theme::UiFontRole::Display), 0);
     lv_obj_set_style_text_color(icon_label_, Theme::getColors().warning, 0);
 
     // Title
     title_label_ = lv_label_create(screen_);
     lv_label_set_text(title_label_, Strings::getInstance().get("storage.recovery_title"));
-    lv_obj_align(title_label_, LV_ALIGN_TOP_MID, 0, Theme::scalePx(90));
+    lv_obj_align(title_label_, LV_ALIGN_TOP_MID, 0, Theme::scalePx(60));
     lv_obj_set_style_text_font(title_label_, Theme::getUIFont(Theme::UiFontRole::Title), 0);
 
     // Message
     message_label_ = lv_label_create(screen_);
     lv_label_set_long_mode(message_label_, LV_LABEL_LONG_MODE_WRAP);
-    lv_obj_set_width(message_label_, Theme::scalePx(300));
+    lv_obj_set_width(message_label_, Theme::scalePx(320));
     lv_label_set_text(message_label_, Strings::getInstance().get("storage.recovery_body"));
-    lv_obj_align(message_label_, LV_ALIGN_TOP_MID, 0, Theme::scalePx(120));
+    lv_obj_align(message_label_, LV_ALIGN_TOP_MID, 0, Theme::scalePx(90));
     lv_obj_set_style_text_align(message_label_, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_set_style_text_font(message_label_, Theme::getUIFont(Theme::UiFontRole::Body), 0);
 
-    preview_label_ = lv_label_create(screen_);
-    lv_label_set_long_mode(preview_label_, LV_LABEL_LONG_MODE_WRAP);
-    lv_obj_set_width(preview_label_, Theme::scalePx(320));
-    lv_label_set_text(preview_label_, "");
-    lv_obj_align(preview_label_, LV_ALIGN_TOP_MID, 0, Theme::scalePx(180));
-    lv_obj_set_style_text_font(preview_label_, Theme::getUIFont(Theme::UiFontRole::Body), 0);
+    // The two versions, one under the other. Each one has a title with the word count and
+    // a preview of the first characters.
+    const Theme::Colors& colors = Theme::getColors();
+    saved_title_label_ = lv_label_create(screen_);
+    lv_obj_set_width(saved_title_label_, Theme::scalePx(300));
+    lv_label_set_long_mode(saved_title_label_, LV_LABEL_LONG_MODE_WRAP);
+    lv_obj_align(saved_title_label_, LV_ALIGN_TOP_MID, 0, Theme::scalePx(135));
+    lv_obj_set_style_text_font(saved_title_label_, Theme::getUIFont(Theme::UiFontRole::Body), 0);
+    lv_obj_set_style_text_color(saved_title_label_, colors.text, 0);
+
+    saved_preview_label_ = lv_label_create(screen_);
+    lv_label_set_long_mode(saved_preview_label_, LV_LABEL_LONG_MODE_DOTS);
+    lv_obj_set_size(saved_preview_label_, Theme::scalePx(300), Theme::scalePx(42));
+    lv_obj_align(saved_preview_label_, LV_ALIGN_TOP_MID, 0, Theme::scalePx(155));
+    lv_obj_set_style_text_font(saved_preview_label_, Theme::getUIFont(Theme::UiFontRole::Body), 0);
+    lv_obj_set_style_text_color(saved_preview_label_, colors.text_secondary, 0);
+
+    recovered_title_label_ = lv_label_create(screen_);
+    lv_obj_set_width(recovered_title_label_, Theme::scalePx(300));
+    lv_label_set_long_mode(recovered_title_label_, LV_LABEL_LONG_MODE_WRAP);
+    lv_obj_align(recovered_title_label_, LV_ALIGN_TOP_MID, 0, Theme::scalePx(205));
+    lv_obj_set_style_text_font(recovered_title_label_, Theme::getUIFont(Theme::UiFontRole::Body), 0);
+    lv_obj_set_style_text_color(recovered_title_label_, colors.text, 0);
+
+    recovered_preview_label_ = lv_label_create(screen_);
+    lv_label_set_long_mode(recovered_preview_label_, LV_LABEL_LONG_MODE_DOTS);
+    lv_obj_set_size(recovered_preview_label_, Theme::scalePx(300), Theme::scalePx(42));
+    lv_obj_align(recovered_preview_label_, LV_ALIGN_TOP_MID, 0, Theme::scalePx(225));
+    lv_obj_set_style_text_font(recovered_preview_label_, Theme::getUIFont(Theme::UiFontRole::Body), 0);
+    lv_obj_set_style_text_color(recovered_preview_label_, colors.text_secondary, 0);
 
     // Buttons
     restore_btn_ = lv_button_create(screen_);
     lv_obj_set_size(restore_btn_, Theme::scalePx(140), Theme::scalePx(50));
-    lv_obj_align(restore_btn_, LV_ALIGN_CENTER, -Theme::scalePx(80), Theme::scalePx(60));
-    const Theme::Colors& colors = Theme::getColors();
+    lv_obj_align(restore_btn_, LV_ALIGN_CENTER, -Theme::scalePx(75), Theme::scalePx(70));
     lv_obj_set_style_bg_color(restore_btn_, colors.selection, LV_PART_MAIN | LV_STATE_CHECKED);
     lv_obj_set_style_bg_opa(restore_btn_, LV_OPA_COVER, LV_PART_MAIN | LV_STATE_CHECKED);
     lv_obj_set_style_text_color(restore_btn_, colors.text, LV_PART_MAIN | LV_STATE_CHECKED);
@@ -83,7 +142,7 @@ void ScreenRecovery::createWidgets() {
 
     keep_btn_ = lv_button_create(screen_);
     lv_obj_set_size(keep_btn_, Theme::scalePx(140), Theme::scalePx(50));
-    lv_obj_align(keep_btn_, LV_ALIGN_CENTER, Theme::scalePx(80), Theme::scalePx(60));
+    lv_obj_align(keep_btn_, LV_ALIGN_CENTER, Theme::scalePx(75), Theme::scalePx(70));
     lv_obj_set_style_bg_color(keep_btn_, colors.selection, LV_PART_MAIN | LV_STATE_CHECKED);
     lv_obj_set_style_bg_opa(keep_btn_, LV_OPA_COVER, LV_PART_MAIN | LV_STATE_CHECKED);
     lv_obj_set_style_text_color(keep_btn_, colors.text, LV_PART_MAIN | LV_STATE_CHECKED);
@@ -105,63 +164,63 @@ void ScreenRecovery::createWidgets() {
             screen->recovery_cb_(false);
         }
     }, LV_EVENT_CLICKED, nullptr);
-
 }
 
-void ScreenRecovery::show(const std::string& recovered_text) {
+void ScreenRecovery::show(const std::string& saved_text, const std::string& recovered_text) {
     if (screen_) {
         Theme::applyScreenStyle(screen_);
         const Theme::Colors& colors = Theme::getColors();
         lv_obj_set_style_text_font(screen_, Theme::getUIFont(Theme::UiFontRole::Body), 0);
-        if (icon_label_) {
-            lv_obj_set_style_text_color(icon_label_, colors.warning, 0);
-            lv_obj_set_style_text_font(icon_label_, Theme::getUIFont(Theme::UiFontRole::Display), 0);
-            lv_obj_align(icon_label_, LV_ALIGN_TOP_MID, 0, Theme::scalePx(40));
-        }
-        if (title_label_) {
-            lv_obj_set_style_text_color(title_label_, colors.text, 0);
-            lv_obj_set_style_text_font(title_label_, Theme::getUIFont(Theme::UiFontRole::Title), 0);
-            lv_obj_align(title_label_, LV_ALIGN_TOP_MID, 0, Theme::scalePx(90));
-        }
-        if (message_label_) {
-            lv_obj_set_style_text_color(message_label_, colors.text, 0);
-            lv_obj_set_style_text_font(message_label_, Theme::getUIFont(Theme::UiFontRole::Body), 0);
-            lv_obj_set_width(message_label_, Theme::scalePx(300));
-            lv_obj_align(message_label_, LV_ALIGN_TOP_MID, 0, Theme::scalePx(120));
-        }
-        if (preview_label_) {
-            lv_obj_set_style_text_color(preview_label_, colors.text_secondary, 0);
-            lv_obj_set_style_text_font(preview_label_, Theme::getUIFont(Theme::UiFontRole::Body), 0);
-            lv_obj_set_width(preview_label_, Theme::scalePx(320));
-            lv_obj_align(preview_label_, LV_ALIGN_TOP_MID, 0, Theme::scalePx(180));
-        }
-        if (restore_btn_) {
-            lv_obj_set_size(restore_btn_, Theme::scalePx(140), Theme::scalePx(50));
-            lv_obj_align(restore_btn_, LV_ALIGN_CENTER, -Theme::scalePx(80), Theme::scalePx(60));
-            lv_obj_set_style_bg_color(restore_btn_, colors.selection, LV_PART_MAIN | LV_STATE_CHECKED);
-            lv_obj_set_style_text_color(restore_btn_, colors.text, LV_PART_MAIN | LV_STATE_CHECKED);
-            lv_obj_set_style_text_color(restore_btn_, colors.text, LV_PART_MAIN);
-            lv_obj_set_style_text_font(restore_btn_, Theme::getUIFont(Theme::UiFontRole::Body), 0);
-        }
-        if (keep_btn_) {
-            lv_obj_set_size(keep_btn_, Theme::scalePx(140), Theme::scalePx(50));
-            lv_obj_align(keep_btn_, LV_ALIGN_CENTER, Theme::scalePx(80), Theme::scalePx(60));
-            lv_obj_set_style_bg_color(keep_btn_, colors.selection, LV_PART_MAIN | LV_STATE_CHECKED);
-            lv_obj_set_style_text_color(keep_btn_, colors.text, LV_PART_MAIN | LV_STATE_CHECKED);
-            lv_obj_set_style_text_color(keep_btn_, colors.text, LV_PART_MAIN);
-            lv_obj_set_style_text_font(keep_btn_, Theme::getUIFont(Theme::UiFontRole::Body), 0);
-        }
+        lv_obj_set_style_text_color(icon_label_, colors.warning, 0);
+        lv_obj_set_style_text_font(icon_label_, Theme::getUIFont(Theme::UiFontRole::Display), 0);
+        lv_obj_set_style_text_color(title_label_, colors.text, 0);
+        lv_obj_set_style_text_font(title_label_, Theme::getUIFont(Theme::UiFontRole::Title), 0);
+        lv_obj_set_style_text_color(message_label_, colors.text, 0);
+        lv_obj_set_style_text_font(message_label_, Theme::getUIFont(Theme::UiFontRole::Body), 0);
+        lv_obj_set_style_text_color(saved_title_label_, colors.text, 0);
+        lv_obj_set_style_text_font(saved_title_label_, Theme::getUIFont(Theme::UiFontRole::Body), 0);
+        lv_obj_set_style_text_color(saved_preview_label_, colors.text_secondary, 0);
+        lv_obj_set_style_text_font(saved_preview_label_, Theme::getUIFont(Theme::UiFontRole::Body), 0);
+        lv_obj_set_style_text_color(recovered_title_label_, colors.text, 0);
+        lv_obj_set_style_text_font(recovered_title_label_, Theme::getUIFont(Theme::UiFontRole::Body), 0);
+        lv_obj_set_style_text_color(recovered_preview_label_, colors.text_secondary, 0);
+        lv_obj_set_style_text_font(recovered_preview_label_, Theme::getUIFont(Theme::UiFontRole::Body), 0);
+        lv_obj_set_style_bg_color(restore_btn_, colors.selection, LV_PART_MAIN | LV_STATE_CHECKED);
+        lv_obj_set_style_text_color(restore_btn_, colors.text, LV_PART_MAIN | LV_STATE_CHECKED);
+        lv_obj_set_style_text_color(restore_btn_, colors.text, LV_PART_MAIN);
+        lv_obj_set_style_text_font(restore_btn_, Theme::getUIFont(Theme::UiFontRole::Body), 0);
+        lv_obj_set_style_bg_color(keep_btn_, colors.selection, LV_PART_MAIN | LV_STATE_CHECKED);
+        lv_obj_set_style_text_color(keep_btn_, colors.text, LV_PART_MAIN | LV_STATE_CHECKED);
+        lv_obj_set_style_text_color(keep_btn_, colors.text, LV_PART_MAIN);
+        lv_obj_set_style_text_font(keep_btn_, Theme::getUIFont(Theme::UiFontRole::Body), 0);
         lv_screen_load(screen_);
     }
 
-    std::string preview = recovered_text.substr(0, 200);
-    if (recovered_text.length() > preview.length()) {
-        preview += "...";
+    const Strings& strings = Strings::getInstance();
+    char title[96];
+    snprintf(title, sizeof(title), strings.get("storage.recovery_saved_version"),
+             static_cast<unsigned>(countWords(saved_text)));
+    if (saved_title_label_) {
+        lv_label_set_text(saved_title_label_, title);
     }
-    if (preview_label_) {
-        lv_label_set_text(preview_label_, preview.c_str());
+    if (saved_preview_label_) {
+        lv_label_set_text(saved_preview_label_,
+                          saved_text.empty() ? strings.get("storage.recovery_empty")
+                                             : previewOf(saved_text, 160).c_str());
     }
-    ESP_LOGI(TAG, "Recovered %zu characters", recovered_text.length());
+    snprintf(title, sizeof(title), strings.get("storage.recovery_recovered_version"),
+             static_cast<unsigned>(countWords(recovered_text)));
+    if (recovered_title_label_) {
+        lv_label_set_text(recovered_title_label_, title);
+    }
+    if (recovered_preview_label_) {
+        lv_label_set_text(recovered_preview_label_,
+                          recovered_text.empty() ? strings.get("storage.recovery_empty")
+                                                 : previewOf(recovered_text, 160).c_str());
+    }
+    ESP_LOGI(TAG, "The saved text has %u words, the recovered text has %u words",
+             static_cast<unsigned>(countWords(saved_text)),
+             static_cast<unsigned>(countWords(recovered_text)));
 }
 
 void ScreenRecovery::setSelectedRestore(bool restore) {

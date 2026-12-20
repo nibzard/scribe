@@ -303,6 +303,10 @@ public:
     }
     void setSaving(bool saving) { saving_ = saving; }
     bool isSaving() const { return saving_; }
+    // A save of the open document failed. The warning stays in the HUD until a save of this
+    // document ends well: the user sees that the text is in the memory only.
+    void setSaveFailed(bool failed) { save_failed_ = failed; }
+    bool isSaveFailed() const { return save_failed_; }
     bool isStorageFormatInProgress() const { return storage_format_in_progress_; }
     int getAutosaveIntervalMinutes() const { return settings_.autosave_interval; }
 
@@ -334,6 +338,7 @@ private:
     bool recovery_select_restore_ = true;
     bool saving_ = false;
     bool unsaved_changes_ = false;
+    bool save_failed_ = false;
     bool storage_format_in_progress_ = false;
     bool storage_mount_in_progress_ = false;
     bool settings_dirty_ = false;
