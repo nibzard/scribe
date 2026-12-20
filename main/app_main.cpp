@@ -960,6 +960,10 @@ static void uiPeriodicWork() {
         g_state.last_orientation_check = now;
         g_ui->updateAutoOrientation();
     }
+
+    // The policy of the WiFi starts or stops the WiFi for a request, the schedule, or the
+    // end of the work.
+    g_ui->tickWiFiPolicy();
 }
 
 static void ui_task(void* arg) {

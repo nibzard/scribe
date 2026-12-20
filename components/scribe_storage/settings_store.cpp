@@ -171,9 +171,16 @@ esp_err_t SettingsStore::load(AppSettings& settings) {
         settings.display_orientation = 0;
     }
 
-    cJSON* wifi = cJSON_GetObjectItem(root, "wifi_enabled");
-    if (cJSON_IsBool(wifi)) {
-        settings.wifi_enabled = cJSON_IsTrue(wifi);
+    cJSON* wifi_mode = cJSON_GetObjectItem(root, "wifi_mode");
+    if (cJSON_IsString(wifi_mode) && wifi_mode->valuestring) {
+        settings.wifi_mode = std::string(wifi_mode->valuestring) == "auto" ? WifiMode::Auto
+                                                                           : WifiMode::Off;
+    } else {
+        // A file of an older version has the switch of the WiFi. On is Auto.
+        cJSON* wifi_enabled = cJSON_GetObjectItem(root, "wifi_enabled");
+        if (cJSON_IsBool(wifi_enabled)) {
+            settings.wifi_mode = cJSON_IsTrue(wifi_enabled) ? WifiMode::Auto : WifiMode::Off;
+        }
     }
 
     cJSON* brightness = cJSON_GetObjectItem(root, "brightness");
@@ -264,7 +271,8 @@ esp_err_t SettingsStore::save(const AppSettings& settings) {
     cJSON_AddNumberToObject(root, "keyboard_layout", settings.keyboard_layout);
     cJSON_AddNumberToObject(root, "auto_sleep", settings.auto_sleep);
     cJSON_AddNumberToObject(root, "display_orientation", settings.display_orientation);
-    cJSON_AddBoolToObject(root, "wifi_enabled", settings.wifi_enabled);
+    cJSON_AddStringToObject(root, "wifi_mode",
+                             settings.wifi_mode == WifiMode::Auto ? "auto" : "off");
     cJSON_AddNumberToObject(root, "brightness", settings.brightness);
     cJSON_AddBoolToObject(root, "backup_enabled", settings.backup_enabled);
     cJSON_AddNumberToObject(root, "backup_provider", settings.backup_provider);

@@ -40,8 +40,10 @@ else()
     set(SCRIBE_EDITOR_DIR "${SCRIBE_COMPONENTS_DIR}/scribe_editor")
     set(SCRIBE_UTILS_DIR "${SCRIBE_COMPONENTS_DIR}/scribe_utils")
     set(SCRIBE_INPUT_DIR "${SCRIBE_COMPONENTS_DIR}/scribe_input")
+    set(SCRIBE_SERVICES_DIR "${SCRIBE_COMPONENTS_DIR}/scribe_services")
 
-    set(EDITOR_INCLUDE_DIRS "${SCRIBE_EDITOR_DIR}" "${SCRIBE_UTILS_DIR}" "${SCRIBE_INPUT_DIR}")
+    set(EDITOR_INCLUDE_DIRS "${SCRIBE_EDITOR_DIR}" "${SCRIBE_UTILS_DIR}" "${SCRIBE_INPUT_DIR}"
+        "${SCRIBE_SERVICES_DIR}")
 
     set(INPUT_SRCS
         "${SCRIBE_INPUT_DIR}/key_event.cpp"
@@ -85,6 +87,9 @@ else()
     add_scribe_test(test_key_pipeline "${CMAKE_CURRENT_LIST_DIR}/test_key_pipeline.cpp" ${INPUT_SRCS})
     add_scribe_test(test_keybinding "${CMAKE_CURRENT_LIST_DIR}/test_keybinding.cpp"
                     "${SCRIBE_INPUT_DIR}/keybinding.cpp" "${SCRIBE_INPUT_DIR}/key_event.cpp")
+    # test_wifi_policy builds the policy of the WiFi connection, which has no I/O.
+    add_scribe_test(test_wifi_policy "${CMAKE_CURRENT_LIST_DIR}/test_wifi_policy.cpp"
+                    "${SCRIBE_SERVICES_DIR}/wifi_policy.cpp")
     # test_fonts reads files of the repository: the sources of the keyboard layouts and the
     # generated fonts. Thus it is a test of the host only. SCRIBE_ROOT is the root of the
     # repository.

@@ -11,12 +11,13 @@ COMPONENTS = ../components
 EDITOR_DIR = $(COMPONENTS)/scribe_editor
 INPUT_DIR = $(COMPONENTS)/scribe_input
 UTILS_DIR = $(COMPONENTS)/scribe_utils
+SERVICES_DIR = $(COMPONENTS)/scribe_services
 UNITY_DIR = $(IDF_PATH)/components/unity/unity/src
 UNITY_SRC = $(UNITY_DIR)/unity.c
 
 CXX = g++
 CXXFLAGS = -std=c++17 -g -O1 -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers \
-                      -I$(EDITOR_DIR) -I$(INPUT_DIR) -I$(UTILS_DIR) -I$(UNITY_DIR) -I.
+                      -I$(EDITOR_DIR) -I$(INPUT_DIR) -I$(UTILS_DIR) -I$(SERVICES_DIR) -I$(UNITY_DIR) -I.
 
 EDITOR_SRCS = $(EDITOR_DIR)/piece_table.cpp $(EDITOR_DIR)/undo_stack.cpp
 EDITOR_CORE_SRCS = $(EDITOR_SRCS) $(EDITOR_DIR)/editor_core.cpp $(EDITOR_DIR)/selection.cpp \
@@ -27,11 +28,16 @@ INPUT_SRCS = $(INPUT_DIR)/key_event.cpp $(INPUT_DIR)/keymap.cpp \
               $(INPUT_DIR)/key_pipeline.cpp $(INPUT_DIR)/keybinding.cpp
 
 TESTS = test_piece_table test_undo_stack test_editor_core test_line_layout \
-        test_keymap test_key_report_tracker test_ble_hid test_key_pipeline test_keybinding test_fonts
+        test_keymap test_key_report_tracker test_ble_hid test_key_pipeline test_keybinding \
+        test_fonts test_wifi_policy
 
 .PHONY: all run clean $(TESTS)
 
 all: $(TESTS)
+
+# test_wifi_policy builds the policy of the WiFi connection, which has no I/O.
+test_wifi_policy: test_wifi_policy.cpp $(SERVICES_DIR)/wifi_policy.cpp
+	$(CXX) $(CXXFLAGS) -o $@ $^ $(UNITY_SRC)
 
 test_piece_table: test_piece_table.cpp $(EDITOR_SRCS)
 	$(CXX) $(CXXFLAGS) -DTEST_PIECE_TABLE -o $@ $^ $(UNITY_SRC)
