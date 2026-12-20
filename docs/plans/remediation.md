@@ -2,7 +2,22 @@
 
 Baseline commit `91c921b`. This is a design and verification plan. GitHub Issues remain the execution tracker. Each numbered change is sized for independent review. Start with 1, then run the storage and editor work independently. Keep refactoring separate from behavior changes.
 
-**Status (2026-12-20, branch `feat/storage-fault-injection`)**: Step 1 is done on the host (`test/host/`, 3 suites); the device baseline waits for the Tab5. Steps 2, 3, 4, 5, 6 and 7 are done, each in its own commit with its tests; the `test_known_gap_` tests of step 1 assert the fixes now. UX1 has its safety part (both versions on the recovery screen, the save warning in the HUD). Steps 8 to 13 and UX2 to UX12 are open; 8, 10, 12 and 13 need device measurements, and UX2 needs the font and theme decisions. The host suite has 15 programs with 331 tests.
+### First candidate audit, 2026-12-20
+
+Release remains blocked. The branch passes 336 tests across 15 host programs. The following checks distinguish host coverage from release acceptance.
+
+| Step | Evidence | Remaining work |
+| --- | --- | --- |
+| 1 | Host CI, injected FAT failures, restart tests and both firmware builds | Complete the interruption matrix and measure the Tab5 baseline. |
+| 2 | Validated IDs determine folders. Legacy path aliases have fixtures. | The wrong-path test permits saving A when its own folder exists. Duplicate IDs keep the first entry. Reject conflicts before writing and verify legacy cards. |
+| 3 | Settings, library and session have interrupted-write recovery. | Add recovery for project.json. In recoverAtomicWrite a failed temporary read can delete the candidate. Preserve uncertain copies and validate the old file before promotion. |
+| 4 | Shared checks, verified restore, rollback, duplicate requests, empty and identical files have host coverage. | Exercise actual UI queues, removal and reboot on FAT. A failed repair can still let open continue with a missing manuscript. Verify the decision when unsaved RAM text coexists with a recovery file. |
+| 5 | Per-reader caps and overlong line rejection | Budget concurrent allocations. A save can exceed the 4 MiB read cap. Verify reopening and allocation failure with live snapshots. |
+| 6 | 100,000 edit cycles, held snapshots, randomized ASCII edits and oversized undo tests | Run randomized UTF-8 edits and measure peak memory during compaction. |
+| 7 | Coordinator compares current and saved revisions after completion. Host tests cover stale generations and edits during saves. | Exercise app and UI dispatch together. A failed status allocation in sendFormatStatus can drop the terminal result. Test USB exclusion, shutdown and wake on hardware. |
+| UX1 | Persistent warnings, two previews and word counts. An unreadable recovery file cannot be restored as empty. | Check keyboard and touch, portrait layout, Retry and Details, and warning persistence across card removal. |
+
+Steps 8–13 and UX2–12 remain separate work. For rollback, revert the corresponding change and test older firmware on a disposable card copy before rollout. Keep recovery snapshots intact.
 
 ## Release criteria
 

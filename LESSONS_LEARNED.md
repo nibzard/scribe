@@ -320,3 +320,9 @@ Branch `feat/storage-fault-injection`, steps 1 to 7 and the UX1 slice of `docs/p
 - **The save logic of app_main is pure logic now** (`main/save_coordinator.h`). A change to
   what happens after a save, or to a command that waits for a save, starts in
   `test_save_coordinator.cpp`.
+
+### 2026-12-20 — Recovery and save completion
+
+- A pre-completion dirty flag includes the snapshot being acknowledged. Pass the live editor revision and compare after recording success.
+- A repeated Restore could move the newly restored manuscript away. Serialize decisions and verify the candidate against the immutable preview before moving anything. A failed read must never become an empty draft.
+- Identical autosaves skipped the prompt but blocked writes. Require a complete size and byte comparison before removing a duplicate. Inject short reads and failed promotion, then retry and compare both files.

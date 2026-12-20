@@ -559,7 +559,12 @@ Saves:
   The old manuscript gets the name `manuscript.md.old`, the new file goes in place of
   `manuscript.md`, and the device deletes `manuscript.md.old`.
 - A failed save deletes `autosave.tmp`. The recovery screen offers only `autosave.new`, which
-  is a complete file.
+  is a complete file. An identical copy can be removed after a full byte comparison.
+- Restore accepts one decision at a time. The storage task compares the file with the
+  preview before moving the manuscript to snapshots. An empty preview is valid only
+  after a successful read. Failed promotion attempts to restore the previous manuscript.
+- `main/save_coordinator.cpp` records the successful snapshot revision before comparing
+  it with the editor revision. A pending command waits for another save only if edits remain.
 - The device saves the open document before these commands: switch project, new project,
   archive a project, export to the SD card, Send to Computer, USB storage, sleep, and power
   off. The command waits for the save. When the save fails, the user sees
