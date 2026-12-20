@@ -217,6 +217,13 @@ void ScreenDiagnostics::updateSystemInfo() {
     }
     addInfoRow(LV_SYMBOL_CHARGE, buf);
 
+    // Internal memory that DMA can reach. The LVGL buffers and the Wi-Fi driver use it.
+    const uint32_t dma_caps = MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL;
+    snprintf(buf, sizeof(buf), "DMA heap: %u KB free, %u KB block",
+             static_cast<unsigned>(heap_caps_get_free_size(dma_caps) / 1024),
+             static_cast<unsigned>(heap_caps_get_largest_free_block(dma_caps) / 1024));
+    addInfoRow(LV_SYMBOL_DRIVE, buf);
+
     // SDK version
     snprintf(buf, sizeof(buf), "ESP-IDF: %s", esp_get_idf_version());
     addInfoRow(nullptr, buf);
