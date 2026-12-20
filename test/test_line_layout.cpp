@@ -230,6 +230,36 @@ void test_rows_are_contiguous(void) {
     TEST_ASSERT_EQUAL(text.size(), expected_start);
 }
 
+void test_trailing_spaces_stay_in_the_row_with_the_line_break(void) {
+    // "abc" fills a row of 30 px. The spaces after "abc" do not fit. The row does not show
+    // them. `next` has them and the line break: the cursor after the spaces is at the end of
+    // the row, and the rows stay contiguous.
+    const char* const texts[] = {"abc \ndef", "abc  \ndef", "abc\t\ndef", "abc \r\ndef"};
+    const size_t next_row_at[] = {5, 6, 5, 6};
+    for (size_t v = 0; v < 4; v++) {
+        const std::string text = texts[v];
+        LineLayout layout = makeLayout(30);
+        layout.rebuild(text);
+
+        TEST_ASSERT_EQUAL(2, layout.rowCount());
+        TEST_ASSERT_EQUAL(3, layout.rows()[0].length);
+        TEST_ASSERT_EQUAL(next_row_at[v], layout.rows()[0].next);
+        TEST_ASSERT_EQUAL(next_row_at[v], layout.rows()[1].start);
+        TEST_ASSERT_EQUAL(0, layout.posToRow(next_row_at[v] - 1));
+        TEST_ASSERT_EQUAL(1, layout.posToRow(next_row_at[v]));
+        TEST_ASSERT_EQUAL(text.size(), layout.rows()[1].next);
+    }
+
+    // An edit that adds the space gives the same rows as a full wrap.
+    LineLayout fast = makeLayout(30);
+    fast.rebuild("abcdef\n");
+    fast.update("abcdef\n", "abc \ndef\n");
+    LineLayout full = makeLayout(30);
+    full.rebuild("abc \ndef\n");
+    TEST_ASSERT_TRUE(sameRows(fast, full));
+    TEST_ASSERT_EQUAL(5, full.rows()[0].next);
+}
+
 // ============================================================================
 // Positions and rows
 // ============================================================================
@@ -528,6 +558,7 @@ int main(void) {
     RUN_TEST(test_consecutive_newlines_make_empty_rows);
     RUN_TEST(test_crlf_is_not_shown);
     RUN_TEST(test_rows_are_contiguous);
+    RUN_TEST(test_trailing_spaces_stay_in_the_row_with_the_line_break);
     RUN_TEST(test_pos_to_row);
     RUN_TEST(test_x_to_pos);
     RUN_TEST(test_pos_to_x);

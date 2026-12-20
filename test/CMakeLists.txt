@@ -98,6 +98,9 @@ else()
 
     enable_testing()
 
+    # test_editor_agreement makes the text of snapshots on a thread.
+    find_package(Threads REQUIRED)
+
     function(add_scribe_test target source)
         add_executable(${target} "${source}" ${UNITY_SRC} ${ARGN})
         target_include_directories(${target} PRIVATE ${EDITOR_INCLUDE_DIRS} "${UNITY_DIR}")
@@ -109,6 +112,14 @@ else()
     add_scribe_test(test_editor_core "${CMAKE_CURRENT_LIST_DIR}/test_editor_core.cpp" ${EDITOR_CORE_SRCS})
     add_scribe_test(test_line_layout "${CMAKE_CURRENT_LIST_DIR}/test_line_layout.cpp"
                     "${SCRIBE_EDITOR_DIR}/line_layout.cpp")
+    # test_editor_agreement makes random edits. It is a test of the host: it needs the thread
+    # library and it runs for seconds.
+    add_scribe_test(test_editor_agreement "${CMAKE_CURRENT_LIST_DIR}/test_editor_agreement.cpp"
+                    ${EDITOR_CORE_SRCS})
+    target_link_libraries(test_editor_agreement PRIVATE Threads::Threads)
+    # The test compares the complete text after each of 80,000 steps. Without optimization it
+    # takes four times longer.
+    target_compile_options(test_editor_agreement PRIVATE -O1)
     add_scribe_test(test_keymap "${CMAKE_CURRENT_LIST_DIR}/test_keymap.cpp" ${INPUT_SRCS})
     add_scribe_test(test_key_report_tracker
                     "${CMAKE_CURRENT_LIST_DIR}/test_key_report_tracker.cpp"

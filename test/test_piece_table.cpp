@@ -5,6 +5,7 @@
 #include "piece_table.h"
 #include <algorithm>
 #include <string>
+#include <utility>
 
 // Unity test fixtures
 void setUp(void) {}
@@ -499,6 +500,161 @@ void test_a_snapshot_keeps_its_text_across_a_compaction(void) {
     TEST_ASSERT_EQUAL_STRING("The original text.", snapshotTextForTest(snapshot).c_str());
 }
 
+// ============================================================================
+// The count of the shares: a snapshot, its copies, and the buffer of the table
+// ============================================================================
+
+// The table gets one more character. The function gives the add buffer of the table after
+// that edit. The snapshot of the function is gone when it returns.
+static const std::string* addBufferAfterOneMore(PieceTable& pt) {
+    pt.insert(pt.length(), "!");
+    const PieceTableSnapshot snapshot = pt.createSnapshot();
+    return snapshot.add_buffer.get();
+}
+
+// A snapshot holds the add buffer of its moment. The table appends in place again when the
+// snapshot is gone: a save costs one copy of the buffer, at the most.
+void test_the_table_appends_in_place_again_when_the_snapshot_is_gone(void) {
+    PieceTable pt;
+    pt.load("ab");
+    const std::string* copy = nullptr;
+    {
+        PieceTableSnapshot snapshot = pt.createSnapshot();
+        const std::string* first = snapshot.add_buffer.get();
+        // The snapshot holds the buffer: the table takes a private copy.
+        copy = addBufferAfterOneMore(pt);
+        TEST_ASSERT_NOT_EQUAL(first, copy);
+        TEST_ASSERT_EQUAL_STRING("", first->c_str());
+        TEST_ASSERT_EQUAL_STRING("!", copy->c_str());
+        // The copy is private: the next edit appends in place, with the snapshot still there.
+        TEST_ASSERT_EQUAL_PTR(copy, addBufferAfterOneMore(pt));
+        TEST_ASSERT_EQUAL_STRING("!!", copy->c_str());
+        TEST_ASSERT_EQUAL_STRING("", first->c_str());
+    }
+    // The snapshot is gone: the next edits append in place.
+    const std::string* before = addBufferAfterOneMore(pt);
+    const std::string* after = addBufferAfterOneMore(pt);
+    TEST_ASSERT_EQUAL_PTR(copy, before);
+    TEST_ASSERT_EQUAL_PTR(before, after);
+    TEST_ASSERT_EQUAL_STRING("!!!!", after->c_str());
+}
+
+// Each copy of a snapshot holds a share. The table takes a private copy while the last copy
+// is there, also when the snapshot that it comes from is gone.
+void test_each_copy_of_a_snapshot_holds_a_share(void) {
+    PieceTable pt;
+    pt.load("ab");
+    PieceTableSnapshot original = pt.createSnapshot();
+    const std::string* first = original.add_buffer.get();
+
+    PieceTableSnapshot copy;
+    copy = original;
+    original = PieceTableSnapshot{};
+    // One copy holds the buffer.
+    TEST_ASSERT_NOT_EQUAL(first, addBufferAfterOneMore(pt));
+    TEST_ASSERT_EQUAL_STRING("", copy.add_buffer->c_str());
+
+    PieceTableSnapshot second = copy;
+    copy = PieceTableSnapshot{};
+    // The copy of the copy holds the buffer.
+    TEST_ASSERT_NOT_EQUAL(first, addBufferAfterOneMore(pt));
+    TEST_ASSERT_EQUAL_STRING("", second.add_buffer->c_str());
+
+    second = PieceTableSnapshot{};
+    // No copy is left: the table appends in place.
+    const std::string* last = addBufferAfterOneMore(pt);
+    TEST_ASSERT_NOT_EQUAL(first, last);
+    TEST_ASSERT_EQUAL_STRING("!!!", last->c_str());
+    TEST_ASSERT_EQUAL_PTR(last, addBufferAfterOneMore(pt));
+    TEST_ASSERT_EQUAL_STRING("!!!!", last->c_str());
+}
+
+// A snapshot that moved to another object keeps one share. The object that it moved from
+// keeps none.
+void test_a_moved_snapshot_keeps_one_share(void) {
+    PieceTable pt;
+    pt.load("ab");
+    const std::string* first = nullptr;
+    const std::string* copy = nullptr;
+    {
+        const PieceTableSnapshot moved = [&] {
+            PieceTableSnapshot source = pt.createSnapshot();
+            first = source.add_buffer.get();
+            // The function gives the snapshot back by a move. A cast makes the value without a
+            // warning that a plain `std::move` gives here.
+            return static_cast<PieceTableSnapshot&&>(source);
+        }();
+        // One share: the table takes a private copy, and the snapshot keeps its buffer.
+        copy = addBufferAfterOneMore(pt);
+        TEST_ASSERT_NOT_EQUAL(first, copy);
+        TEST_ASSERT_EQUAL_STRING("", first->c_str());
+        TEST_ASSERT_EQUAL_STRING("", moved.add_buffer->c_str());
+    }
+    // The snapshot is gone: the table appends in place.
+    TEST_ASSERT_EQUAL_PTR(copy, addBufferAfterOneMore(pt));
+    TEST_ASSERT_EQUAL_STRING("!!", copy->c_str());
+}
+
+// An assignment that puts a snapshot away frees its share: the next edit appends in place.
+void test_an_assignment_that_puts_a_snapshot_away_frees_its_share(void) {
+    PieceTable pt;
+    pt.load("ab");
+    // No snapshot: the buffer of the table stays.
+    const std::string* current = addBufferAfterOneMore(pt);
+
+    // A move from a temporary that has no share.
+    {
+        PieceTableSnapshot a = pt.createSnapshot();
+        a = PieceTableSnapshot{};
+    }
+    TEST_ASSERT_EQUAL_PTR(current, addBufferAfterOneMore(pt));
+
+    // A copy of a snapshot that has no share.
+    const PieceTableSnapshot empty;
+    {
+        PieceTableSnapshot b = pt.createSnapshot();
+        b = empty;
+    }
+    TEST_ASSERT_EQUAL_PTR(current, addBufferAfterOneMore(pt));
+
+    // A copy of a snapshot that has a share: the share of the target goes away.
+    {
+        PieceTableSnapshot c = pt.createSnapshot();
+        PieceTableSnapshot d = pt.createSnapshot();
+        c = d;
+        d = PieceTableSnapshot{};
+    }
+    TEST_ASSERT_EQUAL_PTR(current, addBufferAfterOneMore(pt));
+    TEST_ASSERT_EQUAL_STRING("!!!!", current->c_str());
+}
+
+// A snapshot keeps the buffer of its moment when the table compacts or loads. The new buffer
+// of the table has no snapshot: the edits after it do not copy the buffer.
+void test_a_snapshot_of_an_old_buffer_costs_no_copy(void) {
+    PieceTable pt;
+    pt.load("ab");
+    const PieceTableSnapshot snapshot = pt.createSnapshot();
+    const std::string* first = snapshot.add_buffer.get();
+
+    // The snapshot holds the first add buffer when the table compacts.
+    pt.compact();
+    const std::string* compacted = addBufferAfterOneMore(pt);
+    TEST_ASSERT_NOT_EQUAL(first, compacted);
+    TEST_ASSERT_EQUAL_PTR(compacted, addBufferAfterOneMore(pt));
+
+    // A snapshot holds the buffer of the compaction when the table loads.
+    {
+        const PieceTableSnapshot held = pt.createSnapshot();
+        pt.load("xy");
+    }
+    const std::string* loaded = addBufferAfterOneMore(pt);
+    TEST_ASSERT_NOT_EQUAL(first, loaded);
+    TEST_ASSERT_NOT_EQUAL(compacted, loaded);
+    TEST_ASSERT_EQUAL_PTR(loaded, addBufferAfterOneMore(pt));
+    TEST_ASSERT_EQUAL_STRING("ab", snapshotTextForTest(snapshot).c_str());
+    TEST_ASSERT_EQUAL_STRING("", snapshot.add_buffer->c_str());
+}
+
 // Randomized edits against a reference string. The buffers stay within the live text, the
 // unused-byte limit and one edit.
 void test_random_edits_match_a_reference_and_bound_the_buffers(void) {
@@ -643,6 +799,11 @@ int main(void) {
     RUN_TEST(test_unused_bytes_under_the_live_text_stay);
     RUN_TEST(test_an_empty_document_releases_its_buffers);
     RUN_TEST(test_a_snapshot_keeps_its_text_across_a_compaction);
+    RUN_TEST(test_the_table_appends_in_place_again_when_the_snapshot_is_gone);
+    RUN_TEST(test_each_copy_of_a_snapshot_holds_a_share);
+    RUN_TEST(test_a_moved_snapshot_keeps_one_share);
+    RUN_TEST(test_an_assignment_that_puts_a_snapshot_away_frees_its_share);
+    RUN_TEST(test_a_snapshot_of_an_old_buffer_costs_no_copy);
     RUN_TEST(test_random_edits_match_a_reference_and_bound_the_buffers);
     RUN_TEST(test_random_utf8_edits_match_a_reference_and_bound_the_peak);
 

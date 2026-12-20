@@ -1,18 +1,23 @@
 #include "piece_table.h"
 
 #include <algorithm>
+#include <atomic>
 #include <utility>
 
 PieceTable::PieceTable() : total_length_(0) {
     original_buffer_ = std::make_shared<std::string>();
     add_buffer_ = std::make_shared<std::string>();
+    add_shares_ = std::make_shared<std::atomic<int>>(0);
     // Initial state: empty document with single empty piece
     pieces_.push_back(Piece(Piece::Type::ORIGINAL, 0, 0, 0));
 }
 
 void PieceTable::load(const std::string& content) {
     original_buffer_ = std::make_shared<std::string>(content);
+    // A new buffer has no snapshot. A snapshot of the old buffer keeps the old buffer and the
+    // old count of its shares.
     add_buffer_ = std::make_shared<std::string>();
+    add_shares_ = std::make_shared<std::atomic<int>>(0);
     pieces_.clear();
     if (content.empty()) {
         pieces_.push_back(Piece(Piece::Type::ORIGINAL, 0, 0, 0));
@@ -153,6 +158,7 @@ void PieceTable::compact() {
 
     original_buffer_ = std::make_shared<std::string>(std::move(full_text));
     add_buffer_ = std::make_shared<std::string>();
+    add_shares_ = std::make_shared<std::atomic<int>>(0);
     pieces_.clear();
     pieces_.push_back(Piece(Piece::Type::ORIGINAL, 0, 0, original_buffer_->length()));
 }
@@ -199,6 +205,7 @@ bool PieceTable::maybeCompact(size_t max_pieces) {
 
 PieceTableSnapshot PieceTable::createSnapshot() const {
     PieceTableSnapshot snapshot;
+    snapshot.share = SnapshotShare(add_shares_);
     snapshot.original_buffer = original_buffer_;
     snapshot.add_buffer = add_buffer_;
     snapshot.pieces = pieces_;
@@ -209,7 +216,46 @@ PieceTableSnapshot PieceTable::createSnapshot() const {
 void PieceTable::ensureUniqueAddBuffer() {
     // A snapshot holds the add buffer (see the threading model in the header). The buffer of
     // the snapshot must not change, thus the table takes a private copy before it appends.
-    if (add_buffer_.use_count() > 1) {
+    //
+    // The read is an acquire: the reads of the task that put the last snapshot away come
+    // before the append, thus the append cannot free a block that the task reads. The new
+    // buffer has no snapshot.
+    if (add_shares_->load(std::memory_order_acquire) != 0) {
         add_buffer_ = std::make_shared<std::string>(*add_buffer_);
+        add_shares_ = std::make_shared<std::atomic<int>>(0);
     }
+}
+
+SnapshotShare::SnapshotShare(std::shared_ptr<std::atomic<int>> count) : count_(std::move(count)) {
+    // The table makes the share on its task, and it reads the count on that task. The
+    // increment needs no order.
+    count_->fetch_add(1, std::memory_order_relaxed);
+}
+
+SnapshotShare::SnapshotShare(const SnapshotShare& other) : count_(other.count_) {
+    // A copy can come on the task of a snapshot. The count holds the share that the copy comes
+    // from until after this line, thus the count does not come to zero between the two, and
+    // the increment needs no order.
+    if (count_) count_->fetch_add(1, std::memory_order_relaxed);
+}
+
+SnapshotShare& SnapshotShare::operator=(const SnapshotShare& other) {
+    // The share of this object goes away with `copy` at the end of the function.
+    SnapshotShare copy(other);
+    count_.swap(copy.count_);
+    return *this;
+}
+
+SnapshotShare::SnapshotShare(SnapshotShare&& other) noexcept : count_(std::move(other.count_)) {}
+
+SnapshotShare& SnapshotShare::operator=(SnapshotShare&& other) noexcept {
+    // The share of this object goes to `other`. The destructor of `other` decrements the count.
+    count_.swap(other.count_);
+    return *this;
+}
+
+SnapshotShare::~SnapshotShare() {
+    // The reads of the holder of the snapshot come before this line. The release brings them
+    // before the append of the table, which reads the count with acquire.
+    if (count_) count_->fetch_sub(1, std::memory_order_release);
 }

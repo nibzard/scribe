@@ -40,12 +40,14 @@ public:
 
     static SendToComputer& getInstance();
 
-    // Type the text. The function returns at once. A background task types.
+    // Type the text. The function returns at once. A background task types. The task takes
+    // `text`: give a buffer that nobody else needs with `std::move`, and the task makes no
+    // copy of it.
     // The USB keyboard host stops while the device types. It starts again when the send ends.
     //   ESP_ERR_NOT_SUPPORTED  The build has no USB HID device.
     //   ESP_ERR_INVALID_STATE  A stopped send did not end yet.
     //   ESP_ERR_NO_MEM         No memory for the task or the text.
-    esp_err_t start(const std::string& text, SendCompleteCallback callback,
+    esp_err_t start(std::string text, SendCompleteCallback callback,
                     SendProgressCallback progress = nullptr);
 
     // Stop the send. The function returns at once. The complete callback follows with

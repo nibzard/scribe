@@ -45,7 +45,7 @@ HOST_STORAGE_SRCS = $(STORAGE_DIR)/file_utils.cpp $(STORAGE_DIR)/autosave.cpp \
 STORAGE_FLAGS = -I$(STORAGE_DIR) -I$(HOST_DIR) -I$(IDF_PATH)/components/json/cJSON \
                 -DSCRIBE_BASE_PATH='"/tmp/scribe-host-test/Scribe"'
 
-TESTS = test_piece_table test_undo_stack test_editor_core test_line_layout \
+TESTS = test_piece_table test_undo_stack test_editor_core test_line_layout test_editor_agreement \
         test_keymap test_key_report_tracker test_ble_hid test_key_pipeline test_keybinding \
         test_fonts test_wifi_policy test_ai_context test_save_coordinator \
         test_file_utils test_storage_recovery test_storage_metadata
@@ -69,6 +69,12 @@ test_editor_core: test_editor_core.cpp $(EDITOR_CORE_SRCS)
 
 test_line_layout: test_line_layout.cpp $(EDITOR_DIR)/line_layout.cpp
 	$(CXX) $(CXXFLAGS) -DTEST_LINE_LAYOUT -o $@ $^ $(UNITY_OBJ)
+
+# test_editor_agreement makes random edits. A thread of the test makes the text of snapshots,
+# thus the program needs the thread library of the host. Set SCRIBE_AGREEMENT_SEED to the
+# number of a seed to run that seed only.
+test_editor_agreement: test_editor_agreement.cpp $(EDITOR_CORE_SRCS)
+	$(CXX) $(CXXFLAGS) -pthread -o $@ $^ $(UNITY_OBJ)
 
 test_keymap: test_keymap.cpp $(INPUT_SRCS)
 	$(CXX) $(CXXFLAGS) -o $@ $^ $(UNITY_OBJ)

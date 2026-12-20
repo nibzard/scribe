@@ -124,9 +124,6 @@ public:
     EditorMode getMode() const { return mode_; }
     void setMode(EditorMode mode) { mode_ = mode; }
 
-    // Get text at cursor (for AI, etc.)
-    std::string getTextAroundCursor(size_t chars_before = 500, size_t chars_after = 500) const;
-
     // Revision counter (increments on text changes)
     const TextChange* changeSince(uint64_t revision) const {
         return has_change_ && revision + 1 == revision_ ? &change_ : nullptr;

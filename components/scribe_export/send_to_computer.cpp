@@ -206,7 +206,7 @@ void SendToComputer::switchToHostMode() {
     }
 }
 
-esp_err_t SendToComputer::start(const std::string& text, SendCompleteCallback callback,
+esp_err_t SendToComputer::start(std::string text, SendCompleteCallback callback,
                                 SendProgressCallback progress) {
 #if !SCRIBE_TINYUSB_HID
     (void)text;
@@ -231,10 +231,10 @@ esp_err_t SendToComputer::start(const std::string& text, SendCompleteCallback ca
         return ESP_ERR_NO_MEM;
     }
     session->id = ++session_counter_;
-    session->text = text;
+    session->text = std::move(text);
     session->on_complete = std::move(callback);
     session->on_progress = std::move(progress);
-    session->result.total = utf8::countChars(text, 0, text.size());
+    session->result.total = utf8::countChars(session->text, 0, session->text.size());
 
     esp_err_t ret = switchToDeviceMode();
     if (ret != ESP_OK) {

@@ -87,7 +87,9 @@ public:
     //  - ESP_ERR_INVALID_ARG: the text is empty
     //  - ESP_ERR_NO_MEM: the device cannot start the task
     // `out_error` gives the reason when the result is not ESP_OK.
-    esp_err_t requestSuggestion(AIStyle style, const std::string& text, uint32_t request_id,
+    // The request takes `text`. Give a buffer that nobody else needs with `std::move`, and
+    // the request makes no copy of it.
+    esp_err_t requestSuggestion(AIStyle style, std::string text, uint32_t request_id,
                                 AIError& out_error, StreamCallback stream_cb,
                                 CompleteCallback complete_cb);
 
