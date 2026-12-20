@@ -34,7 +34,6 @@
 #include "ai_assist.h"
 #include "github_backup.h"
 #include "rtc_time.h"
-#include "audio_manager.h"
 #include "imu_manager.h"
 #include "tab5_i2c.h"
 #include "env_importer.h"
@@ -1414,13 +1413,7 @@ extern "C" void app_main(void)
     PowerManager& power = PowerManager::getInstance();
     power.init();
 
-    // Initialize audio codec (speaker + mic)
-    AudioManager& audio = AudioManager::getInstance();
-    ret = audio.init();
-    if (ret != ESP_OK) {
-        ESP_LOGW(TAG, "Audio init failed: %s", esp_err_to_name(ret));
-    }
-
+    // The audio path stays closed at boot. AudioManager opens it for a sound.
     // Initialize IMU (BMI270)
     ImuManager& imu = ImuManager::getInstance();
     ret = imu.init();

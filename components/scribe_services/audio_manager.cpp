@@ -19,6 +19,9 @@ constexpr uint32_t kBitsPerSample = 16;
 constexpr uint8_t kPlaybackChannels = 2;
 constexpr uint8_t kRecordChannels = 4;
 
+// Time for the last samples to leave the codec before the path closes
+constexpr uint32_t kDrainMs = 50;
+
 // I2S pins (Tab5)
 constexpr gpio_num_t kI2sBclk = GPIO_NUM_27;
 constexpr gpio_num_t kI2sMclk = GPIO_NUM_30;
@@ -245,6 +248,46 @@ esp_err_t AudioManager::init() {
     return ESP_OK;
 }
 
+esp_err_t AudioManager::ensureReady() {
+    if (initialized_.load()) {
+        return ESP_OK;
+    }
+    return init();
+}
+
+esp_err_t AudioManager::deinit() {
+    if (!initialized_.load()) {
+        return ESP_OK;
+    }
+
+    esp_err_t ret = ESP_OK;
+    if (s_play_dev) {
+        ret |= esp_codec_dev_close(s_play_dev);
+    }
+    if (s_record_dev) {
+        ret |= esp_codec_dev_close(s_record_dev);
+    }
+    if (s_tx_chan) {
+        ret |= i2s_channel_disable(s_tx_chan);
+    }
+    if (s_rx_chan) {
+        ret |= i2s_channel_disable(s_rx_chan);
+    }
+    // The amp goes off last, when the codec and the clocks are quiet.
+    tab5::IOExpander::getInstance().setSpeakerEnable(false);
+
+    speaker_ready_.store(false);
+    mic_ready_.store(false);
+    initialized_.store(false);
+
+    if (ret != ESP_OK) {
+        ESP_LOGW(TAG, "Audio codec closed with: %s", esp_err_to_name(ret));
+    } else {
+        ESP_LOGI(TAG, "Audio codec closed");
+    }
+    return ret;
+}
+
 esp_err_t AudioManager::setSpeakerVolume(uint8_t volume) {
     speaker_volume_ = volume > 100 ? 100 : volume;
     if (!s_play_dev) {
@@ -289,12 +332,21 @@ void AudioManager::playTask(void* arg) {
     }
 
     manager->playBlockingMutable(local);
+    // Let the last samples leave the codec, then close the path. The path closes before
+    // `playing_` is false, so a `play()` that comes now sees the busy state and does not
+    // write to a codec that closes.
+    vTaskDelay(pdMS_TO_TICKS(kDrainMs));
+    manager->deinit();
     manager->playing_.store(false);
 
     vTaskDelete(nullptr);
 }
 
 esp_err_t AudioManager::play(const std::vector<int16_t>& data, bool async) {
+    esp_err_t ret = ensureReady();
+    if (ret != ESP_OK) {
+        return ret;
+    }
     if (!speaker_ready_.load() || !s_play_dev) {
         return ESP_ERR_INVALID_STATE;
     }
