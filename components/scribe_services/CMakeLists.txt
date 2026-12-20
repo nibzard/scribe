@@ -7,12 +7,14 @@ idf_component_register(SRCS
     "ai_assist.cpp"
     "audio_manager.cpp"
     "imu_manager.cpp"
+    "soc_temperature.cpp"
     "env_importer.cpp"
     INCLUDE_DIRS "."
     REQUIRES
         esp_driver_gpio
         esp_driver_ledc
         esp_driver_spi
+        esp_driver_tsens
         esp_common
         esp_driver_i2s
         lvgl

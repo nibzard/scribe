@@ -2,6 +2,7 @@
 #include "../../scribe_services/battery.h"
 #include "../../scribe_services/audio_manager.h"
 #include "../../scribe_services/imu_manager.h"
+#include "../../scribe_services/soc_temperature.h"
 #include "../../scribe_storage/storage_manager.h"
 #include "../../scribe_utils/localization.h"
 #include "../theme/theme.h"
@@ -207,6 +208,15 @@ void ScreenDiagnostics::updateSystemInfo() {
     ImuManager& imu = ImuManager::getInstance();
     snprintf(buf, sizeof(buf), "IMU: %s", imu.isAvailable() ? "Ready" : "Not detected");
     addInfoRow(LV_SYMBOL_GPS, buf);
+
+    // Temperature of the chip
+    float die_c = 0.0f;
+    if (soc_temperature::readCelsius(die_c)) {
+        snprintf(buf, sizeof(buf), "SoC: %.1f C", die_c);
+    } else {
+        snprintf(buf, sizeof(buf), "SoC: no value");
+    }
+    addInfoRow(LV_SYMBOL_CHARGE, buf);
 
     // SDK version
     snprintf(buf, sizeof(buf), "ESP-IDF: %s", esp_get_idf_version());
