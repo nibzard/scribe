@@ -742,6 +742,18 @@ static void handleEvent(const Event& event) {
             std::unique_ptr<StorageFormatStatus> status(
                 static_cast<StorageFormatStatus*>(event.data));
             if (!status) {
+                // The storage task could not make the text of the status. The outcome is in
+                // `int_param`: the screen leaves the busy state, and the user hears the
+                // result without the detail.
+                const bool done = (event.int_param & 1) != 0;
+                const bool success = (event.int_param & 2) != 0;
+                if (done && success) {
+                    resetSaveState();
+                }
+                g_ui->handleStorageFormatUpdate(done, success, std::string(), std::string());
+                if (done && success) {
+                    g_ui->flushSettings();
+                }
                 break;
             }
             if (status->done && status->success) {
@@ -1062,6 +1074,9 @@ static void handleSaveRequest(const StorageRequest& req) {
 
 static void sendFormatStatus(bool done, bool success, const std::string& status,
                              const std::string& detail) {
+    // The outcome is in `int_param` in both cases. A payload that the device cannot make
+    // must not drop the end of the format: the screen would stay busy.
+    const int outcome = (done ? 1 : 0) | (success ? 2 : 0);
     StorageFormatStatus* payload = new (std::nothrow) StorageFormatStatus{
         .done = done,
         .success = success,
@@ -1069,10 +1084,13 @@ static void sendFormatStatus(bool done, bool success, const std::string& status,
         .detail = detail
     };
     if (!payload) {
+        ESP_LOGE(TAG, "No memory for the text of the format status. The outcome goes without text.");
+        postResultEvent(EventType::STORAGE_FORMAT_STATUS, outcome);
         return;
     }
     Event ev{};
     ev.type = EventType::STORAGE_FORMAT_STATUS;
+    ev.int_param = outcome;
     ev.data = payload;
     if (xQueueSend(g_event_queue, &ev, portMAX_DELAY) != pdTRUE) {
         delete payload;
