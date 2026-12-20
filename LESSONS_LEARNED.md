@@ -210,4 +210,48 @@ machine, so the checks were the device build, the simulator build, and the host 
 - Design note: `/notes/2026-12-20-scribe-power-management-design.md`.
 - Issues (2026-12-20): #39 boot loop, #32 measurement baseline, #33 event-driven UI loop,
   #34 C6 power and Wi-Fi modes, #35 audio and IMU, #36 USB host and sleep, #37 PM and DFS,
-  #38 Dim and Doze.
+  #38 Dim and Doze, #45 internal DMA heap.
+
+## Session Notes (2026-12-20, device session on the M5Tab5)
+- The boot loop (#39) was a **brownout at the first full-screen render**, not software:
+  `E BOD: Brownout detector was triggered`, `rst:0x3 (SW_SYS_RESET)` about 40 ms after
+  `Starting SNTP`. The USB cable could not supply the peak. A different cable fixed it.
+  `CONFIG_BROWNOUT_DET_LVL=7` is the IDF default and correct. PR #41 hardens the real
+  display-init failure path.
+- **Internal DMA heap is nearly exhausted (#45).** Measured with
+  `heap_caps_get_free_size(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL)`: 4.5 KB before Wi-Fi
+  connects, **1.1 KB free (largest block 672 B) with Wi-Fi connected**, 1.9 KB stopped. The
+  P4 has 356 KiB of internal RAM; the LVGL draw buffer and the `sw_rotate` buffer take 256
+  KiB. This is the cause of the old rotation-buffer OOM and of
+  `assert failed: sdio_rx_get_buffer` after `esp_dma_capable_malloc: Not enough heap`.
+- **A power cut of the C6 is not possible with esp_hosted as pinned (PR #46, draft).** After
+  `setWlanPower(false)` and back on, the transport never logs `Received INIT event`; its
+  first SDIO write times out and the driver resets the host on purpose
+  (`H_SDIO_DRV: Unrecoverable host sdio state, reset host mcu`). `esp_hosted_deinit()` +
+  `esp_hosted_init()` is not a clean cycle either: the re-init skips the config and the
+  SDMMC host and aborts on a null callback. esp_hosted starts itself in a C constructor.
+- `esp_netif_init()` must run at boot, not with the Wi-Fi chip: SNTP starts in `ui_task`
+  before the first Wi-Fi start, and lwIP then asserts `tcpip_callback (Invalid mbox)`.
+- A Wi-Fi start costs about 2.3 s (`esp_wifi_init` over the RPC, not the chip boot: the
+  C6 reports `Received INIT event` about 1.3 s after power). The start and the stop belong
+  on the Wi-Fi worker task, never on `ui_task`.
+- The device had a factory leftover network in NVS (`M5Stack-Production`) and scanned for
+  it every 6-10 s (`Disconnected, reason 201`). A one-shot build that calls
+  `WiFiManager::connect()` writes the real network to NVS; `esp_wifi_set_config` keeps it
+  through a reflash.
+- Nothing in the app ever calls `AudioManager::play()`. The boot click was the power-on pop
+  of the speaker amp. PR #43 opens the audio path only for a sound. The shake detector has
+  no registered callback.
+- P4 die temperature at idle: 37.5 to 38.5 C, the same with the C6 on or off. The C6 does
+  not heat the P4. The heat the user feels is elsewhere: backlight, linear regulators, or
+  the charger with no cell. The die sensor is `esp_driver_tsens` (`TEMPERATURE_SENSOR_
+  CONFIG_DEFAULT(-10, 80)`, `temperature_sensor_enable`), range table in
+  `components/soc/esp32p4/temperature_sensor_periph.c`. PR #44 shows it in diagnostics.
+- Another driver installs the GPIO ISR service at boot. A second `gpio_install_isr_service`
+  logs an error on every boot; add the touch handler with `gpio_isr_handler_add` directly
+  (PR #42).
+- Device procedure: the console is `/dev/cu.usbmodem1101` (USB serial/JTAG). Capture with
+  pyserial from `~/.espressif/python_env/idf5.5_py3.15_env` (read for N seconds to a
+  file); `esptool.py --chip esp32p4 --after hard_reset read_mac` resets the device, then
+  the capture starts at the bootloader. The device has one USB-C port: no keyboard while
+  the console is attached.
