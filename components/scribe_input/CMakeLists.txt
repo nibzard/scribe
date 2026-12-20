@@ -3,6 +3,8 @@ idf_component_register(SRCS
     "keymap.cpp"
     "key_report_tracker.cpp"
     "key_repeater.cpp"
+    "key_pipeline.cpp"
+    "ble_keyboard.cpp"
     "keyboard_host.cpp"
     "keyboard_host_control.cpp"
     "keybinding.cpp"
@@ -14,4 +16,5 @@ idf_component_register(SRCS
         esp_timer
         esp_system
         scribe_utils
+    PRIV_REQUIRES bt nvs_flash
 )

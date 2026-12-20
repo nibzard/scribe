@@ -1,0 +1,2 @@
+# Hardware test only. Use with sdkconfig.defaults in an isolated build.
+CONFIG_SCRIBE_BLE_PROBE=y

@@ -50,6 +50,7 @@ else()
         "${SCRIBE_INPUT_DIR}/keymap.cpp"
         "${SCRIBE_INPUT_DIR}/key_report_tracker.cpp"
         "${SCRIBE_INPUT_DIR}/key_repeater.cpp"
+        "${SCRIBE_INPUT_DIR}/key_pipeline.cpp"
         "${SCRIBE_INPUT_DIR}/keybinding.cpp"
     )
 
@@ -82,6 +83,8 @@ else()
                     "${CMAKE_CURRENT_LIST_DIR}/test_key_report_tracker.cpp"
                     "${SCRIBE_INPUT_DIR}/key_report_tracker.cpp"
                     "${SCRIBE_INPUT_DIR}/key_repeater.cpp")
+    add_scribe_test(test_ble_hid "${CMAKE_CURRENT_LIST_DIR}/test_ble_hid.cpp" ${INPUT_SRCS})
+    add_scribe_test(test_key_pipeline "${CMAKE_CURRENT_LIST_DIR}/test_key_pipeline.cpp" ${INPUT_SRCS})
     add_scribe_test(test_keybinding "${CMAKE_CURRENT_LIST_DIR}/test_keybinding.cpp"
                     "${SCRIBE_INPUT_DIR}/keybinding.cpp" "${SCRIBE_INPUT_DIR}/key_event.cpp")
     # test_wifi_policy builds the policy of the WiFi connection, which has no I/O.

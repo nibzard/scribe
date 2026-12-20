@@ -1,0 +1,6 @@
+config SCRIBE_BLE_PROBE
+    bool "Run the MX Mechanical Mini BLE probe on startup"
+    depends on BT_NIMBLE_ENABLED && !SCRIBE_WOKWI_SIM
+    default n
+    help
+        Test firmware only. Automatically pairs and logs raw key reports over serial.

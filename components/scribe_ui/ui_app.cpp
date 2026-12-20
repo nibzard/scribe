@@ -23,6 +23,7 @@
 #include "ui_screens/screen_storage.h"
 #include "ui_screens/screen_usb_storage.h"
 #include "ui_screens/screen_wifi.h"
+#include "ui_screens/screen_bluetooth.h"
 #include "ui_screens/screen_backup.h"
 #include "ui_screens/screen_ai.h"
 #include "ui_screens/screen_ai_prompt.h"
@@ -311,6 +312,17 @@ esp_err_t UIApp::init() {
             lv_indev_set_type(indev, LV_INDEV_TYPE_POINTER);
             lv_indev_set_read_cb(indev, read_cb);
             lv_indev_set_display(indev, MIPIDSI::getLVGLDisplay());
+            // The menu must be reachable before a keyboard is paired.
+            lv_indev_add_event_cb(indev, [](lv_event_t* event) {
+                auto* app = static_cast<UIApp*>(lv_event_get_user_data(event));
+                if (app->current_screen_ == ScreenType::Editor ||
+                    app->current_screen_ == ScreenType::FirstRun) {
+                    app->runOnUi([app]() {
+                        if (BleKeyboard::available && !app->keyboard_connected_) app->showBluetooth();
+                        else app->showMenu();
+                    });
+                }
+            }, LV_EVENT_LONG_PRESSED, this);
             // A touch is an activity of the user. It resets the auto-sleep timer.
             lv_indev_add_event_cb(
                 indev,
@@ -503,6 +515,10 @@ esp_err_t UIApp::init() {
          }},
         {strings.get("menu.power_off"), [this]() { showPowerOffConfirmation(); }},
     };
+    if (BleKeyboard::available) {
+        menu_items.insert(menu_items.begin() + 6, MenuItem{strings.get("settings.bluetooth"),
+                                                          [this]() { showBluetooth(); }});
+    }
     menu_screen_->setItems(menu_items.data(), menu_items.size());
 
     projects_screen_->setCloseCallback([this]() { showMenu(); });
@@ -622,6 +638,8 @@ esp_err_t UIApp::init() {
         if (!destination) return;
         if (strcmp(destination, "wifi") == 0) {
             showWiFi();
+        } else if (strcmp(destination, "bluetooth") == 0) {
+            showBluetooth();
         } else if (strcmp(destination, "storage") == 0) {
             showStorage();
         } else if (strcmp(destination, "usb_storage") == 0) {
@@ -861,6 +879,18 @@ void UIApp::showDiagnostics() {
         diagnostics_screen_->show();
     }
     current_screen_ = ScreenType::Diagnostics;
+}
+
+void UIApp::showBluetooth() {
+    if (!BleKeyboard::available) return;
+    if (!bluetooth_) bluetooth_ = new ScreenBluetooth();
+    const auto from = current_screen_;
+    bluetooth_->show([this, from]() {
+        if (from == ScreenType::Advanced) showAdvanced();
+        else if (from == ScreenType::Menu) showMenu();
+        else showEditor();
+    });
+    current_screen_ = ScreenType::Bluetooth;
 }
 
 void UIApp::showAdvanced() {
@@ -1442,6 +1472,15 @@ void UIApp::startAIPromptRequest(const std::string& prompt) {
 }
 
 void UIApp::processAsyncEvents() {
+    if (BleKeyboard::available) {
+        const auto status = BleKeyboard::status();
+        bool connected = status.state == BleKeyboard::State::Connected;
+        if (connected && !keyboard_connected_) {
+            showToast(Strings::getInstance().format("ble.toast", {{"name", status.name}}).c_str());
+        }
+        keyboard_connected_ = connected;
+        if (current_screen_ == ScreenType::Bluetooth && bluetooth_) bluetooth_->update(status);
+    }
     if (ui_call_queue_) {
         std::function<void()>* item = nullptr;
         while (xQueueReceive(ui_call_queue_, &item, 0) == pdTRUE) {
@@ -2571,6 +2610,9 @@ bool UIApp::handleKeyEvent(const KeyEvent& event) {
                 handlePowerOffConfirm();
                 return true;
             }
+            return true;
+        case ScreenType::Bluetooth:
+            if (bluetooth_) bluetooth_->handle(event);
             return true;
         case ScreenType::Advanced:
             if (event.key == KeyEvent::Key::ESC) {

@@ -90,6 +90,14 @@ Key files:
 - Project library: `components/scribe_storage/project_library.cpp`
 
 ### 2.3 Settings
+- Bluetooth keyboard is available from the menu and Advanced. A long press in the
+  editor opens pairing when no Bluetooth keyboard is connected. Enabling the service
+  without a saved peer starts a 30-second scan. Choose a device or select Pair new
+  keyboard to scan again. The list
+  accepts touch, arrows, Tab, Shift+Tab, Enter and Esc. Manage holds Turn off and
+  Forget keyboard. Both require confirmation. Turning off preserves the bond. Pair only in a trusted location because
+  Just Works does not authenticate the initial pairing.
+- The Bluetooth screen lives in `components/scribe_ui/ui_screens/screen_bluetooth.*`.
 - Settings screen controls editor preferences, keyboard layout, and device options.
 - Margin size, font size, and brightness are applied immediately to the editor.
 - The three writing fonts (Montserrat, DejaVu Sans, Ubuntu) show the accented letters of the
@@ -173,7 +181,7 @@ Key files:
 - First Run screen: `components/scribe_ui/ui_screens/screen_first_run.cpp`
 
 ### 2.10 Advanced
-- Advanced screen has these rows: Wi-Fi, Storage, USB storage, Cloud backup, AI assistance,
+- Advanced screen has these rows: Wi-Fi, Bluetooth keyboard, Storage, USB storage, Cloud backup, AI assistance,
   Diagnostics, Back.
 
 Key files:
@@ -396,6 +404,26 @@ responsibilities and the core files to start with.
 - `components/scribe_ui/Kconfig`: UI-related build-time settings.
 
 #### 3.6.5 Input + Keyboard
+- `components/scribe_input/ble_keyboard.*` starts NimBLE after Wi-Fi initialization
+  when enabled. The NimBLE task manages scanning, encrypted connections, GATT discovery
+  and a dedicated KeyPipeline. The UI exchanges commands and status snapshots with
+  the host. Both transports use the UI event queue in `main/app_main.cpp`.
+- `components/scribe_input/ble_hid.h` limits the descriptor search to the boot input
+  characteristic and filters notifications by handle and length. Only eight-byte
+  reports on the subscribed connection enter the pipeline. The firmware does not
+  log keystrokes. Tests live in `test/test_ble_hid.cpp`.
+- The NVS namespace `scribe_kbd` stores the enabled flag and selected peer. NimBLE
+  stores the bond. A second bond slot lets a replacement finish subscribing before
+  the old peer is removed. Reconnection uses the saved identity and bounded retries.
+  Sleep stops the host and wake restarts it. Wi-Fi owns the shared C6 transport.
+- The optional hardware probe in `main/ble_probe.cpp` scans for `MX MCHNCL`, cancels discovery
+  before connecting, and requests boot keyboard notifications. The probe logs reports
+  over serial for two minutes and does not save a bond. Use test keystrokes only.
+  It does not send keys to the editor. The default firmware excludes the probe.
+  Build it separately with
+  `idf.py -B build-probe -D SDKCONFIG=build-probe/sdkconfig -D "SDKCONFIG_DEFAULTS=sdkconfig.defaults;sdkconfig.ble-probe" build`.
+- `components/scribe_input/key_pipeline.*` maps boot reports to key events and tracks
+  repeat state. The USB host waits indefinitely when no key can repeat.
 - `components/scribe_input/key_event.*`: Normalized key event model + HID mapping.
 - `components/scribe_input/keymap.*`: Layout mapping (US, UK, DE, FR, HR) with UTF-8 characters.
 - `components/scribe_input/keybinding.*`: High-level shortcut mapping to app actions.

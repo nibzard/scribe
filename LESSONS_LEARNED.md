@@ -255,3 +255,39 @@ machine, so the checks were the device build, the simulator build, and the host 
   file); `esptool.py --chip esp32p4 --after hard_reset read_mac` resets the device, then
   the capture starts at the bootloader. The device has one USB-C port: no keyboard while
   the console is attached.
+
+### 2026-12-20 — MX Mechanical Mini probe
+- The keyboard advertises as `MX MCHNCL` with appearance 961 and service 0x1812.
+  With `CONFIG_BT_NIMBLE_HOST_ALLOW_CONNECT_WITH_SCAN` disabled, cancel discovery
+  before connecting. Otherwise NimBLE returns `BLE_HS_EBUSY` and the probe can
+  exhaust all four attempts in one scan. Restart discovery after a failed start.
+- Use a write command for a Protocol Mode characteristic advertising Write Without
+  Response. Waiting for a write response there skips the switch to boot mode.
+- On hardware the first connection completed in 110 ms. Overlapping service and
+  characteristic discovery produced status 10. The eight-second pairing callback
+  triggered a stack protection fault. Initiate security on the NimBLE task and wait
+  for encryption before running service, battery and HID discovery in sequence.
+- With a 10 KiB NimBLE stack, a 512-byte internal allocation threshold and Wi-Fi
+  allocation in PSRAM, free internal memory after sync rose from 16,831 to 21,883
+  bytes. This leaves limited headroom for SDIO.
+- One reboot after a stack fault logged an invalid cache sync address, SDMMC 0x102
+  and a failed library.json.tmp write before BLE init. The next boot after flashing
+  had no such error. The source of the invalid buffer remains unconfirmed.
+- Retest passed on the MX Mechanical Mini. Pairing status 0, encryption on, no bond.
+  Protocol Mode handle 62 has properties 0x06. Boot input handle 35 delivered six
+  8-byte reports during the three-key test. The client received no SUBSCRIBE event,
+  so use the first input notification to confirm the subscription. The final address
+  byte changed between attempts. Match the advertised name for this test only.
+
+### 2026-12-20 — Bluetooth keyboard service
+- ESP-Hosted 1.4 supplies ble_transport_ll_init but no ble_transport_ll_deinit.
+  The service provides a weak no-op for the missing hook. NimBLE still frees
+  the host buffers. The shared SDIO link remains available to Wi-Fi.
+- On Tab5, ten start, active scan and stop cycles each ended with 31,741,100
+  bytes free. The temporary boot test was removed. The MX Mechanical Mini
+  completed encrypted bonding and subscribed to input handle 35.
+- Repeated taps on changing rows could restart scanning or remove a bond.
+  Keep Back and Manage fixed below the results, debounce taps and confirm
+  both Turn off and Forget. Return after successful manual pairing. The keyboard can now be set up from
+  touch alone. A user with Bluetooth enabled and no saved keyboard gets the
+  setup screen on a normal boot.

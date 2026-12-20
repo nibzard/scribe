@@ -28,6 +28,26 @@ idf.py flash
 idf.py monitor
 ```
 
+## Bluetooth keyboard on Tab5
+
+1. Long-press the editor or welcome screen without a connected Bluetooth keyboard.
+   You can also press Esc and choose **Bluetooth keyboard**.
+2. Select **Turn on Bluetooth**. Hold an unused Easy-Switch key on the MX Mechanical Mini
+   for three seconds until its light flashes rapidly.
+3. Select **MX MCHNCL** during the automatic scan. **Pair new keyboard** starts a fresh scan.
+   Use the same channel after a restart. Tap a key to wake a sleeping keyboard.
+
+The Tab5 remembers one Bluetooth LE boot keyboard. USB remains usable. Open **Manage**
+to turn off Bluetooth or forget a keyboard. Both actions require confirmation.
+Turning Bluetooth off keeps the bond.
+Pair in a trusted location. Just Works encrypts the connection without a passcode
+or identity check. The original Logitech K380 Y-R0056 requires Bluetooth Classic
+and cannot connect to the ESP32-C6.
+
+For an existing checkout with Bluetooth disabled in an old configuration, build
+with a fresh configuration using
+`idf.py -B build-ble -D SDKCONFIG=build-ble/sdkconfig build`.
+
 ## Wokwi simulation (ESP32-P4)
 
 This repo includes `wokwi.toml`, `diagram.json`, and `sdkconfig.wokwi` to run in Wokwi with an ILI9341 SPI TFT.
@@ -65,7 +85,7 @@ Notes:
 
 - `main/` - Entry point and task initialization
 - `components/scribe_ui/` - LVGL UI screens and widgets
-- `components/scribe_input/` - USB HID keyboard input
+- `components/scribe_input/` - USB HID and Bluetooth LE keyboard input
 - `components/scribe_editor/` - Piece table editor core
 - `components/scribe_storage/` - SD card storage and autosave
 - `components/scribe_export/` - "Send to Computer" USB device mode
