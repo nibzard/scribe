@@ -81,6 +81,10 @@ const DisplayConfig& getConfig();
 // Whether LVGL is managed by esp_lvgl_port
 bool usesLvglPort();
 
+// Stop the LVGL port task and its tick timer. Call this when the panel fails after the
+// port started, so that no task touches LVGL after that.
+void deinitLvglPort();
+
 // Clean up
 void deinit();
 
