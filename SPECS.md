@@ -98,9 +98,18 @@ Menu items (top to bottom):
 4. Find
 5. Export
 6. Settings
-7. Help
-8. Sleep
-9. Power off
+7. Bluetooth keyboard (hardware)
+8. Help
+9. Sleep
+10. Power off
+
+On hardware, a long press on the editor or welcome screen opens Bluetooth keyboard
+when disconnected and the menu when connected. Settings → Advanced also opens the
+keyboard screen. Bluetooth defaults to off. Pair new keyboard scans for 30 seconds.
+The user selects a device before pairing. The keyboard must support the BLE HID
+boot protocol. USB and Bluetooth share a layout and have independent repeat and
+Caps Lock state. Turn off retains the bond. Forget keyboard removes it after
+confirmation. The device reconnects after restart or wake.
 
 ### 2.3 Project switcher
 - Recent-first list

@@ -278,3 +278,16 @@ machine, so the checks were the device build, the simulator build, and the host 
   8-byte reports during the three-key test. The client received no SUBSCRIBE event,
   so use the first input notification to confirm the subscription. The final address
   byte changed between attempts. Match the advertised name for this test only.
+
+### 2026-12-20 — Bluetooth keyboard service
+- ESP-Hosted 1.4 supplies ble_transport_ll_init but no ble_transport_ll_deinit.
+  The service provides a weak no-op for the missing hook. NimBLE still frees
+  the host buffers. The shared SDIO link remains available to Wi-Fi.
+- On Tab5, ten start, active scan and stop cycles each ended with 31,741,100
+  bytes free. The temporary boot test was removed. The MX Mechanical Mini
+  completed encrypted bonding and subscribed to input handle 35.
+- Repeated taps on changing rows could restart scanning or remove a bond.
+  Keep Back and Manage fixed below the results, debounce taps and confirm
+  both Turn off and Forget. Return after successful manual pairing. The keyboard can now be set up from
+  touch alone. A user with Bluetooth enabled and no saved keyboard gets the
+  setup screen on a normal boot.

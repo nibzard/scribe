@@ -1,3 +1,4 @@
+#include "ble_keyboard.h"
 #include "screen_advanced.h"
 #include "../../scribe_utils/localization.h"
 #include "../theme/theme.h"
@@ -51,12 +52,19 @@ void ScreenAdvanced::createWidgets() {
         lv_obj_set_style_bg_opa(btn, LV_OPA_COVER, LV_PART_MAIN | LV_STATE_CHECKED);
         lv_obj_set_style_text_color(btn, colors.text, LV_PART_MAIN | LV_STATE_CHECKED);
         lv_obj_set_style_text_color(btn, colors.text, LV_PART_MAIN);
+        lv_obj_add_event_cb(btn, [](lv_event_t* event) {
+            auto* screen = static_cast<ScreenAdvanced*>(lv_event_get_user_data(event));
+            screen->selected_index_ = lv_obj_get_index(lv_event_get_target_obj(event));
+            screen->updateSelection();
+            screen->selectCurrent();
+        }, LV_EVENT_CLICKED, this);
         buttons_.push_back(btn);
         item_keys_.push_back(key);
     };
 
     Strings& strings = Strings::getInstance();
     addItem(strings.get("settings.wifi"), "wifi", LV_SYMBOL_WIFI);
+    if (BleKeyboard::available) addItem(strings.get("settings.bluetooth"), "bluetooth", LV_SYMBOL_KEYBOARD);
     addItem(strings.get("settings.storage"), "storage", LV_SYMBOL_SD_CARD);
     addItem(strings.get("settings.usb_storage"), "usb_storage", LV_SYMBOL_USB);
     addItem(strings.get("settings.backup"), "backup", LV_SYMBOL_UPLOAD);
@@ -138,5 +146,6 @@ void ScreenAdvanced::updateSelection() {
             lv_obj_clear_state(buttons_[i], LV_STATE_CHECKED);
         }
     }
+    lv_obj_scroll_to_view(buttons_[selected_index_], LV_ANIM_OFF);
     lv_obj_invalidate(settings_list_);
 }

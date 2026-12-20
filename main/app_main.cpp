@@ -27,6 +27,8 @@
 #include "ui_app.h"
 #include "localization.h"
 #include "keyboard_host.h"
+#include "ble_keyboard.h"
+#include "wifi_manager.h"
 #include "usb_msc_device.h"
 #include "keybinding.h"
 #include "space_hold_detector.h"
@@ -646,7 +648,9 @@ static void handleCardMountedAgain() {
 }
 
 static void enterSleep() {
+    BleKeyboard::suspend();
     PowerManager::getInstance().enterSleep();
+    BleKeyboard::resume();
 
     // The function continues after the wake. The card can be missing or different, or the
     // card host can need a new start. The storage task checks the card before it does the
@@ -675,6 +679,7 @@ static void startPowerOff() {
 static void powerOffNow() {
     g_state.power_off_waiting = false;
     // The function does not return
+    BleKeyboard::suspend();
     PowerManager::getInstance().powerOff();
 }
 
@@ -960,6 +965,7 @@ static void uiPeriodicWork() {
 static void ui_task(void* arg) {
     (void)arg;
     ESP_LOGI(TAG, "UI task started");
+    BleKeyboard::resume();
 
     UIApp& ui = UIApp::getInstance();
     StorageManager& storage = StorageManager::getInstance();
@@ -995,6 +1001,10 @@ static void ui_task(void* arg) {
             ui.showRecovery();
         }
     }
+    // A user who enabled Bluetooth but has no bond needs a way to pair without USB.
+    const auto bluetooth = BleKeyboard::status();
+    if (bluetooth.enabled && !bluetooth.paired && storage.isMounted() && !has_recovery)
+        ui.showBluetooth();
     if (use_lvgl_port) {
         lvgl_port_unlock();
     }
@@ -1659,7 +1669,7 @@ extern "C" void app_main(void)
 
     // Initialize keyboard host
     KeyboardHost& keyboard = KeyboardHost::getInstance();
-    keyboard.setCallback([](const KeyEvent& event) {
+    auto sendKey = [](const KeyEvent& event) {
         Event ev{};
         ev.type = EventType::KEY_EVENT;
         ev.key_event = event;
@@ -1668,7 +1678,10 @@ extern "C" void app_main(void)
         if (xQueueSend(g_event_queue, &ev, pdMS_TO_TICKS(kQueueWaitMs)) != pdTRUE) {
             ESP_LOGW(TAG, "The UI event queue is full. One key event is dropped.");
         }
-    });
+    };
+    keyboard.setCallback(sendKey);
+    if (BleKeyboard::available)
+        BleKeyboard::init(sendKey, WiFiManager::getInstance().init() == ESP_OK);
     ret = keyboard.init();
     if (ret != ESP_OK) {
         ESP_LOGW(TAG, "Keyboard init failed: %s", esp_err_to_name(ret));

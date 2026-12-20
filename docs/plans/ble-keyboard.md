@@ -1,7 +1,7 @@
 # Implementation plan — Bluetooth keyboard
 
 **Spec:** `docs/specs/ble-keyboard.md`
-**Branch:** `feat/ble-keyboard`
+**Branch:** `feat/ble-keyboard-service`
 **Date:** 2026-12-20
 
 ## Status
@@ -10,11 +10,14 @@
 |---|---|---|
 | 0 — Radio path spike | MX Mechanical Mini pairing and reports verified. See `sdkconfig.ble-probe` and the remaining tests below. | — |
 | 1 — `KeyPipeline` | Done. Host tests and the device build pass. The USB check on the device is open. | `refactor(input): extract KeyPipeline from KeyboardHost` |
-| 2 — Component and HOGP helpers | Not started. Waits for Phase 0. | — |
-| 3 — Service | Not started | — |
-| 4 — Screen, setting, strings | Not started | — |
-| 5 — Lifecycle | Not started | — |
-| 6 — Validation, docs | Not started | — |
+| 2 — Component and HOGP helpers | Implemented in scribe_input with host tests | — |
+| 3 — Service | Encrypted boot reports, saved peer and retry handling | — |
+| 4 — Screen, setting, strings | Menu, Advanced, touch shortcut and NVS preferences | — |
+| 5 — Lifecycle | Host stop and resume. Ten start/scan/stop cycles on Tab5 | — |
+| 6 — Validation, docs | See LESSONS_LEARNED.md. Extended hardware checks remain open | — |
+
+The steps below are the original plan. The implementation notes in the spec
+record the final task model, storage and component paths.
 
 ---
 
