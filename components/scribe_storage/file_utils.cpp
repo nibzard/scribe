@@ -276,8 +276,11 @@ FileRecovery recoverAtomicWrite(const std::string& path, bool (*is_complete)(con
 
 esp_err_t copyFile(const std::string& from, const std::string& to) {
     if (pathExists(to)) {
-        ioUnlink(to.c_str());
+        // The destination is a file that somebody made. The copy does not take its place:
+        // a copy that fails later would have taken it away. See `moveFileOverwrite`.
+        return ESP_ERR_INVALID_STATE;
     }
+
 
     const std::string tmp_path = to + ".tmp";
     FILE* src = ioOpen(from.c_str(), "rb");

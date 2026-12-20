@@ -261,6 +261,20 @@ int hookUnlink(const char* path) {
     return ret;
 }
 
+int hookRmdir(const char* path) {
+    Fault* f = take(Op::Rmdir, path, "");
+    int ret = 0;
+    if (f) {
+        errno = f->error;
+        ret = -1;
+        retire(f);
+    } else {
+        ret = rmdir(path);
+    }
+    record(Op::Rmdir, path, "", ret != 0, errno);
+    return ret;
+}
+
 int hookMkdir(const char* path, mode_t mode) {
     Fault* f = take(Op::Mkdir, path, "");
     int ret = 0;
@@ -294,6 +308,7 @@ void installHooks() {
     io.rename = hookRename;
     io.unlink = hookUnlink;
     io.mkdir = hookMkdir;
+    io.rmdir = hookRmdir;
 }
 
 // Remove a file or a folder with its content. The function uses the C library.

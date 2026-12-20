@@ -204,7 +204,22 @@ esp_err_t AutosaveManager::createSnapshot(const std::string& project_path) {
     const std::string snap3 = snapshot_dir + "/manuscript.md.~3";
     const std::string snap2 = snapshot_dir + "/manuscript.md.~2";
     const std::string snap1 = snapshot_dir + "/manuscript.md.~1";
+    // The copy of the manuscript waits here until the rotation moved the names
+    const std::string staged = snapshot_dir + "/manuscript.md.new";
     const std::string final_path = project_path + "/manuscript.md";
+
+    // A save stopped after the copy and before the rotation ended. The copy is complete
+    // (a copy gets its name only when the whole text is there): it is the snapshot of the
+    // save. When "~1" is free, the copy takes its place. Else the rotation did not start and
+    // the copy is a copy of the manuscript that is still there: it goes.
+    if (scribe::pathExists(staged)) {
+        if (!scribe::pathExists(snap1) && scribe::ioRename(staged.c_str(), snap1.c_str()) == 0) {
+            ESP_LOGW(TAG, "The snapshot copy of a stopped save is in its place: %s",
+                     snap1.c_str());
+        } else {
+            scribe::ioUnlink(staged.c_str());
+        }
+    }
 
     if (!scribe::pathExists(final_path)) {
         ESP_LOGW(TAG, "No manuscript to snapshot");
@@ -215,20 +230,24 @@ esp_err_t AutosaveManager::createSnapshot(const std::string& project_path) {
         return ESP_OK;
     }
 
-    // Rotate snapshots: ~3 goes away, ~2 becomes ~3, ~1 becomes ~2, the manuscript becomes ~1
+    // The copy comes first. A copy that fails costs no snapshot.
+    esp_err_t ret = scribe::copyFile(final_path, staged);
+    if (ret != ESP_OK) {
+        ESP_LOGE(TAG, "Failed to write the snapshot copy %s: %s", staged.c_str(),
+                 esp_err_to_name(ret));
+        return ret;
+    }
+
+    // Rotate snapshots: ~3 goes away, ~2 becomes ~3, ~1 becomes ~2, the copy becomes ~1.
+    // When the names cannot move (the oldest snapshot cannot go away), FAT refuses the
+    // renames: the snapshots stay as they are, and the copy stays for the next save.
     scribe::ioUnlink(snap3.c_str());
     scribe::ioRename(snap2.c_str(), snap3.c_str());
     scribe::ioRename(snap1.c_str(), snap2.c_str());
-
-    esp_err_t ret = scribe::copyFile(final_path, snap1);
-    if (ret != ESP_OK) {
-        ESP_LOGE(TAG, "Failed to write snapshot %s: %s", snap1.c_str(), esp_err_to_name(ret));
-        // Put the old snapshots back when the copy did not make a file.
-        if (!scribe::pathExists(snap1)) {
-            scribe::ioRename(snap2.c_str(), snap1.c_str());
-            scribe::ioRename(snap3.c_str(), snap2.c_str());
-        }
-        return ret;
+    if (scribe::ioRename(staged.c_str(), snap1.c_str()) != 0) {
+        ESP_LOGW(TAG, "The snapshot %s cannot move into its place. The snapshots stay as they are.",
+                 snap1.c_str());
+        return ESP_FAIL;
     }
 
     ESP_LOGI(TAG, "Created snapshot %s", snap1.c_str());

@@ -105,6 +105,22 @@ esp_err_t readProjectJson(const std::string& path, std::string& content) {
     return ret;
 }
 
+// Remove what `createProject` made of a project that it could not complete. The id was new,
+// thus nothing else refers to the folder. A file that does not go away stays: a scan of the
+// card lists it with the name of the folder, as before.
+void removeIncompleteProject(const std::string& path) {
+    const char* files[] = {"project.json",      "project.json.tmp", "project.json.old",
+                           "manuscript.md",     "manuscript.md.tmp", "manuscript.md.old",
+                           "autosave.tmp",      "autosave.new",      nullptr};
+    for (int i = 0; files[i] != nullptr; i++) {
+        scribe::ioUnlink((path + "/" + files[i]).c_str());
+    }
+    scribe::ioRmdir((path + "/snapshots").c_str());
+    if (scribe::ioRmdir(path.c_str()) != 0) {
+        ESP_LOGW(TAG, "The folder %s stays on the card: errno %d", path.c_str(), errno);
+    }
+}
+
 }  // namespace
 
 ProjectLibrary& ProjectLibrary::getInstance() {
@@ -570,6 +586,7 @@ esp_err_t ProjectLibrary::createProject(const std::string& name, std::string& ou
     }
     if (ret != ESP_OK) {
         ESP_LOGE(TAG, "Cannot write project.json of %s", id.c_str());
+        removeIncompleteProject(path);
         return ret;
     }
 
@@ -577,6 +594,7 @@ esp_err_t ProjectLibrary::createProject(const std::string& name, std::string& ou
     ret = scribe::writeFileAtomically(path + "/manuscript.md", "", 0);
     if (ret != ESP_OK) {
         ESP_LOGE(TAG, "Cannot write the manuscript of %s", id.c_str());
+        removeIncompleteProject(path);
         return ret;
     }
 

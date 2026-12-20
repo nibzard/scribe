@@ -22,6 +22,7 @@ enum class Op {
     Rename,
     Unlink,
     Mkdir,
+    Rmdir,
 };
 
 // One call of the storage code to a file function

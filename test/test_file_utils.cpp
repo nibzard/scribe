@@ -480,15 +480,15 @@ void test_copy_file_needs_the_source_and_reports_a_short_write() {
     TEST_ASSERT_FALSE(fileExists(kDir + "/dst.txt.tmp"));
 }
 
-// KNOWN GAP (docs/plans/remediation.md, steps 3 and 4): the function removes the destination
-// before the copy is complete. A copy that fails then took the previous destination away.
-// `createSnapshot` copies the manuscript onto "manuscript.md.~1" with this function.
-void test_known_gap_copy_file_takes_the_destination_away_when_the_copy_fails() {
+// A destination that exists never goes away. The copy does not start, and the previous
+// file stays: a copy that fails later must not take it with it.
+void test_copy_file_leaves_a_destination_that_exists() {
     writeFile(kDir + "/src.txt", "new");
     writeFile(kDir + "/dst.txt", "previous");
-    failCall(Op::Open, "dst.txt.tmp", 1, EIO);
-    TEST_ASSERT_EQUAL(ESP_FAIL, scribe::copyFile(path("src.txt"), path("dst.txt")));
-    TEST_ASSERT_FALSE(fileExists(kDir + "/dst.txt"));
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_STATE, scribe::copyFile(path("src.txt"), path("dst.txt")));
+    TEST_ASSERT_EQUAL_STRING("previous", readFile(kDir + "/dst.txt").c_str());
+    TEST_ASSERT_FALSE(fileExists(kDir + "/dst.txt.tmp"));
+    TEST_ASSERT_FALSE(called(Op::Unlink, "dst.txt"));
 }
 
 void test_files_are_equal() {
@@ -566,7 +566,7 @@ int main() {
     RUN_TEST(test_find_new_file_path_skips_the_names_in_use);
     RUN_TEST(test_copy_file_copies_the_bytes);
     RUN_TEST(test_copy_file_needs_the_source_and_reports_a_short_write);
-    RUN_TEST(test_known_gap_copy_file_takes_the_destination_away_when_the_copy_fails);
+    RUN_TEST(test_copy_file_leaves_a_destination_that_exists);
     RUN_TEST(test_files_are_equal);
     RUN_TEST(test_snapshot_text_follows_the_pieces);
     RUN_TEST(test_snapshot_text_is_empty_when_a_piece_is_out_of_its_buffer);

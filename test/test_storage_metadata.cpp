@@ -523,34 +523,44 @@ void test_create_project_fails_when_the_card_refuses_the_folder() {
     TEST_ASSERT_TRUE(logged('E', "Failed to create directory"));
 }
 
-// KNOWN GAP (docs/plans/remediation.md, steps 2 and 7): the folder is on the card, but
-// project.json cannot be written. The function reports the error and the library does not
-// know the project. The folder stays. The next load reads library.json and does not look at
-// the card, thus the folder is an orphan that the user never sees. It shows up only when
-// library.json is lost.
-void test_known_gap_a_failed_create_leaves_an_orphan_folder() {
+// A project that the device could not complete leaves no folder: project.json cannot be
+// written, or the manuscript cannot. The card is as it was, and a scan of the card does not
+// list a folder with no name.
+void test_a_failed_create_leaves_no_folder() {
     ProjectLibrary& library = ProjectLibrary::getInstance();
     TEST_ASSERT_EQUAL(ESP_OK, library.load());
     failCall(Op::Open, "project.json.tmp", 1, EIO);
     std::string id;
     TEST_ASSERT_EQUAL(ESP_FAIL, library.createProject("Notes", id));
     TEST_ASSERT_EQUAL(0, projectIds().size());
-    TEST_ASSERT_EQUAL(1, listDir("Projects").size());
+    TEST_ASSERT_EQUAL(0, listDir("Projects").size());
+    TEST_ASSERT_TRUE(called(Op::Rmdir, "snapshots"));
 
-    // The next start reads the library file
+    // The manuscript cannot be written: project.json is there, and it goes too
+    failCall(Op::Open, "manuscript.md.tmp", 1, EIO);
+    TEST_ASSERT_EQUAL(ESP_FAIL, library.createProject("Notes", id));
+    TEST_ASSERT_EQUAL(0, listDir("Projects").size());
+
     library.reset();
     TEST_ASSERT_EQUAL(ESP_OK, library.load());
     TEST_ASSERT_EQUAL(0, projectIds().size());
+}
 
-    // Without the library file, the start makes the list from the card: the orphan appears
-    // with the name of its folder
+// The folder cannot go away (a card that refuses the removal). It stays, and a scan of the
+// card after the loss of the library file lists it with the name of its folder, as before.
+void test_a_failed_create_whose_folder_stays_is_listed_by_a_scan() {
+    ProjectLibrary& library = ProjectLibrary::getInstance();
+    TEST_ASSERT_EQUAL(ESP_OK, library.load());
+    failCall(Op::Open, "project.json.tmp", 1, EIO);
+    failCall(Op::Rmdir, "Projects/", 1, EPERM);
+    std::string id;
+    TEST_ASSERT_EQUAL(ESP_FAIL, library.createProject("Notes", id));
+    TEST_ASSERT_EQUAL(1, listDir("Projects").size());
+    TEST_ASSERT_TRUE(logged('W', "stays on the card"));
     removeFile(kLibrary);
     library.reset();
     TEST_ASSERT_EQUAL(ESP_OK, library.load());
     TEST_ASSERT_EQUAL(1, projectIds().size());
-    ProjectInfo info;
-    TEST_ASSERT_TRUE(library.getProjectById(*projectIds().begin(), info));
-    TEST_ASSERT_EQUAL_STRING(info.id.c_str(), info.name.c_str());
 }
 
 void test_archive_project_moves_the_folder_and_updates_the_library() {
@@ -877,7 +887,8 @@ int main() {
     RUN_TEST(test_create_project_and_load_after_a_restart);
     RUN_TEST(test_create_project_refuses_an_empty_and_a_duplicate_name);
     RUN_TEST(test_create_project_fails_when_the_card_refuses_the_folder);
-    RUN_TEST(test_known_gap_a_failed_create_leaves_an_orphan_folder);
+    RUN_TEST(test_a_failed_create_leaves_no_folder);
+    RUN_TEST(test_a_failed_create_whose_folder_stays_is_listed_by_a_scan);
     RUN_TEST(test_archive_project_moves_the_folder_and_updates_the_library);
     RUN_TEST(test_archive_project_fails_when_the_folder_cannot_move);
     RUN_TEST(test_library_load_of_a_damaged_file_lists_the_projects_on_the_card);

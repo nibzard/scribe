@@ -100,8 +100,10 @@ inline esp_err_t writeNewFile(const std::string& path, const std::string& text) 
 // use. Write the file with `writeNewFile`, thus a file of another writer stays unchanged.
 bool findNewFilePath(const std::string& base, const std::string& extension, std::string& out);
 
-// Copy a file. The function returns ESP_ERR_NOT_FOUND when the source does not exist.
-// It returns ESP_FAIL when the copy is not complete.
+// Copy a file to a path that must be free. The function returns ESP_ERR_NOT_FOUND when the
+// source does not exist, ESP_ERR_INVALID_STATE when the destination exists, and ESP_FAIL
+// when the copy is not complete. A destination that exists never goes away: a copy that
+// fails must not take the previous file with it.
 esp_err_t copyFile(const std::string& from, const std::string& to);
 
 // True when both files exist and have the same bytes

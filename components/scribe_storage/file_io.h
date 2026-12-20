@@ -34,6 +34,7 @@ struct FileIo {
     DIR* (*opendir)(const char* path);
     struct dirent* (*readdir)(DIR* dir);
     int (*closedir)(DIR* dir);
+    int (*rmdir)(const char* path);
     // The largest block of memory that one allocation can take now. A reader of a file asks
     // before it takes the memory for the file. The value is `kUnknownMemory` when the device
     // cannot say.
@@ -61,7 +62,7 @@ inline size_t largestFreeBlock() {
 inline const FileIo& libcFileIo() {
     static const FileIo libc = {
         fopen,  fclose, fread,  fwrite, fflush, fsync, stat,
-        fstat,  rename, unlink, mkdir,  opendir, readdir, closedir,
+        fstat,  rename, unlink, mkdir,  opendir, readdir, closedir, rmdir,
         largestFreeBlock,
     };
     return libc;
@@ -97,6 +98,7 @@ inline int ioMkdir(const char* path, mode_t mode) { return fileIo().mkdir(path, 
 inline DIR* ioOpenDir(const char* path) { return fileIo().opendir(path); }
 inline struct dirent* ioReadDir(DIR* dir) { return fileIo().readdir(dir); }
 inline int ioCloseDir(DIR* dir) { return fileIo().closedir(dir); }
+inline int ioRmdir(const char* path) { return fileIo().rmdir(path); }
 inline size_t ioAvailableBytes() { return fileIo().available_bytes(); }
 
 }  // namespace scribe
