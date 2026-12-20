@@ -37,7 +37,7 @@ ctest --test-dir build-host-tests --output-on-failure
 ```
 Add a new host test to `test/Makefile` and to the host branch of `test/CMakeLists.txt`. The CI workflow builds the tests with CMake. A test that reads files of the repository gets the root path from `SCRIBE_ROOT`; the working directory of a test changes.
 
-A storage test (`test_storage_*`, `test_file_utils`) runs the storage code on a card that is a folder under `/tmp`. The headers in `test/host/` stand in for the ESP-IDF headers. `test/host/fat_card.h` is the card: `openCard()` in `setUp()`, `closeCard()` in `tearDown()`, then `failCall()`, `shortWrite()`, `shortRead()` or `powerCut()` before the call. The storage code calls the C library through `scribe::fileIo()` in `components/scribe_storage/file_io.h`; a new file function in the storage code goes through that table. A test with `test_known_gap_` in its name pins a defect of `docs/plans/remediation.md`; change the assertion when the step that fixes it lands.
+A storage test (`test_storage_*`, `test_file_utils`) runs the storage code on a card that is a folder under `/tmp`. The headers in `test/host/` stand in for the ESP-IDF headers. `test/host/fat_card.h` is the card: `openCard()` in `setUp()`, `closeCard()` in `tearDown()`, then `failCall()`, `shortWrite()`, `shortRead()` or `powerCut()` before the call. The storage code calls the C library through `scribe::fileIo()` in `components/scribe_storage/file_io.h`; a new file function in the storage code goes through that table. A test with `test_known_gap_` in its name pins a defect of `docs/plans/remediation.md` until the step that fixes it lands; no test has that name today.
 
 ## Architecture
 

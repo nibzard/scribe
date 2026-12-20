@@ -229,7 +229,7 @@ it cuts the power before one call (`powerCut`). The card keeps a journal of ever
 (`calls()`). A test calls `openCard()` in `setUp()` and `closeCard()` in `tearDown()`.
 The storage code calls the C library through `components/scribe_storage/file_io.h`; the
 card puts its hooks in that table. A test with `test_known_gap_` in its name pins a defect
-that `docs/plans/remediation.md` fixes in a later step.
+of `docs/plans/remediation.md` until its step lands; no test has that name today.
 
 `test_save_coordinator` builds the decisions of the save logic of the app
 (`main/save_coordinator.h`): a command that waits for a save, a result of an earlier

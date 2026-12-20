@@ -96,6 +96,20 @@ the accented letters in the editor and in the screens.
 - The recovery screen shows the saved text and the recovered text with word counts. The HUD
   keeps "Not saved - will retry" after a failed save until a save of the same document ends
   well, and shows "Waiting for card" when the card cannot take the text.
+- The first candidate audit (branch `fix/first-candidate-audit`): a library entry whose
+  `path` names another folder is a conflict and nothing reads or writes for it. A temporary
+  file that the device cannot read stays as ".unverified", a damaged ".old" does not take
+  the name of the file, and `project.json` recovers a stopped write like the other metadata
+  files. A failed repair does not open or reload the project. `decideRecovery` says what
+  the UI does when the editor has text that is not on the card. The editor refuses an edit
+  past the document limit (the manuscript limit of the storage code), and a read asks for
+  the memory before it takes it (ESP_ERR_NO_MEM). A format result without text still ends
+  the format.
+- The snapshot copy comes before the rotation of the snapshots: a copy that fails costs
+  no snapshot, and the complete copy of a save that stopped takes its place at the next
+  save. `copyFile` never removes a destination that exists. A project that the device
+  could not complete leaves no folder. No `test_known_gap_` test remains: every defect the
+  harness found is fixed and asserted.
 
 ### Changed
 - The save logic of `app_main` makes its decisions in `main/save_coordinator.h`: pure logic

@@ -4,18 +4,18 @@ Baseline commit `91c921b`. This is a design and verification plan. GitHub Issues
 
 ### First candidate audit, 2026-12-20
 
-Release remains blocked. The branch passes 336 tests across 15 host programs. The following checks distinguish host coverage from release acceptance.
+Release remains blocked on the device checks. The host side of every row is closed on branch `fix/first-candidate-audit`: 354 tests across 15 host programs, no pinned gap left, and both firmware configurations build. The table separates what the host proves from what only the Tab5 can show.
 
-| Step | Evidence | Remaining work |
+| Step | Host evidence | Remaining work on the device |
 | --- | --- | --- |
-| 1 | Host CI, injected FAT failures, restart tests and both firmware builds | Complete the interruption matrix and measure the Tab5 baseline. |
-| 2 | Validated IDs determine folders. Legacy path aliases have fixtures. | The wrong-path test permits saving A when its own folder exists. Duplicate IDs keep the first entry. Reject conflicts before writing and verify legacy cards. |
-| 3 | Settings, library and session have interrupted-write recovery. | Add recovery for project.json. In recoverAtomicWrite a failed temporary read can delete the candidate. Preserve uncertain copies and validate the old file before promotion. |
-| 4 | Shared checks, verified restore, rollback, duplicate requests, empty and identical files have host coverage. | Exercise actual UI queues, removal and reboot on FAT. A failed repair can still let open continue with a missing manuscript. Verify the decision when unsaved RAM text coexists with a recovery file. |
-| 5 | Per-reader caps and overlong line rejection | Budget concurrent allocations. A save can exceed the 4 MiB read cap. Verify reopening and allocation failure with live snapshots. |
-| 6 | 100,000 edit cycles, held snapshots, randomized ASCII edits and oversized undo tests | Run randomized UTF-8 edits and measure peak memory during compaction. |
-| 7 | Coordinator compares current and saved revisions after completion. Host tests cover stale generations and edits during saves. | Exercise app and UI dispatch together. A failed status allocation in sendFormatStatus can drop the terminal result. Test USB exclusion, shutdown and wake on hardware. |
-| UX1 | Persistent warnings, two previews and word counts. An unreadable recovery file cannot be restored as empty. | Check keyboard and touch, portrait layout, Retry and Details, and warning persistence across card removal. |
+| 1 | Host CI, injected FAT failures, power cuts at every step of the save, inside the snapshot rotation and inside the repair, restart tests with repair run twice, and both firmware builds | Measure the Tab5 baseline: heap, largest free block, input-to-paint latency. The numbers confirm the limits in `file_utils.h`. |
+| 2 | The folder of a project comes from its validated id. An entry whose `path` names another folder is a conflict: nothing reads or writes for it, even when the folder of its id is there. Legacy absolute and relative paths that name the folder of the id are not conflicts. Duplicate ids keep the first entry. | Open a card that an older firmware wrote, with entries in the old path forms. |
+| 3 | Settings, library, session and project.json recover a stopped write. A temporary file that the device cannot read stays as ".unverified"; a damaged ".old" does not take the name. Power cuts inside a settings and a library write end in the previous or the newer file, never the defaults. | Repeat the cuts on a spare FAT card. |
+| 4 | The check runs on every open and after a refused save. A failed repair does not open or reload the project. `decideRecovery` is one tested function: the user is asked, or the newer editor text wins and the card text goes to the snapshots folder. Restore verifies the preview before a move and rolls back. The snapshot copy comes before the rotation, so a failed copy costs no snapshot; a rotation that cannot move keeps every name; a failed create leaves no folder. | Exercise the real UI queues, card removal and reboot on FAT: the recovery screen with touch and keys, and the decision with unsaved text in memory. |
+| 5 | Every reader has a cap; the editor refuses an edit past the same 4 MB, so the device never makes a file it cannot open. A read asks the largest free memory block before it allocates and returns ESP_ERR_NO_MEM. The budget is in the comment at `kMaxDocumentBytes`. The ".env" importer rejects an overlong line whole. | Verify a reopen at the limit and an allocation failure with live snapshots on the device. |
+| 6 | 100,000 edit cycles release the buffers. Randomized ASCII and UTF-8 edits (cut at character boundaries) match a reference; the peak of the buffers is bounded by the compaction rule. Oversized undo is defined and reported. | Measure the peak memory during a compaction of a document at the limit. |
+| 7 | The coordinator compares the editor revision with the saved revision after a save. Host tests cover a full queue, a stale generation, edits during a save, a newer command, sleep, USB drive mode and power off after a failed save. A format result without text still ends the format. | Exercise the app and UI dispatch together: USB exclusion, shutdown and wake. |
+| UX1 | The HUD keeps "Not saved - will retry" until a same-generation save ends well and shows "Waiting for card". The recovery screen shows both versions with word counts. | Check keyboard and touch, the portrait layout, Retry and Details, and the warning across a card removal. |
 
 Steps 8–13 and UX2–12 remain separate work. For rollback, revert the corresponding change and test older firmware on a disposable card copy before rollout. Keep recovery snapshots intact.
 
