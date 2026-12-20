@@ -6,10 +6,16 @@
 #include <cerrno>
 #include <cctype>
 #include <cstring>
+#include <sys/stat.h>
+#include <unistd.h>
 
 static const char* TAG = "SCRIBE_ENV_IMPORT";
 
 namespace {
+
+// The largest ".env" file that the device reads
+constexpr long kMaxEnvFileBytes = 64 * 1024;
+
 std::string trim(const std::string& input) {
     size_t start = 0;
     while (start < input.size() && std::isspace(static_cast<unsigned char>(input[start]))) {
@@ -54,8 +60,28 @@ EnvImportResult importEnvFile(const char* path) {
 
     result.found = true;
 
+    // A file with keys is small. A larger file is not a ".env" file that the device reads.
+    struct stat st;
+    if (fstat(fileno(f), &st) == 0 && st.st_size > kMaxEnvFileBytes) {
+        fclose(f);
+        result.error = "The .env file is too large";
+        return result;
+    }
+
     char line[512];
     while (fgets(line, sizeof(line), f)) {
+        // A line that is longer than the buffer comes in parts. The first part has the key
+        // and a value that is not complete. No part of that line is used.
+        const size_t length = strlen(line);
+        if (length + 1 == sizeof(line) && line[length - 1] != '\n' && !feof(f)) {
+            int c;
+            while ((c = fgetc(f)) != EOF && c != '\n') {
+            }
+            ESP_LOGW(TAG, "A line of the .env file has more than %u bytes. The line is not used.",
+                     static_cast<unsigned>(sizeof(line) - 2));
+            continue;
+        }
+
         std::string raw(line);
         std::string trimmed = trim(raw);
         if (trimmed.empty() || trimmed[0] == '#') {

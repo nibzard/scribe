@@ -52,13 +52,13 @@ esp_err_t SettingsStore::init() {
 
 esp_err_t SettingsStore::load(AppSettings& settings) {
     std::string content;
-    esp_err_t read_ret = scribe::readWholeFile(SCRIBE_SETTINGS_JSON, content);
+    esp_err_t read_ret = scribe::readWholeFile(SCRIBE_SETTINGS_JSON, content, scribe::kMaxSettingsBytes);
     if (read_ret == ESP_ERR_NOT_FOUND) {
         // A write of the settings stopped before the new file was in place. The complete text
         // of that write, or the previous file, comes back before the device makes defaults.
-        if (scribe::recoverAtomicWrite(SCRIBE_SETTINGS_JSON, scribe::isCompleteJson) !=
+        if (scribe::recoverAtomicWrite(SCRIBE_SETTINGS_JSON, scribe::isCompleteJson, scribe::kMaxSettingsBytes) !=
             scribe::FileRecovery::None) {
-            read_ret = scribe::readWholeFile(SCRIBE_SETTINGS_JSON, content);
+            read_ret = scribe::readWholeFile(SCRIBE_SETTINGS_JSON, content, scribe::kMaxSettingsBytes);
         }
     }
     if (read_ret == ESP_ERR_NOT_FOUND) {
@@ -82,9 +82,9 @@ esp_err_t SettingsStore::load(AppSettings& settings) {
         // The file of a stopped write can be there: the complete temporary file, or the
         // previous file. The device uses that file before it makes the defaults.
         content.clear();
-        if (scribe::recoverAtomicWrite(SCRIBE_SETTINGS_JSON, scribe::isCompleteJson) !=
+        if (scribe::recoverAtomicWrite(SCRIBE_SETTINGS_JSON, scribe::isCompleteJson, scribe::kMaxSettingsBytes) !=
                 scribe::FileRecovery::None &&
-            scribe::readWholeFile(SCRIBE_SETTINGS_JSON, content) == ESP_OK) {
+            scribe::readWholeFile(SCRIBE_SETTINGS_JSON, content, scribe::kMaxSettingsBytes) == ESP_OK) {
             root = cJSON_Parse(content.c_str());
         }
         if (!root) {

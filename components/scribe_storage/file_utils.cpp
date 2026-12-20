@@ -13,7 +13,7 @@ static const char* TAG = "SCRIBE_FILE";
 
 namespace scribe {
 
-esp_err_t readWholeFile(const std::string& path, std::string& out) {
+esp_err_t readWholeFile(const std::string& path, std::string& out, size_t max_bytes) {
     out.clear();
 
     FILE* f = ioOpen(path.c_str(), "rb");
@@ -28,6 +28,14 @@ esp_err_t readWholeFile(const std::string& path, std::string& out) {
     }
 
     const size_t size = static_cast<size_t>(st.st_size);
+    if (size > max_bytes) {
+        // The file does not fit the budget of the reader. Nothing of it goes into the memory.
+        ioClose(f);
+        ESP_LOGE(TAG, "%s has %u bytes. The reader takes %u bytes.", path.c_str(),
+                 static_cast<unsigned>(size), static_cast<unsigned>(max_bytes));
+        return ESP_ERR_INVALID_SIZE;
+    }
+
     out.resize(size);
     const size_t read = (size > 0) ? ioRead(&out[0], 1, size, f) : 0;
     ioClose(f);
@@ -190,7 +198,8 @@ bool isCompleteJson(const std::string& text) {
     return true;
 }
 
-FileRecovery recoverAtomicWrite(const std::string& path, bool (*is_complete)(const std::string&)) {
+FileRecovery recoverAtomicWrite(const std::string& path, bool (*is_complete)(const std::string&),
+                                size_t max_bytes) {
     const std::string tmp_path = path + ".tmp";
     const std::string old_path = path + ".old";
 
@@ -204,7 +213,7 @@ FileRecovery recoverAtomicWrite(const std::string& path, bool (*is_complete)(con
 
     if (pathExists(tmp_path)) {
         std::string text;
-        if (readWholeFile(tmp_path, text) == ESP_OK && is_complete(text)) {
+        if (readWholeFile(tmp_path, text, max_bytes) == ESP_OK && is_complete(text)) {
             // The write stopped before the temporary file got the name of the file. The text
             // is complete, thus it is the newest text.
             if (ioRename(tmp_path.c_str(), path.c_str()) == 0) {

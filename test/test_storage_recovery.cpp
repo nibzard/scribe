@@ -5,6 +5,7 @@
 #include "autosave.h"
 #include "esp_log.h"
 #include "fat_card.h"
+#include "file_utils.h"
 #include "piece_table.h"
 #include "recovery.h"
 
@@ -516,6 +517,19 @@ void test_an_empty_recovered_text_is_valid() {
     TEST_ASSERT_TRUE(check.content.empty());
 }
 
+// A recovered text over the limit of the device does not go into the memory. The check
+// reports it: the recovery is needed, but the text is not valid for the editor.
+void test_a_recovered_text_over_the_limit_is_not_valid() {
+    seed(kOldText);
+    writeFile(inProject("autosave.new"), std::string(scribe::kMaxManuscriptBytes + 1, 'x'));
+    const RecoveryCheck check = checkProjectRecovery(kProject);
+    TEST_ASSERT_EQUAL(ESP_OK, check.repair);
+    TEST_ASSERT_TRUE(check.needed);
+    TEST_ASSERT_FALSE(check.content_valid);
+    TEST_ASSERT_TRUE(check.content.empty());
+    TEST_ASSERT_EQUAL_STRING(kOldText.c_str(), readFile(inProject("manuscript.md")).c_str());
+}
+
 // The check puts the files in a known state and reads the recovered text in one call.
 void test_check_project_recovery_reads_the_text_after_the_repair() {
     seed(kOldText, true);
@@ -667,6 +681,7 @@ int main() {
     RUN_TEST(test_power_cut_between_keep_and_restore);
     RUN_TEST(test_restore_fails_and_keeps_the_recovered_text);
     RUN_TEST(test_an_empty_recovered_text_is_valid);
+    RUN_TEST(test_a_recovered_text_over_the_limit_is_not_valid);
     RUN_TEST(test_check_project_recovery_reads_the_text_after_the_repair);
     RUN_TEST(test_check_project_recovery_reports_a_failed_repair);
     RUN_TEST(test_save_now_rotates_the_snapshots);

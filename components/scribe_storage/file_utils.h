@@ -20,9 +20,23 @@ struct PieceTableSnapshot;
 
 namespace scribe {
 
+// The largest file that each reader takes. A larger file stays on the card and the reader
+// reports ESP_ERR_INVALID_SIZE; nothing of it goes into the memory. The limits are a budget:
+// the device has PSRAM for the text, the undo history and the layout of one manuscript, and
+// the metadata files are small by design.
+constexpr size_t kMaxManuscriptBytes = 4 * 1024 * 1024;
+constexpr size_t kMaxSettingsBytes = 64 * 1024;
+constexpr size_t kMaxLibraryBytes = 1024 * 1024;
+constexpr size_t kMaxProjectJsonBytes = 16 * 1024;
+constexpr size_t kMaxSessionStateBytes = 4 * 1024;
+// No limit
+constexpr size_t kUnboundedRead = static_cast<size_t>(-1);
+
 // Read the complete file into `out`. The function returns ESP_ERR_NOT_FOUND when the file
-// does not exist. It returns ESP_FAIL when the read is not complete.
-esp_err_t readWholeFile(const std::string& path, std::string& out);
+// does not exist. It returns ESP_FAIL when the read is not complete. It returns
+// ESP_ERR_INVALID_SIZE when the file has more than `max_bytes`, and `out` stays empty.
+esp_err_t readWholeFile(const std::string& path, std::string& out,
+                        size_t max_bytes = kUnboundedRead);
 
 // True when a file or a directory with this path exists
 bool pathExists(const std::string& path);
@@ -58,8 +72,10 @@ enum class FileRecovery {
 //  - `path` is missing and "<path>.old" is there: the previous text comes back with its name.
 //    A part of a write goes away.
 //  - Nothing is there: nothing changes.
-// The function never removes the only complete text that it finds.
-FileRecovery recoverAtomicWrite(const std::string& path, bool (*is_complete)(const std::string&));
+// The function never removes the only complete text that it finds. A temporary file with
+// more than `max_bytes` is not a candidate.
+FileRecovery recoverAtomicWrite(const std::string& path, bool (*is_complete)(const std::string&),
+                                size_t max_bytes = kUnboundedRead);
 
 inline esp_err_t writeFileAtomically(const std::string& path, const std::string& text) {
     return writeFileAtomically(path, text.data(), text.size());

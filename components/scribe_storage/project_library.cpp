@@ -95,13 +95,13 @@ esp_err_t ProjectLibrary::load() {
     dirty_ = false;
 
     std::string content;
-    esp_err_t ret = scribe::readWholeFile(filepath_, content);
+    esp_err_t ret = scribe::readWholeFile(filepath_, content, scribe::kMaxLibraryBytes);
     if (ret == ESP_ERR_NOT_FOUND) {
         // A write of the library stopped before the new file was in place. The complete text
         // of that write, or the previous file, comes back before the list comes from the card.
-        if (scribe::recoverAtomicWrite(filepath_, scribe::isCompleteJson) !=
+        if (scribe::recoverAtomicWrite(filepath_, scribe::isCompleteJson, scribe::kMaxLibraryBytes) !=
             scribe::FileRecovery::None) {
-            ret = scribe::readWholeFile(filepath_, content);
+            ret = scribe::readWholeFile(filepath_, content, scribe::kMaxLibraryBytes);
         }
     }
     if (ret == ESP_ERR_NOT_FOUND) {
@@ -124,9 +124,9 @@ esp_err_t ProjectLibrary::load() {
         // The file of a stopped write can be there: the complete temporary file, or the
         // previous file. The device uses that file before it makes the list from the card.
         content.clear();
-        if (scribe::recoverAtomicWrite(filepath_, scribe::isCompleteJson) !=
+        if (scribe::recoverAtomicWrite(filepath_, scribe::isCompleteJson, scribe::kMaxLibraryBytes) !=
                 scribe::FileRecovery::None &&
-            scribe::readWholeFile(filepath_, content) == ESP_OK) {
+            scribe::readWholeFile(filepath_, content, scribe::kMaxLibraryBytes) == ESP_OK) {
             root = cJSON_Parse(content.c_str());
         }
         if (!root) {
@@ -243,7 +243,7 @@ void ProjectLibrary::addProjectsFromCard() {
         info.path = std::string("Projects/") + folder_name + "/";
 
         std::string content;
-        if (scribe::readWholeFile(folder + "/project.json", content) == ESP_OK) {
+        if (scribe::readWholeFile(folder + "/project.json", content, scribe::kMaxProjectJsonBytes) == ESP_OK) {
             cJSON* root = cJSON_Parse(content.c_str());
             if (root) {
                 cJSON* name = cJSON_GetObjectItem(root, "name");
@@ -437,7 +437,7 @@ esp_err_t ProjectLibrary::updateProjectSavedState(const std::string& id, size_t 
     // Set the time of the last save in project.json
     const std::string project_json_path = getProjectDir(id) + "/project.json";
     std::string content;
-    if (scribe::readWholeFile(project_json_path, content) != ESP_OK) {
+    if (scribe::readWholeFile(project_json_path, content, scribe::kMaxProjectJsonBytes) != ESP_OK) {
         ESP_LOGW(TAG, "project.json not found for %s", id.c_str());
         return save();
     }

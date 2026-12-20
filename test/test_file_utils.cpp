@@ -330,6 +330,35 @@ void test_read_whole_file_of_an_empty_file_and_of_bytes_with_zero() {
     TEST_ASSERT_EQUAL_MEMORY(bytes.data(), out.data(), bytes.size());
 }
 
+// A file over the limit of the reader stays on the card and nothing of it goes into the
+// memory. The limit is inclusive: a file with exactly `max_bytes` is fine.
+void test_read_whole_file_refuses_a_file_over_the_limit() {
+    writeFile(kDir + "/a.txt", "0123456789");
+    std::string out;
+    TEST_ASSERT_EQUAL(ESP_OK, scribe::readWholeFile(path("a.txt"), out, 10));
+    TEST_ASSERT_EQUAL(10, out.size());
+
+    out = "unchanged";
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_SIZE, scribe::readWholeFile(path("a.txt"), out, 9));
+    TEST_ASSERT_TRUE(out.empty());
+    TEST_ASSERT_EQUAL_STRING("0123456789", readFile(kDir + "/a.txt").c_str());
+    TEST_ASSERT_TRUE(logged('E', "has 10 bytes"));
+
+    // A missing file is still a missing file
+    TEST_ASSERT_EQUAL(ESP_ERR_NOT_FOUND, scribe::readWholeFile(path("none.txt"), out, 1));
+    writeFile(kDir + "/empty.txt", "");
+    TEST_ASSERT_EQUAL(ESP_OK, scribe::readWholeFile(path("empty.txt"), out, 0));
+}
+
+// A complete temporary file over the limit is not a candidate: the previous file comes back.
+void test_recover_does_not_take_a_temporary_file_over_the_limit() {
+    writeFile(kDir + "/a.txt.old", "{\"old\": 1}");
+    writeFile(kDir + "/a.txt.tmp", "{\"new\": 2, \"padding\": \"xxxxxxxxxxxxxxxxxxxxxxxxxxxx\"}");
+    TEST_ASSERT_EQUAL(scribe::FileRecovery::OldFile,
+                      scribe::recoverAtomicWrite(path("a.txt"), scribe::isCompleteJson, 20));
+    TEST_ASSERT_EQUAL_STRING("{\"old\": 1}", readFile(kDir + "/a.txt").c_str());
+}
+
 // ============================================================================
 // writeNewFile and findNewFilePath
 // ============================================================================
@@ -461,6 +490,8 @@ int main() {
     RUN_TEST(test_read_whole_file_closes_the_file_when_stat_fails);
     RUN_TEST(test_read_whole_file_reports_an_error_after_a_short_read);
     RUN_TEST(test_read_whole_file_of_an_empty_file_and_of_bytes_with_zero);
+    RUN_TEST(test_read_whole_file_refuses_a_file_over_the_limit);
+    RUN_TEST(test_recover_does_not_take_a_temporary_file_over_the_limit);
     RUN_TEST(test_write_new_file_refuses_a_path_in_use);
     RUN_TEST(test_write_new_file_and_its_failure);
     RUN_TEST(test_find_new_file_path_skips_the_names_in_use);

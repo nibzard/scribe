@@ -92,7 +92,7 @@ bool checkRecoveryNeeded(const std::string& project_id) {
 }
 
 bool readRecoveredContent(const std::string& project_id, std::string& out) {
-    return scribe::readWholeFile(getAutosaveNewPath(project_id), out) == ESP_OK;
+    return scribe::readWholeFile(getAutosaveNewPath(project_id), out, scribe::kMaxManuscriptBytes) == ESP_OK;
 }
 
 RecoveryCheck checkProjectRecovery(const std::string& project_id) {

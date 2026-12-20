@@ -4,6 +4,7 @@
 #include <unity.h>
 #include "esp_log.h"
 #include "fat_card.h"
+#include "file_utils.h"
 #include "project_library.h"
 #include "session_state.h"
 #include "settings_store.h"
@@ -270,6 +271,30 @@ void test_settings_ignores_a_temporary_file_of_a_crash() {
     AppSettings loaded_again;
     TEST_ASSERT_EQUAL(ESP_OK, store.load(loaded_again));
     TEST_ASSERT_EQUAL_STRING("ink", loaded_again.theme_id.c_str());
+}
+
+// A file over the limit of its reader stays on the card. The reader reports
+// ESP_ERR_INVALID_SIZE, uses the defaults, and writes nothing.
+void test_a_file_over_the_limit_stays_on_the_card() {
+    SettingsStore& store = SettingsStore::getInstance();
+    const std::string big(scribe::kMaxSettingsBytes + 1, 'x');
+    writeFile(kSettings, big);
+    AppSettings settings = customSettings();
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_SIZE, store.load(settings));
+    TEST_ASSERT_TRUE(settings == AppSettings());
+    TEST_ASSERT_EQUAL_STRING(big.c_str(), readFile(kSettings).c_str());
+
+    const std::string big_library(scribe::kMaxLibraryBytes + 1, 'y');
+    writeFile(kLibrary, big_library);
+    ProjectLibrary& library = ProjectLibrary::getInstance();
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_SIZE, library.load());
+    TEST_ASSERT_EQUAL(0, projectIds().size());
+    TEST_ASSERT_EQUAL_STRING(big_library.c_str(), readFile(kLibrary).c_str());
+
+    writeFile(kStateFile, std::string(scribe::kMaxSessionStateBytes + 1, 'z'));
+    EditorState state;
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_SIZE, SessionState::getInstance().loadEditorState(kProject, state));
+    TEST_ASSERT_TRUE(logged('E', "The reader takes"));
 }
 
 // ============================================================================
@@ -685,6 +710,7 @@ int main() {
     RUN_TEST(test_settings_load_takes_the_complete_temporary_file_of_a_stopped_write);
     RUN_TEST(test_settings_load_of_a_damaged_file_uses_the_previous_file);
     RUN_TEST(test_settings_ignores_a_temporary_file_of_a_crash);
+    RUN_TEST(test_a_file_over_the_limit_stays_on_the_card);
     RUN_TEST(test_session_state_save_load_and_clear);
     RUN_TEST(test_session_state_load_of_a_missing_file_leaves_the_state);
     RUN_TEST(test_session_state_save_keeps_the_file_when_the_write_fails);

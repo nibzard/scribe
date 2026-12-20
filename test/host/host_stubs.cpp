@@ -83,6 +83,8 @@ const char* esp_err_to_name(esp_err_t code) {
             return "ESP_ERR_INVALID_STATE";
         case ESP_ERR_NOT_FOUND:
             return "ESP_ERR_NOT_FOUND";
+        case ESP_ERR_INVALID_SIZE:
+            return "ESP_ERR_INVALID_SIZE";
         default:
             return "UNKNOWN ERROR";
     }

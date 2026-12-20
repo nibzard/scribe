@@ -1914,12 +1914,13 @@ bool UIApp::openProjectInternal(const std::string& id) {
     std::string path = getProjectDir(id) + "/";
 
     std::string content;
-    esp_err_t err = scribe::readWholeFile(path + "manuscript.md", content);
+    esp_err_t err = scribe::readWholeFile(path + "manuscript.md", content, scribe::kMaxManuscriptBytes);
     if (err != ESP_OK && err != ESP_ERR_NOT_FOUND) {
-        // Do not replace a manuscript that the card cannot give back. The editor keeps the
-        // open document.
+        // Do not replace a manuscript that the card cannot give back, or that is too large
+        // for the memory. The editor keeps the open document.
         ESP_LOGE(TAG, "Cannot read the manuscript of %s: %s", id.c_str(), esp_err_to_name(err));
-        showToast(strings.get("storage.read_error"));
+        showToast(strings.get(err == ESP_ERR_INVALID_SIZE ? "storage.file_too_large"
+                                                          : "storage.read_error"));
         return false;
     }
 
@@ -2084,13 +2085,14 @@ bool UIApp::reloadCurrentProject() {
     }
 
     std::string content;
-    esp_err_t err = scribe::readWholeFile(current_project_path_ + "manuscript.md", content);
+    esp_err_t err = scribe::readWholeFile(current_project_path_ + "manuscript.md", content, scribe::kMaxManuscriptBytes);
     if (err == ESP_ERR_NOT_FOUND) {
         // The computer deleted the manuscript
         content.clear();
     } else if (err != ESP_OK) {
         // Keep the text that is in the memory
-        showToast(Strings::getInstance().get("storage.read_error"));
+        showToast(Strings::getInstance().get(err == ESP_ERR_INVALID_SIZE ? "storage.file_too_large"
+                                                                        : "storage.read_error"));
         return false;
     }
 
@@ -2350,7 +2352,7 @@ void UIApp::handleRecoveryRestored(bool ok) {
     // The recovered text is the manuscript on the card now. The editor shows that text.
     std::string text = recovered_content_;
     if (!recovered_valid_ && !current_project_id_.empty()) {
-        (void)scribe::readWholeFile(getProjectDir(current_project_id_) + "/manuscript.md", text);
+        (void)scribe::readWholeFile(getProjectDir(current_project_id_) + "/manuscript.md", text, scribe::kMaxManuscriptBytes);
     }
     if (editor_) {
         editor_->load(text);

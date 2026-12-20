@@ -51,12 +51,12 @@ esp_err_t SessionState::loadEditorState(const std::string& project_id, EditorSta
     std::string path = getStatePath(project_id);
 
     std::string content;
-    esp_err_t ret = scribe::readWholeFile(path, content);
+    esp_err_t ret = scribe::readWholeFile(path, content, scribe::kMaxSessionStateBytes);
     if (ret == ESP_ERR_NOT_FOUND) {
         // A write of the state stopped before the new file was in place. The previous file
         // comes back, thus the position of the last session is not lost.
-        if (scribe::recoverAtomicWrite(path, scribe::isCompleteJson) != scribe::FileRecovery::None) {
-            ret = scribe::readWholeFile(path, content);
+        if (scribe::recoverAtomicWrite(path, scribe::isCompleteJson, scribe::kMaxSessionStateBytes) != scribe::FileRecovery::None) {
+            ret = scribe::readWholeFile(path, content, scribe::kMaxSessionStateBytes);
         }
     }
     if (ret == ESP_ERR_NOT_FOUND) {
