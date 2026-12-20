@@ -377,8 +377,11 @@ static esp_err_t initLvglPortDisplay() {
         s_lvgl_port_inited = true;
     }
 
-    // Match M5 Tab5 demo sizing: 50 lines worth of pixels
-    uint32_t buffer_size = static_cast<uint32_t>(state.config.width) * 50;
+    // The draw buffer of LVGL, in pixels. The port allocates a second buffer of the same size
+    // for the software rotation. Both must be DMA-capable internal RAM, where the P4 has
+    // 356 KiB for everything: 25 lines keep the two buffers at 64 KiB each, and leave the
+    // Wi-Fi driver enough heap (#45).
+    uint32_t buffer_size = static_cast<uint32_t>(state.config.width) * 25;
     if (buffer_size == 0) {
         buffer_size = static_cast<uint32_t>(state.config.width) * 4;
     }
