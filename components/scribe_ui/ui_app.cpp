@@ -1891,10 +1891,9 @@ bool UIApp::openProjectInternal(const std::string& id) {
     // Put the files of the project in a known state before the manuscript is read
     repairManuscript(id);
 
-    std::string path = std::string(SCRIBE_BASE_PATH) + "/" + info.path;
-    if (!path.empty() && path.back() != '/') {
-        path.push_back('/');
-    }
+    // The folder is the folder of the id. `info.path` is what an older version wrote; the
+    // device does not read or write through it.
+    std::string path = getProjectDir(id) + "/";
 
     std::string content;
     esp_err_t err = scribe::readWholeFile(path + "manuscript.md", content);

@@ -5,7 +5,8 @@
 #include <string>
 #include <vector>
 
-// Project metadata
+// Project metadata. `path` is the path that older versions of the firmware wrote. The
+// device does not use it for I/O: the folder of a project is `getProjectDir(info.id)`.
 struct ProjectInfo {
     std::string id;
     std::string name;
@@ -13,6 +14,10 @@ struct ProjectInfo {
     std::string last_opened_utc;
     size_t total_words = 0;
 };
+
+// True when the text can be the id of a project: one to 64 letters, digits, '_' or '-'.
+// The id is a part of a path, thus no other character is acceptable.
+bool isValidProjectId(const std::string& id);
 
 // Library JSON structure
 struct Library {
@@ -54,7 +59,8 @@ public:
     // Get the data of one project. The function returns false when the project is unknown.
     bool getProjectById(const std::string& id, ProjectInfo& out) const;
 
-    // True when the folder of the project is on the card
+    // True when the folder of the project is on the card. The folder is the folder of the
+    // id of the project, whatever `path` says. False when the id is not valid.
     bool projectFolderExists(const ProjectInfo& project) const;
 
     // Add or update a project in the library. The function writes the library file.
@@ -64,14 +70,14 @@ public:
     void setLastOpenedProject(const std::string& id);
 
     // Set the open time of a project. The project is then the first in the list. The function
-    // does not write to the card: call `flush()` from the storage task.
+    // does not write to the card.
     esp_err_t touchProjectOpened(const std::string& id, const std::string& opened_utc);
 
     // Set the word count of a project. The function does not write to the card.
     esp_err_t updateProjectWordCount(const std::string& id, size_t total_words);
 
-    // Set the word count and the time of the last save. The function writes project.json
-    // and the library file.
+    // Set the word count and the time of the last save. The function writes project.json in
+    // the folder of the id, and the library file. An id that is not valid writes nothing.
     esp_err_t updateProjectSavedState(const std::string& id, size_t total_words,
                                       const std::string& last_saved_utc);
 
@@ -79,8 +85,9 @@ public:
     // library. The function writes to the card.
     esp_err_t createProject(const std::string& name, std::string& out_id);
 
-    // Move a project folder to the Archive folder and remove the project from the library.
-    // The function writes to the card.
+    // Move the project folder to the Archive folder and remove the project from the library.
+    // The folder is the folder of the id, whatever `path` says. The function returns
+    // ESP_ERR_INVALID_ARG for an id that is not valid, and writes nothing then.
     esp_err_t archiveProject(const std::string& id);
 
 private:

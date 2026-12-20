@@ -532,6 +532,104 @@ void test_library_load_normalizes_the_paths() {
     TEST_ASSERT_EQUAL_STRING("p_c", library.getLastOpenedProjectId().c_str());
 }
 
+// ============================================================================
+// Project identity (docs/plans/remediation.md, step 2)
+// ============================================================================
+
+// A library entry points project A at the folder of project B (a file that a computer or an
+// older firmware changed). The device reads and writes the folder of the id: B does not
+// change, and A does not get a copy of the text of B.
+void test_a_wrong_path_in_the_library_cannot_redirect_the_folder() {
+    writeFile(kLibrary,
+              "{\"version\": 1, \"projects\": ["
+              "{\"id\": \"p_a\", \"name\": \"A\", \"path\": \"Projects/p_b/\"},"
+              "{\"id\": \"p_b\", \"name\": \"B\", \"path\": \"Projects/p_b/\"}]}");
+    writeFile("Projects/p_b/project.json", "{\"name\": \"B\"}");
+    writeFile("Projects/p_b/manuscript.md", "text of B\n");
+
+    ProjectLibrary& library = ProjectLibrary::getInstance();
+    TEST_ASSERT_EQUAL(ESP_OK, library.load());
+
+    // The entry of A points at the folder of B, and that folder is there. The device looks
+    // at the folder of the id: A is not on the card.
+    ProjectInfo info_a;
+    TEST_ASSERT_TRUE(library.getProjectById("p_a", info_a));
+    TEST_ASSERT_FALSE(library.projectFolderExists(info_a));
+
+    // The save state of A goes to the folder of A, when A is there
+    writeFile("Projects/p_a/project.json", "{\"name\": \"A\"}");
+    writeFile("Projects/p_a/manuscript.md", "text of A\n");
+    TEST_ASSERT_TRUE(library.projectFolderExists(info_a));
+    TEST_ASSERT_EQUAL(ESP_OK, library.updateProjectSavedState("p_a", 3, "2026-12-20T10:00:00Z"));
+    TEST_ASSERT_TRUE(squeezed("Projects/p_a/project.json").find("\"last_saved_utc\":\"2026-12-20T10:00:00Z\"") != std::string::npos);
+    TEST_ASSERT_FALSE(squeezed("Projects/p_b/project.json").find("last_saved_utc") != std::string::npos);
+
+    // The archive of A moves the folder of A
+    TEST_ASSERT_EQUAL(ESP_OK, library.archiveProject("p_a"));
+    TEST_ASSERT_FALSE(fileExists("Projects/p_a/project.json"));
+    TEST_ASSERT_TRUE(fileExists("Archive/p_a/project.json"));
+    TEST_ASSERT_TRUE(fileExists("Projects/p_b/project.json"));
+    TEST_ASSERT_EQUAL_STRING("text of B\n", readFile("Projects/p_b/manuscript.md").c_str());
+}
+
+// An id is a part of a path. An id with other characters opens no folder, whatever the
+// entry says, and the device writes nothing outside the Projects folder.
+void test_an_id_with_other_characters_opens_no_folder() {
+    writeFile(kLibrary,
+              "{\"version\": 1, \"projects\": ["
+              "{\"id\": \"../escape\", \"name\": \"E\", \"path\": \"Projects/escape/\"},"
+              "{\"id\": \"p b\", \"name\": \"S\", \"path\": \"Projects/p_b/\"}]}");
+    writeFile("Projects/escape/project.json", "{\"name\": \"E\"}");
+    writeFile("Projects/escape/manuscript.md", "text of E\n");
+
+    ProjectLibrary& library = ProjectLibrary::getInstance();
+    TEST_ASSERT_EQUAL(ESP_OK, library.load());
+    TEST_ASSERT_TRUE(logged('W', "id that is not valid"));
+
+    ProjectInfo info;
+    TEST_ASSERT_TRUE(library.getProjectById("../escape", info));
+    TEST_ASSERT_FALSE(library.projectFolderExists(info));
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_ARG, library.archiveProject("../escape"));
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_ARG, library.updateProjectSavedState("../escape", 1, "x"));
+    // The entry is still in the file: the user can look at it on a computer
+    TEST_ASSERT_EQUAL(ESP_OK, library.flush());
+    TEST_ASSERT_TRUE(squeezed(kLibrary).find("\"id\":\"../escape\"") != std::string::npos);
+    TEST_ASSERT_TRUE(fileExists("Projects/escape/manuscript.md"));
+    TEST_ASSERT_EQUAL(0, rootFiles().size() - 1);  // only library.json in the root
+    TEST_ASSERT_TRUE(isValidProjectId("p_1a2B3c4D-xy_z"));
+    TEST_ASSERT_FALSE(isValidProjectId(""));
+    TEST_ASSERT_FALSE(isValidProjectId("a/b"));
+    TEST_ASSERT_FALSE(isValidProjectId("a.b"));
+    TEST_ASSERT_FALSE(isValidProjectId(std::string(65, 'a')));
+}
+
+// A folder in Projects that the firmware did not make is not a project. A scan of the card
+// does not list it.
+void test_a_scan_skips_folders_that_are_not_projects() {
+    writeFile("Projects/my notes/project.json", "{\"name\": \"Notes\"}");
+    writeFile("Projects/p_ok/project.json", "{\"name\": \"OK\"}");
+    ProjectLibrary& library = ProjectLibrary::getInstance();
+    TEST_ASSERT_EQUAL(ESP_OK, library.load());  // no library.json: the list comes from the card
+    TEST_ASSERT_EQUAL(1, projectIds().size());
+    TEST_ASSERT_EQUAL_STRING("p_ok", projectIds()[0].c_str());
+    TEST_ASSERT_TRUE(logged('W', "not a project of the device"));
+}
+
+// Two entries for one id: the first one is the project.
+void test_duplicate_ids_keep_the_first_entry() {
+    writeFile(kLibrary,
+              "{\"version\": 1, \"projects\": ["
+              "{\"id\": \"p_a\", \"name\": \"First\"},"
+              "{\"id\": \"p_a\", \"name\": \"Second\"}]}");
+    ProjectLibrary& library = ProjectLibrary::getInstance();
+    TEST_ASSERT_EQUAL(ESP_OK, library.load());
+    TEST_ASSERT_EQUAL(1, projectIds().size());
+    ProjectInfo info;
+    TEST_ASSERT_TRUE(library.getProjectById("p_a", info));
+    TEST_ASSERT_EQUAL_STRING("First", info.name.c_str());
+    TEST_ASSERT_TRUE(logged('W', "second entry"));
+}
+
 void test_update_project_saved_state_writes_the_time_and_the_words() {
     ProjectLibrary& library = ProjectLibrary::getInstance();
     TEST_ASSERT_EQUAL(ESP_OK, library.load());
@@ -602,6 +700,10 @@ int main() {
     RUN_TEST(test_library_load_of_a_damaged_file_lists_the_projects_on_the_card);
     RUN_TEST(test_library_comes_back_from_the_old_file);
     RUN_TEST(test_library_load_normalizes_the_paths);
+    RUN_TEST(test_a_wrong_path_in_the_library_cannot_redirect_the_folder);
+    RUN_TEST(test_an_id_with_other_characters_opens_no_folder);
+    RUN_TEST(test_a_scan_skips_folders_that_are_not_projects);
+    RUN_TEST(test_duplicate_ids_keep_the_first_entry);
     RUN_TEST(test_update_project_saved_state_writes_the_time_and_the_words);
     RUN_TEST(test_library_keeps_the_dirty_state_when_the_write_fails);
     return UNITY_END();

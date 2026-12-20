@@ -68,6 +68,20 @@ std::string getProjectDir(const std::string& project_id) {
     return std::string(SCRIBE_PROJECTS_DIR) + "/" + project_id;
 }
 
+bool isValidProjectId(const std::string& id) {
+    if (id.empty() || id.size() > 64) {
+        return false;
+    }
+    for (const char c : id) {
+        const bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
+                        c == '_' || c == '-';
+        if (!ok) {
+            return false;
+        }
+    }
+    return true;
+}
+
 ProjectLibrary& ProjectLibrary::getInstance() {
     static ProjectLibrary instance;
     return instance;
@@ -142,6 +156,19 @@ esp_err_t ProjectLibrary::load() {
             info.id = id->valuestring;
             info.name = name->valuestring;
 
+            if (!isValidProjectId(info.id)) {
+                // The id is a part of a path. A file that a computer changed can have any text
+                // here. The entry stays in the file, but no function of this class opens a
+                // folder for it.
+                ESP_LOGW(TAG, "The project \"%s\" has an id that is not valid: no folder is used",
+                         info.id.c_str());
+            } else if (findProject(info.id)) {
+                // Two entries for one folder. The first entry is the project.
+                ESP_LOGW(TAG, "library.json has a second entry for %s. The first one stays.",
+                         info.id.c_str());
+                continue;
+            }
+
             cJSON* path = cJSON_GetObjectItem(proj, "path");
             if (cJSON_IsString(path) && path->valuestring) {
                 info.path = path->valuestring;
@@ -197,6 +224,11 @@ void ProjectLibrary::addProjectsFromCard() {
     while ((entry = scribe::ioReadDir(dir)) != nullptr) {
         const std::string folder_name = entry->d_name;
         if (folder_name.empty() || folder_name == "." || folder_name == "..") {
+            continue;
+        }
+        if (!isValidProjectId(folder_name)) {
+            // A folder that the firmware did not make. It stays on the card for the user.
+            ESP_LOGW(TAG, "The folder %s in Projects is not a project of the device", folder_name.c_str());
             continue;
         }
         const std::string folder = std::string(SCRIBE_PROJECTS_DIR) + "/" + folder_name;
@@ -328,7 +360,12 @@ bool ProjectLibrary::getProjectById(const std::string& id, ProjectInfo& out) con
 }
 
 bool ProjectLibrary::projectFolderExists(const ProjectInfo& project) const {
-    const std::string folder = std::string(SCRIBE_BASE_PATH) + "/" + project.path;
+    // The folder comes from the id, not from `path`: an entry that points at another folder
+    // cannot make the device read or write that folder.
+    if (!isValidProjectId(project.id)) {
+        return false;
+    }
+    const std::string folder = getProjectDir(project.id);
     struct stat st;
     return scribe::ioStat(folder.c_str(), &st) == 0 && S_ISDIR(st.st_mode);
 }
@@ -386,6 +423,10 @@ esp_err_t ProjectLibrary::updateProjectWordCount(const std::string& id, size_t t
 esp_err_t ProjectLibrary::updateProjectSavedState(const std::string& id, size_t total_words,
                                                   const std::string& last_saved_utc) {
     std::lock_guard<std::recursive_mutex> lock(mutex_);
+    if (!isValidProjectId(id)) {
+        // Nothing is written for an id that is not valid.
+        return ESP_ERR_INVALID_ARG;
+    }
     ProjectInfo* info = findProject(id);
     if (!info) {
         return ESP_ERR_NOT_FOUND;
@@ -542,16 +583,18 @@ std::string ProjectLibrary::generateId() {
 
 esp_err_t ProjectLibrary::archiveProject(const std::string& id) {
     std::lock_guard<std::recursive_mutex> lock(mutex_);
+    if (!isValidProjectId(id)) {
+        // The id is a part of a path. No folder moves for an id that is not valid.
+        return ESP_ERR_INVALID_ARG;
+    }
     ProjectInfo* info = findProject(id);
     if (!info) {
         return ESP_ERR_NOT_FOUND;
     }
 
-    // Move the project folder to the Archive folder
-    std::string old_path = std::string(SCRIBE_BASE_PATH) + "/" + info->path;
-    if (!old_path.empty() && old_path.back() == '/') {
-        old_path.pop_back();
-    }
+    // Move the project folder to the Archive folder. The folder is the folder of the id,
+    // whatever `path` says.
+    const std::string old_path = getProjectDir(id);
     const std::string new_path = std::string(SCRIBE_ARCHIVE_DIR) + "/" + id;
     scribe::ioMkdir(SCRIBE_ARCHIVE_DIR, 0755);
     if (scribe::ioRename(old_path.c_str(), new_path.c_str()) != 0) {
