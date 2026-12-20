@@ -1,6 +1,7 @@
 #include "settings_store.h"
 #include "storage_manager.h"
 #include "file_utils.h"
+#include "file_io.h"
 #include <cJSON.h>
 #include <esp_log.h>
 #include <cerrno>
@@ -68,8 +69,8 @@ esp_err_t SettingsStore::load(AppSettings& settings) {
     if (!root) {
         ESP_LOGE(TAG, "Failed to parse settings.json, using defaults");
         // Keep the damaged file. The user can look at it on a computer.
-        unlink(SCRIBE_SETTINGS_JSON ".bak");
-        rename(SCRIBE_SETTINGS_JSON, SCRIBE_SETTINGS_JSON ".bak");
+        scribe::ioUnlink(SCRIBE_SETTINGS_JSON ".bak");
+        scribe::ioRename(SCRIBE_SETTINGS_JSON, SCRIBE_SETTINGS_JSON ".bak");
         settings = AppSettings();
         return ESP_FAIL;
     }

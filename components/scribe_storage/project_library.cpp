@@ -1,6 +1,7 @@
 #include "project_library.h"
 #include "storage_manager.h"
 #include "file_utils.h"
+#include "file_io.h"
 #include "../scribe_utils/string_utils.h"
 #include <esp_log.h>
 #include <cJSON.h>
@@ -95,8 +96,8 @@ esp_err_t ProjectLibrary::load() {
         // Keep the damaged file. The user can repair it on a computer.
         ESP_LOGE(TAG, "Failed to parse library.json");
         const std::string backup = filepath_ + ".bak";
-        unlink(backup.c_str());
-        rename(filepath_.c_str(), backup.c_str());
+        scribe::ioUnlink(backup.c_str());
+        scribe::ioRename(filepath_.c_str(), backup.c_str());
         addProjectsFromCard();
         return save();
     }
@@ -168,20 +169,20 @@ esp_err_t ProjectLibrary::load() {
 // Make the project list from the project folders on the card. The function adds the
 // projects that the library does not know.
 void ProjectLibrary::addProjectsFromCard() {
-    DIR* dir = opendir(SCRIBE_PROJECTS_DIR);
+    DIR* dir = scribe::ioOpenDir(SCRIBE_PROJECTS_DIR);
     if (!dir) {
         return;
     }
 
     struct dirent* entry;
-    while ((entry = readdir(dir)) != nullptr) {
+    while ((entry = scribe::ioReadDir(dir)) != nullptr) {
         const std::string folder_name = entry->d_name;
         if (folder_name.empty() || folder_name == "." || folder_name == "..") {
             continue;
         }
         const std::string folder = std::string(SCRIBE_PROJECTS_DIR) + "/" + folder_name;
         struct stat st;
-        if (stat(folder.c_str(), &st) != 0 || !S_ISDIR(st.st_mode) || findProject(folder_name)) {
+        if (scribe::ioStat(folder.c_str(), &st) != 0 || !S_ISDIR(st.st_mode) || findProject(folder_name)) {
             continue;
         }
 
@@ -214,7 +215,7 @@ void ProjectLibrary::addProjectsFromCard() {
         ESP_LOGI(TAG, "Added project %s from the card", info.id.c_str());
         library_.projects.push_back(info);
     }
-    closedir(dir);
+    scribe::ioCloseDir(dir);
 }
 
 void ProjectLibrary::reset() {
@@ -310,7 +311,7 @@ bool ProjectLibrary::getProjectById(const std::string& id, ProjectInfo& out) con
 bool ProjectLibrary::projectFolderExists(const ProjectInfo& project) const {
     const std::string folder = std::string(SCRIBE_BASE_PATH) + "/" + project.path;
     struct stat st;
-    return stat(folder.c_str(), &st) == 0 && S_ISDIR(st.st_mode);
+    return scribe::ioStat(folder.c_str(), &st) == 0 && S_ISDIR(st.st_mode);
 }
 
 esp_err_t ProjectLibrary::updateProject(const ProjectInfo& project) {
@@ -432,9 +433,10 @@ esp_err_t ProjectLibrary::createProject(const std::string& name, std::string& ou
     const std::string time_text = isoTime(time(nullptr));
 
     // Create the project folders
-    const char* folders[] = {path.c_str(), (path + "/snapshots").c_str()};
+    const std::string snapshots_path = path + "/snapshots";
+    const char* folders[] = {path.c_str(), snapshots_path.c_str()};
     for (const char* folder : folders) {
-        if (mkdir(folder, 0755) != 0 && errno != EEXIST) {
+        if (scribe::ioMkdir(folder, 0755) != 0 && errno != EEXIST) {
             ESP_LOGE(TAG, "Failed to create directory %s: %s", folder, strerror(errno));
             return ESP_FAIL;
         }
@@ -532,9 +534,9 @@ esp_err_t ProjectLibrary::archiveProject(const std::string& id) {
         old_path.pop_back();
     }
     const std::string new_path = std::string(SCRIBE_ARCHIVE_DIR) + "/" + id;
-    mkdir(SCRIBE_ARCHIVE_DIR, 0755);
-    if (rename(old_path.c_str(), new_path.c_str()) != 0) {
-        ESP_LOGE(TAG, "Failed to archive project %s: errno %d", id, errno);
+    scribe::ioMkdir(SCRIBE_ARCHIVE_DIR, 0755);
+    if (scribe::ioRename(old_path.c_str(), new_path.c_str()) != 0) {
+        ESP_LOGE(TAG, "Failed to archive project %s: errno %d", id.c_str(), errno);
         return ESP_FAIL;
     }
 

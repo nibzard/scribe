@@ -205,20 +205,31 @@ idf.py -p COM5 build flash
 
 If COM5 is busy, stop any `idf.py monitor` sessions and retry.
 
-Host tests need no device. Eight test programs run in a few seconds.
+Host tests need no device. Fourteen test programs run in a few seconds.
 
 ```bash
 make -C test run
 ```
 
 The CI workflow builds the same tests with CMake. Set `IDF_PATH` to the directory of
-ESP-IDF, or pass the path of `unity.c` with `-D UNITY_SRC=<path>`.
+ESP-IDF, or pass the path of `unity.c` with `-D UNITY_SRC=<path>` and the path of `cJSON.c`
+with `-D CJSON_SRC=<path>`.
 
 ```bash
 cmake -S test -B build-host-tests
 cmake --build build-host-tests
 ctest --test-dir build-host-tests --output-on-failure
 ```
+
+The storage tests run the storage code of the device on a card that is a folder under
+`/tmp` (`SCRIBE_BASE_PATH`). The headers in `test/host/` stand in for the ESP-IDF headers.
+`test/host/fat_card.h` is the card: it has the file rule of FAT (a rename onto a file that
+exists fails), it makes one file function fail (`failCall`, `shortWrite`, `shortRead`), and
+it cuts the power before one call (`powerCut`). The card keeps a journal of every call
+(`calls()`). A test calls `openCard()` in `setUp()` and `closeCard()` in `tearDown()`.
+The storage code calls the C library through `components/scribe_storage/file_io.h`; the
+card puts its hooks in that table. A test with `test_known_gap_` in its name pins a defect
+that `docs/plans/remediation.md` fixes in a later step.
 
 The simulator has its own configuration file. `README.md` has the rules of the configuration.
 
@@ -490,8 +501,9 @@ responsibilities and the core files to start with.
 
 #### 3.6.12 Tests + CI + Meta
 - Unit tests live in `test/` (CMake + Makefile included). Run them with `make -C test run`.
-  Eight test programs cover the editor, the piece table, undo/redo, line layout, the
-  keybindings, the key maps, the key report tracker, and the generated fonts.
+  Fourteen test programs cover the editor, the piece table, undo/redo, line layout, the
+  keybindings, the key maps, the key report tracker, the generated fonts, the Bluetooth
+  keyboard, the key pipeline, the Wi-Fi policy, and the storage code on a host card.
 - Repo meta: `README.md`, `SPECS.md`, `DEVICE-SPECS.md`, `TODO.md`,
   `CONTRIBUTING.md`, `SECURITY.md`, `CODE_OF_CONDUCT.md`, `LICENSE`.
 - Logs and local build output: `build/`, `idf_*_*.log` (local artifacts).

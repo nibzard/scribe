@@ -1,0 +1,411 @@
+// ABOUTME: Host tests for the file helpers of the storage code on a card under /tmp with the FAT rules.
+// ABOUTME: Each test makes one file function fail and checks the bytes, the temporary files and the error.
+
+#include <unity.h>
+#include "esp_log.h"
+#include "fat_card.h"
+#include "file_io.h"
+#include "file_utils.h"
+#include "piece_table.h"
+
+#include <cerrno>
+#include <memory>
+#include <string>
+#include <vector>
+
+using namespace scribe_test;
+
+static const std::string kDir = "Exports";
+
+static std::string path(const std::string& name) {
+    return cardPath(kDir + "/" + name);
+}
+
+// The names of the files in the test folder
+static std::vector<std::string> files() {
+    return listDir(kDir);
+}
+
+static bool has(const std::vector<std::string>& names, const char* name) {
+    for (const std::string& n : names) {
+        if (n == name) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// The number of calls of one operation since the last `clearCalls()`
+static int countOp(Op op) {
+    int count = 0;
+    for (const Call& call : calls()) {
+        if (call.op == op) {
+            count++;
+        }
+    }
+    return count;
+}
+
+void setUp() {
+    openCard();
+}
+
+void tearDown() {
+    closeCard();
+}
+
+// ============================================================================
+// writeFileAtomically
+// ============================================================================
+
+void test_write_file_atomically_creates_a_file() {
+    const esp_err_t ret = scribe::writeFileAtomically(path("a.txt"), "Hello\n");
+    TEST_ASSERT_EQUAL(ESP_OK, ret);
+    TEST_ASSERT_EQUAL_STRING("Hello\n", readFile(kDir + "/a.txt").c_str());
+    TEST_ASSERT_EQUAL(1, files().size());
+    TEST_ASSERT_EQUAL(0, countLogs('E'));
+}
+
+void test_write_file_atomically_replaces_a_file() {
+    writeFile(kDir + "/a.txt", "old");
+    const esp_err_t ret = scribe::writeFileAtomically(path("a.txt"), "new text");
+    TEST_ASSERT_EQUAL(ESP_OK, ret);
+    TEST_ASSERT_EQUAL_STRING("new text", readFile(kDir + "/a.txt").c_str());
+    // The old file and the temporary file are gone
+    TEST_ASSERT_EQUAL(1, files().size());
+    TEST_ASSERT_TRUE(has(files(), "a.txt"));
+}
+
+void test_write_file_keeps_the_old_file_when_the_open_fails() {
+    writeFile(kDir + "/a.txt", "old");
+    failCall(Op::Open, "a.txt.tmp", 1, EIO);
+    const esp_err_t ret = scribe::writeFileAtomically(path("a.txt"), "new text");
+    TEST_ASSERT_EQUAL(ESP_FAIL, ret);
+    TEST_ASSERT_EQUAL_STRING("old", readFile(kDir + "/a.txt").c_str());
+    TEST_ASSERT_EQUAL(1, files().size());
+    TEST_ASSERT_TRUE(logged('E', "Cannot open"));
+}
+
+void test_write_file_keeps_the_old_file_after_a_short_write() {
+    writeFile(kDir + "/a.txt", "old");
+    shortWrite("a.txt.tmp", 3);
+    const esp_err_t ret = scribe::writeFileAtomically(path("a.txt"), "new text");
+    TEST_ASSERT_EQUAL(ESP_FAIL, ret);
+    TEST_ASSERT_EQUAL_STRING("old", readFile(kDir + "/a.txt").c_str());
+    // A part of the new file is of no use
+    TEST_ASSERT_EQUAL(1, files().size());
+    TEST_ASSERT_TRUE(logged('E', "Cannot write"));
+}
+
+void test_write_file_keeps_the_old_file_when_the_flush_fails() {
+    writeFile(kDir + "/a.txt", "old");
+    failCall(Op::Flush, "a.txt.tmp", 1, EIO);
+    TEST_ASSERT_EQUAL(ESP_FAIL, scribe::writeFileAtomically(path("a.txt"), "new text"));
+    TEST_ASSERT_EQUAL_STRING("old", readFile(kDir + "/a.txt").c_str());
+    TEST_ASSERT_EQUAL(1, files().size());
+}
+
+void test_write_file_keeps_the_old_file_when_the_sync_fails() {
+    writeFile(kDir + "/a.txt", "old");
+    failCall(Op::Sync, "a.txt.tmp", 1, EIO);
+    TEST_ASSERT_EQUAL(ESP_FAIL, scribe::writeFileAtomically(path("a.txt"), "new text"));
+    TEST_ASSERT_EQUAL_STRING("old", readFile(kDir + "/a.txt").c_str());
+    TEST_ASSERT_EQUAL(1, files().size());
+    TEST_ASSERT_TRUE(logged('E', "fsync failed"));
+}
+
+void test_write_file_keeps_the_old_file_when_the_close_fails() {
+    writeFile(kDir + "/a.txt", "old");
+    failCall(Op::Close, "a.txt.tmp", 1, EIO);
+    TEST_ASSERT_EQUAL(ESP_FAIL, scribe::writeFileAtomically(path("a.txt"), "new text"));
+    TEST_ASSERT_EQUAL_STRING("old", readFile(kDir + "/a.txt").c_str());
+    TEST_ASSERT_EQUAL(1, files().size());
+}
+
+// The save stopped after the temporary file was complete. The old file cannot move out of
+// the way (the first rename). The old file is in place and no temporary file is left.
+void test_write_file_keeps_the_old_file_when_the_old_file_cannot_move() {
+    writeFile(kDir + "/a.txt", "old");
+    failCall(Op::Rename, "a.txt", 1, EIO);
+    const esp_err_t ret = scribe::writeFileAtomically(path("a.txt"), "new text");
+    TEST_ASSERT_EQUAL(ESP_FAIL, ret);
+    TEST_ASSERT_EQUAL_STRING("old", readFile(kDir + "/a.txt").c_str());
+    TEST_ASSERT_EQUAL(1, files().size());
+}
+
+// The old file moved out of the way. The new file cannot move in (the second rename). The
+// function puts the old file back (the third rename). The temporary file is gone.
+void test_write_file_puts_the_old_file_back_when_the_new_file_cannot_move_in() {
+    writeFile(kDir + "/a.txt", "old");
+    failCall(Op::Rename, "a.txt", 2, EIO);
+    const esp_err_t ret = scribe::writeFileAtomically(path("a.txt"), "new text");
+    TEST_ASSERT_EQUAL(ESP_FAIL, ret);
+    TEST_ASSERT_EQUAL_STRING("old", readFile(kDir + "/a.txt").c_str());
+    TEST_ASSERT_EQUAL(1, files().size());
+    // The old file went to "a.txt.old" and came back
+    TEST_ASSERT_TRUE(called(Op::Rename, "a.txt.old"));
+    TEST_ASSERT_EQUAL(3, countOp(Op::Rename));
+}
+
+// KNOWN GAP (docs/plans/remediation.md, step 3): the old file moved out of the way, the new
+// file cannot move in, and the old file cannot come back. The function reports ESP_FAIL, but
+// the file with the name is gone and only "a.txt.old" holds the previous text. Nothing reads
+// the ".old" file of a settings file. The test pins the behavior of today.
+void test_known_gap_write_file_loses_the_file_when_the_rollback_fails() {
+    writeFile(kDir + "/a.txt", "old");
+    failCall(Op::Rename, "a.txt", 2, EIO);
+    failCall(Op::Rename, "a.txt", 3, EIO);
+    const esp_err_t ret = scribe::writeFileAtomically(path("a.txt"), "new text");
+    TEST_ASSERT_EQUAL(ESP_FAIL, ret);
+    TEST_ASSERT_FALSE(fileExists(kDir + "/a.txt"));
+    TEST_ASSERT_EQUAL_STRING("old", readFile(kDir + "/a.txt.old").c_str());
+    // The rollback failed, and no log line says so
+    TEST_ASSERT_TRUE(called(Op::Rename, "a.txt.old"));
+    TEST_ASSERT_FALSE(logged(0, "a.txt.old"));
+}
+
+// A stale ".old" file cannot go away. FAT then refuses to move the old file onto it. The old
+// file stays in place and the write fails.
+void test_write_file_fails_when_a_stale_old_file_stays() {
+    writeFile(kDir + "/a.txt", "old");
+    writeFile(kDir + "/a.txt.old", "older");
+    failCall(Op::Unlink, "a.txt.old", 1, EPERM);
+    TEST_ASSERT_EQUAL(ESP_FAIL, scribe::writeFileAtomically(path("a.txt"), "new text"));
+    TEST_ASSERT_EQUAL_STRING("old", readFile(kDir + "/a.txt").c_str());
+    TEST_ASSERT_EQUAL_STRING("older", readFile(kDir + "/a.txt.old").c_str());
+    TEST_ASSERT_FALSE(fileExists(kDir + "/a.txt.tmp"));
+}
+
+// ============================================================================
+// moveFileOverwrite
+// ============================================================================
+
+void test_move_file_overwrite_needs_the_temporary_file() {
+    writeFile(kDir + "/a.txt", "old");
+    TEST_ASSERT_EQUAL(ESP_ERR_NOT_FOUND, scribe::moveFileOverwrite(path("a.txt.tmp"), path("a.txt")));
+    TEST_ASSERT_EQUAL_STRING("old", readFile(kDir + "/a.txt").c_str());
+}
+
+void test_move_file_overwrite_without_an_old_file_needs_one_rename() {
+    writeFile(kDir + "/a.txt.tmp", "new");
+    clearCalls();
+    TEST_ASSERT_EQUAL(ESP_OK, scribe::moveFileOverwrite(path("a.txt.tmp"), path("a.txt")));
+    TEST_ASSERT_EQUAL_STRING("new", readFile(kDir + "/a.txt").c_str());
+    // The function looks at both files, then one rename puts the new file in place
+    TEST_ASSERT_EQUAL(2, countOp(Op::Stat));
+    TEST_ASSERT_EQUAL(1, countOp(Op::Rename));
+    TEST_ASSERT_FALSE(called(Op::Unlink, "a.txt.old"));
+    TEST_ASSERT_EQUAL(1, files().size());
+}
+
+void test_move_file_overwrite_removes_the_old_file_at_the_end() {
+    writeFile(kDir + "/a.txt", "old");
+    writeFile(kDir + "/a.txt.tmp", "new");
+    TEST_ASSERT_EQUAL(ESP_OK, scribe::moveFileOverwrite(path("a.txt.tmp"), path("a.txt")));
+    TEST_ASSERT_EQUAL_STRING("new", readFile(kDir + "/a.txt").c_str());
+    TEST_ASSERT_EQUAL(1, files().size());
+}
+
+// The card of the host has the rule of FAT: a rename onto a file that exists fails with
+// EEXIST. The test checks the fixture, thus the other tests can trust the rule.
+void test_the_card_refuses_to_rename_over_a_file() {
+    writeFile(kDir + "/a.txt", "old");
+    writeFile(kDir + "/b.txt", "other");
+    const int ret = scribe::ioRename(path("b.txt").c_str(), path("a.txt").c_str());
+    TEST_ASSERT_EQUAL(-1, ret);
+    TEST_ASSERT_EQUAL(EEXIST, errno);
+    TEST_ASSERT_EQUAL_STRING("old", readFile(kDir + "/a.txt").c_str());
+    TEST_ASSERT_EQUAL_STRING("other", readFile(kDir + "/b.txt").c_str());
+}
+
+// ============================================================================
+// readWholeFile
+// ============================================================================
+
+void test_read_whole_file_of_a_missing_file_is_not_found() {
+    std::string out = "unchanged";
+    TEST_ASSERT_EQUAL(ESP_ERR_NOT_FOUND, scribe::readWholeFile(path("none.txt"), out));
+    TEST_ASSERT_TRUE(out.empty());
+    TEST_ASSERT_EQUAL(0, countLogs('E'));
+}
+
+// An I/O error is not a missing file: the caller must not make defaults and overwrite
+void test_read_whole_file_reports_an_error_when_the_open_fails() {
+    writeFile(kDir + "/a.txt", "text");
+    failCall(Op::Open, "a.txt", 1, EIO);
+    std::string out;
+    TEST_ASSERT_EQUAL(ESP_FAIL, scribe::readWholeFile(path("a.txt"), out));
+    TEST_ASSERT_TRUE(out.empty());
+    TEST_ASSERT_EQUAL_STRING("text", readFile(kDir + "/a.txt").c_str());
+}
+
+void test_read_whole_file_closes_the_file_when_stat_fails() {
+    writeFile(kDir + "/a.txt", "text");
+    failCall(Op::Fstat, "a.txt", 1, EIO);
+    std::string out;
+    TEST_ASSERT_EQUAL(ESP_FAIL, scribe::readWholeFile(path("a.txt"), out));
+    TEST_ASSERT_TRUE(out.empty());
+    TEST_ASSERT_TRUE(called(Op::Close, "a.txt"));
+}
+
+// The file is shorter than stat reported (a write that a failure cut off)
+void test_read_whole_file_reports_an_error_after_a_short_read() {
+    writeFile(kDir + "/a.txt", "0123456789");
+    shortRead("a.txt", 4);
+    std::string out;
+    TEST_ASSERT_EQUAL(ESP_FAIL, scribe::readWholeFile(path("a.txt"), out));
+    TEST_ASSERT_TRUE(out.empty());
+    TEST_ASSERT_TRUE(logged('E', "Read 4 of 10 bytes"));
+}
+
+void test_read_whole_file_of_an_empty_file_and_of_bytes_with_zero() {
+    writeFile(kDir + "/empty.txt", "");
+    std::string out = "x";
+    TEST_ASSERT_EQUAL(ESP_OK, scribe::readWholeFile(path("empty.txt"), out));
+    TEST_ASSERT_TRUE(out.empty());
+
+    const std::string bytes = std::string("a\0", 2) + std::string("\0\xff", 2);
+    writeFile(kDir + "/bin.txt", bytes);
+    TEST_ASSERT_EQUAL(ESP_OK, scribe::readWholeFile(path("bin.txt"), out));
+    TEST_ASSERT_EQUAL(bytes.size(), out.size());
+    TEST_ASSERT_EQUAL_MEMORY(bytes.data(), out.data(), bytes.size());
+}
+
+// ============================================================================
+// writeNewFile and findNewFilePath
+// ============================================================================
+
+void test_write_new_file_refuses_a_path_in_use() {
+    writeFile(kDir + "/a.txt", "old");
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_STATE, scribe::writeNewFile(path("a.txt"), "new"));
+    TEST_ASSERT_EQUAL_STRING("old", readFile(kDir + "/a.txt").c_str());
+    TEST_ASSERT_FALSE(fileExists(kDir + "/a.txt.tmp"));
+}
+
+void test_write_new_file_and_its_failure() {
+    TEST_ASSERT_EQUAL(ESP_OK, scribe::writeNewFile(path("a.txt"), std::string("new")));
+    TEST_ASSERT_EQUAL_STRING("new", readFile(kDir + "/a.txt").c_str());
+
+    failCall(Op::Rename, "b.txt", 1, EIO);
+    TEST_ASSERT_EQUAL(ESP_FAIL, scribe::writeNewFile(path("b.txt"), std::string("new")));
+    TEST_ASSERT_FALSE(fileExists(kDir + "/b.txt"));
+    TEST_ASSERT_FALSE(fileExists(kDir + "/b.txt.tmp"));
+    TEST_ASSERT_EQUAL(1, files().size());
+}
+
+void test_find_new_file_path_skips_the_names_in_use() {
+    std::string out;
+    TEST_ASSERT_TRUE(scribe::findNewFilePath(path("copy"), ".md", out));
+    TEST_ASSERT_EQUAL_STRING(path("copy.md").c_str(), out.c_str());
+
+    writeFile(kDir + "/copy.md", "x");
+    writeFile(kDir + "/copy_2.md", "x");
+    TEST_ASSERT_TRUE(scribe::findNewFilePath(path("copy"), ".md", out));
+    TEST_ASSERT_EQUAL_STRING(path("copy_3.md").c_str(), out.c_str());
+}
+
+// ============================================================================
+// copyFile and filesAreEqual
+// ============================================================================
+
+void test_copy_file_copies_the_bytes() {
+    writeFile(kDir + "/src.txt", std::string("a\0b", 3));
+    TEST_ASSERT_EQUAL(ESP_OK, scribe::copyFile(path("src.txt"), path("dst.txt")));
+    TEST_ASSERT_EQUAL_STRING("a\0b", readFile(kDir + "/dst.txt").c_str());
+    TEST_ASSERT_TRUE(scribe::filesAreEqual(path("src.txt"), path("dst.txt")));
+    TEST_ASSERT_FALSE(fileExists(kDir + "/dst.txt.tmp"));
+}
+
+void test_copy_file_needs_the_source_and_reports_a_short_write() {
+    TEST_ASSERT_EQUAL(ESP_ERR_NOT_FOUND, scribe::copyFile(path("none.txt"), path("dst.txt")));
+
+    writeFile(kDir + "/src.txt", "0123456789");
+    shortWrite("dst.txt.tmp", 4);
+    TEST_ASSERT_EQUAL(ESP_FAIL, scribe::copyFile(path("src.txt"), path("dst.txt")));
+    TEST_ASSERT_FALSE(fileExists(kDir + "/dst.txt"));
+    TEST_ASSERT_FALSE(fileExists(kDir + "/dst.txt.tmp"));
+}
+
+// KNOWN GAP (docs/plans/remediation.md, steps 3 and 4): the function removes the destination
+// before the copy is complete. A copy that fails then took the previous destination away.
+// `createSnapshot` copies the manuscript onto "manuscript.md.~1" with this function.
+void test_known_gap_copy_file_takes_the_destination_away_when_the_copy_fails() {
+    writeFile(kDir + "/src.txt", "new");
+    writeFile(kDir + "/dst.txt", "previous");
+    failCall(Op::Open, "dst.txt.tmp", 1, EIO);
+    TEST_ASSERT_EQUAL(ESP_FAIL, scribe::copyFile(path("src.txt"), path("dst.txt")));
+    TEST_ASSERT_FALSE(fileExists(kDir + "/dst.txt"));
+}
+
+void test_files_are_equal() {
+    writeFile(kDir + "/a.txt", "same");
+    writeFile(kDir + "/b.txt", "same");
+    writeFile(kDir + "/c.txt", "other");
+    TEST_ASSERT_TRUE(scribe::filesAreEqual(path("a.txt"), path("b.txt")));
+    TEST_ASSERT_FALSE(scribe::filesAreEqual(path("a.txt"), path("c.txt")));
+    TEST_ASSERT_FALSE(scribe::filesAreEqual(path("a.txt"), path("none.txt")));
+    TEST_ASSERT_FALSE(scribe::filesAreEqual(path("none.txt"), path("none.txt")));
+}
+
+// ============================================================================
+// snapshotText
+// ============================================================================
+
+void test_snapshot_text_follows_the_pieces() {
+    PieceTable table;
+    table.load("Hello world");
+    table.insert(5, ",");
+    table.insert(5, " oh");
+    const PieceTableSnapshot snapshot = table.createSnapshot();
+    TEST_ASSERT_EQUAL_STRING("Hello oh, world", scribe::snapshotText(snapshot).c_str());
+}
+
+void test_snapshot_text_is_empty_when_a_piece_is_out_of_its_buffer() {
+    PieceTableSnapshot snapshot;
+    snapshot.original_buffer = std::make_shared<const std::string>("abc");
+    snapshot.add_buffer = std::make_shared<const std::string>("");
+    snapshot.pieces.push_back(Piece(Piece::Type::ORIGINAL, 0, 0, 10));
+    snapshot.total_length = 10;
+    TEST_ASSERT_TRUE(scribe::snapshotText(snapshot).empty());
+    TEST_ASSERT_TRUE(logged('E', "not in its buffer"));
+}
+
+void test_snapshot_text_of_an_empty_table_is_empty() {
+    PieceTableSnapshot snapshot;
+    TEST_ASSERT_TRUE(scribe::snapshotText(snapshot).empty());
+}
+
+int main() {
+    UNITY_BEGIN();
+    RUN_TEST(test_write_file_atomically_creates_a_file);
+    RUN_TEST(test_write_file_atomically_replaces_a_file);
+    RUN_TEST(test_write_file_keeps_the_old_file_when_the_open_fails);
+    RUN_TEST(test_write_file_keeps_the_old_file_after_a_short_write);
+    RUN_TEST(test_write_file_keeps_the_old_file_when_the_flush_fails);
+    RUN_TEST(test_write_file_keeps_the_old_file_when_the_sync_fails);
+    RUN_TEST(test_write_file_keeps_the_old_file_when_the_close_fails);
+    RUN_TEST(test_write_file_keeps_the_old_file_when_the_old_file_cannot_move);
+    RUN_TEST(test_write_file_puts_the_old_file_back_when_the_new_file_cannot_move_in);
+    RUN_TEST(test_known_gap_write_file_loses_the_file_when_the_rollback_fails);
+    RUN_TEST(test_write_file_fails_when_a_stale_old_file_stays);
+    RUN_TEST(test_move_file_overwrite_needs_the_temporary_file);
+    RUN_TEST(test_move_file_overwrite_without_an_old_file_needs_one_rename);
+    RUN_TEST(test_move_file_overwrite_removes_the_old_file_at_the_end);
+    RUN_TEST(test_the_card_refuses_to_rename_over_a_file);
+    RUN_TEST(test_read_whole_file_of_a_missing_file_is_not_found);
+    RUN_TEST(test_read_whole_file_reports_an_error_when_the_open_fails);
+    RUN_TEST(test_read_whole_file_closes_the_file_when_stat_fails);
+    RUN_TEST(test_read_whole_file_reports_an_error_after_a_short_read);
+    RUN_TEST(test_read_whole_file_of_an_empty_file_and_of_bytes_with_zero);
+    RUN_TEST(test_write_new_file_refuses_a_path_in_use);
+    RUN_TEST(test_write_new_file_and_its_failure);
+    RUN_TEST(test_find_new_file_path_skips_the_names_in_use);
+    RUN_TEST(test_copy_file_copies_the_bytes);
+    RUN_TEST(test_copy_file_needs_the_source_and_reports_a_short_write);
+    RUN_TEST(test_known_gap_copy_file_takes_the_destination_away_when_the_copy_fails);
+    RUN_TEST(test_files_are_equal);
+    RUN_TEST(test_snapshot_text_follows_the_pieces);
+    RUN_TEST(test_snapshot_text_is_empty_when_a_piece_is_out_of_its_buffer);
+    RUN_TEST(test_snapshot_text_of_an_empty_table_is_empty);
+    return UNITY_END();
+}

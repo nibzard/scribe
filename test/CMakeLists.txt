@@ -36,11 +36,42 @@ else()
     endif()
 
     get_filename_component(UNITY_DIR "${UNITY_SRC}" DIRECTORY)
+
+    # The storage tests use the cJSON parser of ESP-IDF.
+    if (NOT CJSON_SRC)
+        if (DEFINED ENV{IDF_PATH})
+            set(CJSON_SRC "$ENV{IDF_PATH}/components/json/cJSON/cJSON.c")
+        endif()
+    endif()
+    if (NOT CJSON_SRC OR NOT EXISTS "${CJSON_SRC}")
+        message(FATAL_ERROR "CJSON_SRC not set or not found. Set CJSON_SRC or IDF_PATH to an ESP-IDF checkout.")
+    endif()
+    get_filename_component(CJSON_DIR "${CJSON_SRC}" DIRECTORY)
+    set_source_files_properties("${CJSON_SRC}" PROPERTIES COMPILE_OPTIONS "-w")
+
     set(SCRIBE_COMPONENTS_DIR "${CMAKE_CURRENT_LIST_DIR}/../components")
     set(SCRIBE_EDITOR_DIR "${SCRIBE_COMPONENTS_DIR}/scribe_editor")
     set(SCRIBE_UTILS_DIR "${SCRIBE_COMPONENTS_DIR}/scribe_utils")
     set(SCRIBE_INPUT_DIR "${SCRIBE_COMPONENTS_DIR}/scribe_input")
     set(SCRIBE_SERVICES_DIR "${SCRIBE_COMPONENTS_DIR}/scribe_services")
+    set(SCRIBE_STORAGE_DIR "${SCRIBE_COMPONENTS_DIR}/scribe_storage")
+
+    # The storage tests run the storage code of the device on a card that is a folder under
+    # /tmp (SCRIBE_BASE_PATH). The headers in host/ stand in for the ESP-IDF headers, and
+    # fat_card.cpp puts hooks in the file table for the faults of a card.
+    set(SCRIBE_HOST_DIR "${CMAKE_CURRENT_LIST_DIR}/host")
+    set(HOST_STORAGE_SRCS
+        "${SCRIBE_STORAGE_DIR}/file_utils.cpp"
+        "${SCRIBE_STORAGE_DIR}/autosave.cpp"
+        "${SCRIBE_STORAGE_DIR}/recovery.cpp"
+        "${SCRIBE_STORAGE_DIR}/session_state.cpp"
+        "${SCRIBE_STORAGE_DIR}/settings_store.cpp"
+        "${SCRIBE_STORAGE_DIR}/project_library.cpp"
+        "${SCRIBE_EDITOR_DIR}/piece_table.cpp"
+        "${SCRIBE_HOST_DIR}/host_stubs.cpp"
+        "${SCRIBE_HOST_DIR}/storage_manager_stub.cpp"
+        "${SCRIBE_HOST_DIR}/fat_card.cpp"
+    )
 
     set(EDITOR_INCLUDE_DIRS "${SCRIBE_EDITOR_DIR}" "${SCRIBE_UTILS_DIR}" "${SCRIBE_INPUT_DIR}"
         "${SCRIBE_SERVICES_DIR}")
@@ -95,4 +126,16 @@ else()
     # repository.
     add_scribe_test(test_fonts "${CMAKE_CURRENT_LIST_DIR}/test_fonts.cpp")
     target_compile_definitions(test_fonts PRIVATE SCRIBE_ROOT="${CMAKE_CURRENT_LIST_DIR}/..")
+
+    function(add_storage_test target source)
+        add_executable(${target} "${source}" ${UNITY_SRC} "${CJSON_SRC}" ${HOST_STORAGE_SRCS})
+        target_include_directories(${target} PRIVATE ${EDITOR_INCLUDE_DIRS} "${UNITY_DIR}"
+                                    "${SCRIBE_STORAGE_DIR}" "${SCRIBE_HOST_DIR}" "${CJSON_DIR}")
+        target_compile_definitions(${target} PRIVATE SCRIBE_BASE_PATH="/tmp/scribe-host-test/Scribe")
+        add_test(NAME ${target} COMMAND ${target})
+    endfunction()
+
+    add_storage_test(test_file_utils "${CMAKE_CURRENT_LIST_DIR}/test_file_utils.cpp")
+    add_storage_test(test_storage_recovery "${CMAKE_CURRENT_LIST_DIR}/test_storage_recovery.cpp")
+    add_storage_test(test_storage_metadata "${CMAKE_CURRENT_LIST_DIR}/test_storage_metadata.cpp")
 endif()

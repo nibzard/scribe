@@ -1,6 +1,7 @@
 #include "recovery.h"
 #include "storage_manager.h"
 #include "file_utils.h"
+#include "file_io.h"
 #include <esp_log.h>
 #include <sys/stat.h>
 #include <cerrno>
@@ -18,8 +19,8 @@ std::string getManuscriptPath(const std::string& project_id) {
 // Give a file a new name. A file with the new name goes away first. FAT cannot rename a
 // file over an existing file.
 bool moveFile(const std::string& from, const std::string& to) {
-    unlink(to.c_str());
-    if (rename(from.c_str(), to.c_str()) != 0) {
+    scribe::ioUnlink(to.c_str());
+    if (scribe::ioRename(from.c_str(), to.c_str()) != 0) {
         ESP_LOGE(TAG, "Cannot move %s to %s: errno %d", from.c_str(), to.c_str(), errno);
         return false;
     }
@@ -38,11 +39,11 @@ void repairManuscript(const std::string& project_id) {
     const std::string new_file = getAutosaveNewPath(project_id);
 
     // A part of a write is of no use. Only "autosave.new" holds a complete text.
-    unlink((std::string(SCRIBE_PROJECTS_DIR) + "/" + project_id + "/autosave.tmp").c_str());
+    scribe::ioUnlink((std::string(SCRIBE_PROJECTS_DIR) + "/" + project_id + "/autosave.tmp").c_str());
 
     if (scribe::pathExists(manuscript)) {
         // The new file is in place. The old file is not needed.
-        unlink(old_file.c_str());
+        scribe::ioUnlink(old_file.c_str());
         return;
     }
 
@@ -84,7 +85,7 @@ esp_err_t discardRecoveredContent(const std::string& project_id) {
 
     const std::string snapshot_dir = std::string(SCRIBE_PROJECTS_DIR) + "/" + project_id +
                                      "/snapshots";
-    mkdir(snapshot_dir.c_str(), 0755);
+    scribe::ioMkdir(snapshot_dir.c_str(), 0755);
 
     // Keep the recovered text with the snapshots. The user can open the file on a computer.
     const std::string keep_path = snapshot_dir + "/manuscript.md.recovered";
@@ -104,7 +105,7 @@ esp_err_t keepManuscriptBeforeRestore(const std::string& project_id) {
 
     const std::string snapshot_dir = std::string(SCRIBE_PROJECTS_DIR) + "/" + project_id +
                                      "/snapshots";
-    mkdir(snapshot_dir.c_str(), 0755);
+    scribe::ioMkdir(snapshot_dir.c_str(), 0755);
     if (!moveFile(manuscript, snapshot_dir + "/manuscript.md.before_recovery")) {
         return ESP_FAIL;
     }

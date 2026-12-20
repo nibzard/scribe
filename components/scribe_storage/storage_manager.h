@@ -10,8 +10,10 @@
 #endif
 #include "sdkconfig.h"
 
-// Storage paths
+// Storage paths. The host tests define SCRIBE_BASE_PATH as a folder under /tmp.
+#ifndef SCRIBE_BASE_PATH
 #define SCRIBE_BASE_PATH "/sdcard/Scribe"
+#endif
 #define SCRIBE_PROJECTS_DIR SCRIBE_BASE_PATH "/Projects"
 #define SCRIBE_ARCHIVE_DIR SCRIBE_BASE_PATH "/Archive"
 #define SCRIBE_LOGS_DIR SCRIBE_BASE_PATH "/Logs"

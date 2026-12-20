@@ -13,6 +13,16 @@ the accented letters in the editor and in the screens.
 - Host tests for the line layout, the keybindings, the key maps, the USB key report
   tracker, and the generated fonts. `make -C test run` runs eight test programs with 166
   tests. The CI workflow runs the same tests with CMake.
+- Host tests for the storage code (step 1 of `docs/plans/remediation.md`): the file helpers,
+  the save of a manuscript, the recovery, `settings.json`, the session state, and
+  `library.json`. The tests run the code of the device on a card that is a folder under
+  `/tmp` with the file rule of FAT. Each test makes one file function fail or cuts the
+  power before one call, then checks the bytes on the card after a restart. Three test
+  programs with 89 tests; a test with `test_known_gap_` in its name pins a defect that a
+  later step of the plan fixes.
+- `components/scribe_storage/file_io.h`: the storage code calls the C library file
+  functions through one table. The device uses the C library; the host tests put hooks in
+  the table. `SCRIBE_BASE_PATH` can be set at compile time for the host tests.
 - `KeyInput` (`components/scribe_ui/key_input.h`): one focus model and one key handler for
   forms and dialogs. The keyboard works in every dialog.
 - `UiDialog`, `ConfirmDialog`, and `FormDialog`. A dialog stops clicks on the screen behind
@@ -142,6 +152,9 @@ Lower priority:
   `initDSI()`, `UndoStack::beginCompound`, `getKeyDisplayString`.
 
 ### Fixed: found during the pass
+- `createProject` kept a pointer into a temporary `std::string` for the path of the
+  snapshots folder.
+- A log line of `archiveProject` printed a `std::string` with `%s`.
 - USB storage mode freed the handle of the SD card.
 - A failed start of USB storage mode left the keyboard stopped.
 - The battery level was read one time at the start, and an I2C read ran for each HUD update.

@@ -1,6 +1,7 @@
 #include "session_state.h"
 #include "storage_manager.h"
 #include "file_utils.h"
+#include "file_io.h"
 #include <esp_log.h>
 #include <sys/stat.h>
 #include <cstdio>
@@ -86,7 +87,7 @@ esp_err_t SessionState::loadEditorState(const std::string& project_id, EditorSta
 esp_err_t SessionState::clearEditorState(const std::string& project_id) {
     std::string path = getStatePath(project_id);
 
-    if (unlink(path.c_str()) == 0) {
+    if (scribe::ioUnlink(path.c_str()) == 0) {
         ESP_LOGI(TAG, "Cleared state for project %s", project_id.c_str());
         return ESP_OK;
     }

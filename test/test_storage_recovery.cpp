@@ -1,0 +1,564 @@
+// ABOUTME: Host tests for the save of a manuscript and for the recovery after a crash or a failed save.
+// ABOUTME: Each test fails one step or cuts the power, then restarts (repair twice) and checks the bytes.
+
+#include <unity.h>
+#include "autosave.h"
+#include "esp_log.h"
+#include "fat_card.h"
+#include "piece_table.h"
+#include "recovery.h"
+
+#include <cerrno>
+#include <string>
+#include <vector>
+
+using namespace scribe_test;
+
+static const std::string kProject = "p_test";
+static const std::string kOldText = "# Draft\n\nThe old text.\n";
+static const std::string kNewText = "# Draft\n\nThe new text, with accented letters: \xc3\xa9\xc3\xa8.\n";
+static const std::string kOtherText = "# Draft\n\nA third text.\n";
+
+// The return value of a save that the PowerCut exception ended
+static const esp_err_t kPowerCut = 0x7EEE;
+
+static std::string inProject(const std::string& name) {
+    return "Projects/" + kProject + "/" + name;
+}
+
+// A project folder with a manuscript and, optionally, one snapshot
+static void seed(const std::string& manuscript, bool with_snapshot = false) {
+    writeFile(inProject("manuscript.md"), manuscript);
+    if (with_snapshot) {
+        writeFile(inProject("snapshots/manuscript.md.~1"), "snapshot one\n");
+    }
+}
+
+static DocSnapshot doc(const std::string& text, size_t words = 1) {
+    PieceTable table;
+    table.load(text);
+    DocSnapshot snapshot;
+    snapshot.project_id = kProject;
+    snapshot.table = table.createSnapshot();
+    snapshot.word_count = words;
+    return snapshot;
+}
+
+// A save. When the power fails in the save, the function returns kPowerCut.
+static esp_err_t save(const DocSnapshot& snapshot) {
+    try {
+        return AutosaveManager::getInstance().save(snapshot);
+    } catch (const PowerCut&) {
+        return kPowerCut;
+    }
+}
+
+static esp_err_t save(const std::string& text) {
+    return save(doc(text));
+}
+
+static esp_err_t saveNow(const std::string& text) {
+    return AutosaveManager::getInstance().saveNow(doc(text));
+}
+
+// The content of every file of the project, in the order of the paths
+static std::string projectState() {
+    std::string state;
+    for (const std::string& file : listFiles("Projects")) {
+        state += file + "=" + readFile(file) + "\n";
+    }
+    return state;
+}
+
+// The restart of the device, or the open of the project: the repair runs, then it runs again.
+// The second repair changes nothing. The function returns the state after the restart.
+static std::string restart() {
+    repairManuscript(kProject);
+    const std::string first = projectState();
+    repairManuscript(kProject);
+    TEST_ASSERT_EQUAL_STRING(first.c_str(), projectState().c_str());
+    return first;
+}
+
+// A save that fails while it writes the temporary file: the manuscript does not change and
+// no temporary file stays. The caller gets ESP_FAIL and a log line.
+static void assertSaveFailsBeforeTheTemporaryFileIsComplete() {
+    const esp_err_t ret = save(kNewText);
+    TEST_ASSERT_EQUAL(ESP_FAIL, ret);
+    TEST_ASSERT_EQUAL_STRING(kOldText.c_str(), readFile(inProject("manuscript.md")).c_str());
+    TEST_ASSERT_EQUAL(1, listFiles("Projects").size());
+    TEST_ASSERT_TRUE(countLogs('E') > 0);
+    TEST_ASSERT_FALSE(checkRecoveryNeeded(kProject));
+}
+
+void setUp() {
+    openCard();
+}
+
+void tearDown() {
+    closeCard();
+}
+
+// ============================================================================
+// A save without a fault
+// ============================================================================
+
+void test_save_puts_the_new_text_in_the_manuscript() {
+    seed(kOldText);
+    TEST_ASSERT_EQUAL(ESP_OK, save(kNewText));
+    TEST_ASSERT_EQUAL_STRING(kNewText.c_str(), readFile(inProject("manuscript.md")).c_str());
+    // No temporary file of the save stays
+    TEST_ASSERT_EQUAL(1, listFiles("Projects").size());
+    TEST_ASSERT_EQUAL(0, countLogs('E'));
+    TEST_ASSERT_FALSE(checkRecoveryNeeded(kProject));
+}
+
+void test_save_makes_the_project_folder() {
+    TEST_ASSERT_EQUAL(ESP_OK, save(kNewText));
+    TEST_ASSERT_EQUAL_STRING(kNewText.c_str(), readFile(inProject("manuscript.md")).c_str());
+    TEST_ASSERT_TRUE(fileExists("Projects/" + kProject));
+}
+
+void test_save_on_a_card_in_usb_drive_mode_writes_nothing() {
+    seed(kOldText);
+    unmountCard();
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_STATE, save(kNewText));
+    TEST_ASSERT_EQUAL_STRING(kOldText.c_str(), readFile(inProject("manuscript.md")).c_str());
+    TEST_ASSERT_FALSE(called(Op::Write, "autosave"));
+    TEST_ASSERT_TRUE(logged('W', "not available"));
+}
+
+void test_save_fails_when_the_card_refuses_the_project_folder() {
+    failCall(Op::Mkdir, kProject, 1, EIO);
+    TEST_ASSERT_EQUAL(ESP_FAIL, save(kNewText));
+    TEST_ASSERT_EQUAL(0, listFiles("Projects").size());
+    TEST_ASSERT_TRUE(logged('E', "Failed to create project dir"));
+}
+
+// ============================================================================
+// A save that fails before the temporary file is complete
+// ============================================================================
+
+void test_save_fails_when_the_temporary_file_cannot_open() {
+    seed(kOldText);
+    failCall(Op::Open, "autosave.tmp", 1, EIO);
+    assertSaveFailsBeforeTheTemporaryFileIsComplete();
+    TEST_ASSERT_TRUE(logged('E', "Failed to open"));
+}
+
+void test_save_fails_after_a_short_write() {
+    seed(kOldText);
+    shortWrite("autosave.tmp", 7);
+    assertSaveFailsBeforeTheTemporaryFileIsComplete();
+    TEST_ASSERT_TRUE(logged('E', "wrote 7/"));
+}
+
+void test_save_fails_when_the_flush_fails() {
+    seed(kOldText);
+    failCall(Op::Flush, "autosave.tmp", 1, EIO);
+    assertSaveFailsBeforeTheTemporaryFileIsComplete();
+}
+
+void test_save_fails_when_the_sync_fails() {
+    seed(kOldText);
+    failCall(Op::Sync, "autosave.tmp", 1, EIO);
+    assertSaveFailsBeforeTheTemporaryFileIsComplete();
+    TEST_ASSERT_TRUE(logged('W', "fsync failed"));
+}
+
+void test_save_fails_when_the_close_fails() {
+    seed(kOldText);
+    failCall(Op::Close, "autosave.tmp", 1, EIO);
+    assertSaveFailsBeforeTheTemporaryFileIsComplete();
+}
+
+void test_save_fails_when_the_complete_file_cannot_get_its_name() {
+    seed(kOldText);
+    failCall(Op::Rename, "autosave.tmp", 1, EIO);
+    assertSaveFailsBeforeTheTemporaryFileIsComplete();
+    TEST_ASSERT_TRUE(logged('E', "Cannot rename"));
+}
+
+// ============================================================================
+// A save that fails when the new file replaces the manuscript
+// ============================================================================
+
+// The old manuscript cannot move out of the way. The old text is in place and the complete
+// new file stays for the recovery screen.
+void test_save_keeps_the_complete_new_file_when_the_old_manuscript_cannot_move() {
+    seed(kOldText);
+    failCall(Op::Rename, "manuscript.md", 1, EIO);
+    TEST_ASSERT_EQUAL(ESP_FAIL, save(kNewText));
+    TEST_ASSERT_EQUAL_STRING(kOldText.c_str(), readFile(inProject("manuscript.md")).c_str());
+    TEST_ASSERT_EQUAL_STRING(kNewText.c_str(), readFile(inProject("autosave.new")).c_str());
+    TEST_ASSERT_FALSE(fileExists(inProject("autosave.tmp")));
+    TEST_ASSERT_TRUE(checkRecoveryNeeded(kProject));
+    std::string recovered;
+    TEST_ASSERT_TRUE(readRecoveredContent(kProject, recovered));
+    TEST_ASSERT_EQUAL_STRING(kNewText.c_str(), recovered.c_str());
+    // The restart leaves both files as they are
+    TEST_ASSERT_EQUAL_STRING(projectState().c_str(), restart().c_str());
+}
+
+// The old manuscript moved out of the way and the new file cannot move in. The function puts
+// the old manuscript back. The complete new file stays for the recovery screen.
+void test_save_puts_the_old_manuscript_back_when_the_new_file_cannot_move_in() {
+    seed(kOldText);
+    failCall(Op::Rename, "autosave.new", 2, EIO);
+    TEST_ASSERT_EQUAL(ESP_FAIL, save(kNewText));
+    TEST_ASSERT_EQUAL_STRING(kOldText.c_str(), readFile(inProject("manuscript.md")).c_str());
+    TEST_ASSERT_EQUAL_STRING(kNewText.c_str(), readFile(inProject("autosave.new")).c_str());
+    TEST_ASSERT_FALSE(fileExists(inProject("manuscript.md.old")));
+    TEST_ASSERT_TRUE(checkRecoveryNeeded(kProject));
+}
+
+// The old manuscript moved out of the way, the new file cannot move in, and the old
+// manuscript cannot come back. At the return of the save, the manuscript is missing. The
+// restart brings the old manuscript back from "manuscript.md.old". The new file stays.
+void test_save_leaves_the_old_manuscript_for_the_restart_when_the_rollback_fails() {
+    seed(kOldText);
+    failCall(Op::Rename, "autosave.new", 2, EIO);       // the new file cannot move in
+    failCall(Op::Rename, "manuscript.md.old", 2, EIO);  // the old manuscript cannot come back
+    TEST_ASSERT_EQUAL(ESP_FAIL, save(kNewText));
+    TEST_ASSERT_FALSE(fileExists(inProject("manuscript.md")));
+    TEST_ASSERT_EQUAL_STRING(kOldText.c_str(), readFile(inProject("manuscript.md.old")).c_str());
+
+    const std::string after_restart = restart();
+    TEST_ASSERT_EQUAL_STRING(kOldText.c_str(), readFile(inProject("manuscript.md")).c_str());
+    TEST_ASSERT_FALSE(fileExists(inProject("manuscript.md.old")));
+    TEST_ASSERT_EQUAL_STRING(kNewText.c_str(), readFile(inProject("autosave.new")).c_str());
+    TEST_ASSERT_TRUE(checkRecoveryNeeded(kProject));
+    TEST_ASSERT_EQUAL(2, listFiles("Projects").size());
+}
+
+// ============================================================================
+// The power fails at each step of the save. The restart runs the repair twice.
+// ============================================================================
+
+// Before the temporary file opens
+void test_power_cut_before_the_temporary_file_opens() {
+    seed(kOldText, true);
+    powerCut(Op::Open, "autosave.tmp", 1);
+    TEST_ASSERT_EQUAL(kPowerCut, save(kNewText));
+    const std::string state = restart();
+    TEST_ASSERT_EQUAL_STRING(kOldText.c_str(), readFile(inProject("manuscript.md")).c_str());
+    TEST_ASSERT_EQUAL(2, listFiles("Projects").size());  // the manuscript and the snapshot
+    TEST_ASSERT_FALSE(checkRecoveryNeeded(kProject));
+    TEST_ASSERT_EQUAL_STRING(state.c_str(), projectState().c_str());
+}
+
+// During the write of the temporary file: the C library did not flush the buffer
+void test_power_cut_during_the_write_of_the_temporary_file() {
+    seed(kOldText, true);
+    powerCut(Op::Flush, "autosave.tmp", 1);
+    TEST_ASSERT_EQUAL(kPowerCut, save(kNewText));
+    // The part of the write is on the card
+    TEST_ASSERT_TRUE(fileExists(inProject("autosave.tmp")));
+    restart();
+    // The restart removes the part. The manuscript is the old text.
+    TEST_ASSERT_EQUAL_STRING(kOldText.c_str(), readFile(inProject("manuscript.md")).c_str());
+    TEST_ASSERT_FALSE(fileExists(inProject("autosave.tmp")));
+    TEST_ASSERT_FALSE(checkRecoveryNeeded(kProject));
+}
+
+// After the temporary file is complete, before it gets the name "autosave.new"
+void test_power_cut_before_the_complete_file_gets_its_name() {
+    seed(kOldText, true);
+    powerCut(Op::Rename, "autosave.tmp", 1);
+    TEST_ASSERT_EQUAL(kPowerCut, save(kNewText));
+    TEST_ASSERT_EQUAL_STRING(kNewText.c_str(), readFile(inProject("autosave.tmp")).c_str());
+    restart();
+    // A file with the name "autosave.tmp" is a part of a write for the recovery. The new text
+    // is not on the card after the restart: the save did not reach the marker "autosave.new".
+    TEST_ASSERT_EQUAL_STRING(kOldText.c_str(), readFile(inProject("manuscript.md")).c_str());
+    TEST_ASSERT_FALSE(fileExists(inProject("autosave.tmp")));
+    TEST_ASSERT_FALSE(checkRecoveryNeeded(kProject));
+    // The snapshot of the last save is still there
+    TEST_ASSERT_EQUAL_STRING("snapshot one\n", readFile(inProject("snapshots/manuscript.md.~1")).c_str());
+}
+
+// After "autosave.new" is complete, before the old manuscript moves
+void test_power_cut_before_the_old_manuscript_moves() {
+    seed(kOldText, true);
+    powerCut(Op::Rename, "manuscript.md.old", 1);
+    TEST_ASSERT_EQUAL(kPowerCut, save(kNewText));
+    restart();
+    TEST_ASSERT_EQUAL_STRING(kOldText.c_str(), readFile(inProject("manuscript.md")).c_str());
+    TEST_ASSERT_TRUE(checkRecoveryNeeded(kProject));
+    std::string recovered;
+    TEST_ASSERT_TRUE(readRecoveredContent(kProject, recovered));
+    TEST_ASSERT_EQUAL_STRING(kNewText.c_str(), recovered.c_str());
+    TEST_ASSERT_EQUAL_STRING("snapshot one\n", readFile(inProject("snapshots/manuscript.md.~1")).c_str());
+}
+
+// After the old manuscript moved to "manuscript.md.old", before the new file moves in.
+// This is the state that the recovery screen is for.
+void test_power_cut_after_the_old_manuscript_moved() {
+    seed(kOldText, true);
+    powerCut(Op::Rename, "autosave.new", 2);
+    TEST_ASSERT_EQUAL(kPowerCut, save(kNewText));
+    TEST_ASSERT_FALSE(fileExists(inProject("manuscript.md")));
+    TEST_ASSERT_TRUE(fileExists(inProject("manuscript.md.old")));
+
+    restart();
+    // The previous text comes back. The complete new text is still there for the user.
+    TEST_ASSERT_EQUAL_STRING(kOldText.c_str(), readFile(inProject("manuscript.md")).c_str());
+    TEST_ASSERT_FALSE(fileExists(inProject("manuscript.md.old")));
+    TEST_ASSERT_EQUAL_STRING(kNewText.c_str(), readFile(inProject("autosave.new")).c_str());
+    TEST_ASSERT_TRUE(checkRecoveryNeeded(kProject));
+    TEST_ASSERT_EQUAL_STRING("snapshot one\n", readFile(inProject("snapshots/manuscript.md.~1")).c_str());
+}
+
+// After the new file is in place, before "manuscript.md.old" goes away. (The first unlink of
+// that name removes a stale file before the old manuscript gets the name. The second one
+// removes the file after the save.)
+void test_power_cut_before_the_old_manuscript_goes_away() {
+    seed(kOldText, true);
+    powerCut(Op::Unlink, "manuscript.md.old", 2);
+    TEST_ASSERT_EQUAL(kPowerCut, save(kNewText));
+    TEST_ASSERT_TRUE(fileExists(inProject("manuscript.md.old")));
+
+    restart();
+    // The save is complete: the new text is the manuscript, the old file is gone
+    TEST_ASSERT_EQUAL_STRING(kNewText.c_str(), readFile(inProject("manuscript.md")).c_str());
+    TEST_ASSERT_FALSE(fileExists(inProject("manuscript.md.old")));
+    TEST_ASSERT_FALSE(checkRecoveryNeeded(kProject));
+    TEST_ASSERT_EQUAL_STRING("snapshot one\n", readFile(inProject("snapshots/manuscript.md.~1")).c_str());
+    TEST_ASSERT_EQUAL(2, listFiles("Projects").size());
+}
+
+// ============================================================================
+// The decisions of the recovery screen
+// ============================================================================
+
+// The user keeps the manuscript on the card. The recovered text goes to the snapshots folder.
+void test_discard_keeps_the_recovered_text_with_the_snapshots() {
+    seed(kOldText);
+    writeFile(inProject("autosave.new"), kNewText);
+    TEST_ASSERT_EQUAL(ESP_OK, discardRecoveredContent(kProject));
+    TEST_ASSERT_FALSE(fileExists(inProject("autosave.new")));
+    TEST_ASSERT_EQUAL_STRING(kNewText.c_str(), readFile(inProject("snapshots/manuscript.md.recovered")).c_str());
+    TEST_ASSERT_EQUAL_STRING(kOldText.c_str(), readFile(inProject("manuscript.md")).c_str());
+    TEST_ASSERT_FALSE(checkRecoveryNeeded(kProject));
+    restart();
+    TEST_ASSERT_FALSE(checkRecoveryNeeded(kProject));
+}
+
+// The user restores the recovered text. Before that, the manuscript on the card moves to the
+// snapshots folder.
+void test_keep_manuscript_before_restore_moves_the_manuscript() {
+    seed(kOldText);
+    writeFile(inProject("autosave.new"), kNewText);
+    TEST_ASSERT_EQUAL(ESP_OK, keepManuscriptBeforeRestore(kProject));
+    TEST_ASSERT_FALSE(fileExists(inProject("manuscript.md")));
+    TEST_ASSERT_EQUAL_STRING(kOldText.c_str(), readFile(inProject("snapshots/manuscript.md.before_recovery")).c_str());
+    TEST_ASSERT_EQUAL_STRING(kNewText.c_str(), readFile(inProject("autosave.new")).c_str());
+}
+
+// The move fails: the recovered text stays where it was, and the caller gets an error.
+void test_discard_fails_and_keeps_the_recovered_text_when_the_move_fails() {
+    seed(kOldText);
+    writeFile(inProject("autosave.new"), kNewText);
+    failCall(Op::Rename, "manuscript.md.recovered", 1, EIO);
+    TEST_ASSERT_EQUAL(ESP_FAIL, discardRecoveredContent(kProject));
+    TEST_ASSERT_EQUAL_STRING(kNewText.c_str(), readFile(inProject("autosave.new")).c_str());
+    TEST_ASSERT_TRUE(checkRecoveryNeeded(kProject));
+}
+
+// KNOWN GAP (docs/plans/remediation.md, step 4): the move removes a file with the name
+// "manuscript.md.recovered" before it moves the new file. When the move then fails, the
+// recovered text of an earlier recovery is gone.
+void test_known_gap_discard_takes_an_earlier_recovered_file_away_when_the_move_fails() {
+    seed(kOldText);
+    writeFile(inProject("autosave.new"), kNewText);
+    writeFile(inProject("snapshots/manuscript.md.recovered"), "recovered last week\n");
+    failCall(Op::Rename, "manuscript.md.recovered", 1, EIO);
+    TEST_ASSERT_EQUAL(ESP_FAIL, discardRecoveredContent(kProject));
+    TEST_ASSERT_FALSE(fileExists(inProject("snapshots/manuscript.md.recovered")));
+    TEST_ASSERT_EQUAL_STRING(kNewText.c_str(), readFile(inProject("autosave.new")).c_str());
+}
+
+// KNOWN GAP (docs/plans/remediation.md, step 3): the repair cannot move the old manuscript
+// back. The function returns nothing, thus the caller does not know. The manuscript is still
+// missing after the restart, and the recovery screen offers the new text.
+void test_known_gap_repair_is_silent_when_the_old_manuscript_cannot_come_back() {
+    writeFile(inProject("manuscript.md.old"), kOldText);
+    writeFile(inProject("autosave.new"), kNewText);
+    failCall(Op::Rename, "manuscript.md.old", 1, EIO);
+    repairManuscript(kProject);
+    TEST_ASSERT_FALSE(fileExists(inProject("manuscript.md")));
+    TEST_ASSERT_TRUE(fileExists(inProject("manuscript.md.old")));
+    TEST_ASSERT_TRUE(checkRecoveryNeeded(kProject));
+    TEST_ASSERT_FALSE(logged('E', "previous version comes back"));
+}
+
+// The repair removes a part of a write and a stale ".old" file next to a manuscript
+void test_repair_cleans_the_temporary_files_next_to_the_manuscript() {
+    seed(kOldText);
+    writeFile(inProject("autosave.tmp"), "a part of a write");
+    writeFile(inProject("manuscript.md.old"), "stale");
+    const std::string state = restart();
+    TEST_ASSERT_EQUAL_STRING(kOldText.c_str(), readFile(inProject("manuscript.md")).c_str());
+    TEST_ASSERT_EQUAL(1, listFiles("Projects").size());
+    TEST_ASSERT_FALSE(checkRecoveryNeeded(kProject));
+}
+
+// No manuscript and no ".old" file: the complete new file is the only text. It becomes the
+// manuscript, as after the first save of a project.
+void test_repair_makes_the_complete_new_file_the_manuscript_when_nothing_else_is_there() {
+    writeFile(inProject("autosave.new"), kNewText);
+    restart();
+    TEST_ASSERT_EQUAL_STRING(kNewText.c_str(), readFile(inProject("manuscript.md")).c_str());
+    TEST_ASSERT_FALSE(checkRecoveryNeeded(kProject));
+}
+
+void test_recovery_is_not_needed_when_the_new_file_has_the_text_of_the_manuscript() {
+    seed(kOldText);
+    writeFile(inProject("autosave.new"), kOldText);
+    TEST_ASSERT_FALSE(checkRecoveryNeeded(kProject));
+    writeFile(inProject("autosave.new"), kNewText);
+    TEST_ASSERT_TRUE(checkRecoveryNeeded(kProject));
+    TEST_ASSERT_FALSE(checkRecoveryNeeded("p_none"));
+}
+
+// KNOWN GAP (docs/plans/remediation.md, step 4): a complete "autosave.new" of an interrupted
+// save is on the card and the user did not decide. A new save removes that file before it
+// writes its own. The text of the interrupted save is gone without a decision.
+void test_known_gap_a_save_takes_an_unresolved_recovery_away() {
+    seed(kOldText);
+    writeFile(inProject("autosave.new"), kNewText);  // the user did not decide yet
+    TEST_ASSERT_TRUE(checkRecoveryNeeded(kProject));
+    TEST_ASSERT_EQUAL(ESP_OK, save(kOtherText));
+    TEST_ASSERT_EQUAL_STRING(kOtherText.c_str(), readFile(inProject("manuscript.md")).c_str());
+    TEST_ASSERT_FALSE(fileExists(inProject("autosave.new")));
+    TEST_ASSERT_FALSE(fileExists(inProject("snapshots/manuscript.md.recovered")));
+    TEST_ASSERT_FALSE(checkRecoveryNeeded(kProject));
+    TEST_ASSERT_TRUE(called(Op::Unlink, "autosave.new"));
+}
+
+// ============================================================================
+// Snapshots
+// ============================================================================
+
+// A save at the request of the user makes a snapshot of the text it saved. The snapshots
+// rotate: ~3 goes away, ~2 becomes ~3, ~1 becomes ~2.
+void test_save_now_rotates_the_snapshots() {
+    seed(kOldText);
+    TEST_ASSERT_EQUAL(ESP_OK, saveNow(kNewText));
+    TEST_ASSERT_EQUAL_STRING(kNewText.c_str(), readFile(inProject("snapshots/manuscript.md.~1")).c_str());
+
+    TEST_ASSERT_EQUAL(ESP_OK, saveNow(kOtherText));
+    TEST_ASSERT_EQUAL_STRING(kOtherText.c_str(), readFile(inProject("snapshots/manuscript.md.~1")).c_str());
+    TEST_ASSERT_EQUAL_STRING(kNewText.c_str(), readFile(inProject("snapshots/manuscript.md.~2")).c_str());
+
+    const std::string fourth = "# Draft\n\nThe fourth text.\n";
+    TEST_ASSERT_EQUAL(ESP_OK, saveNow(fourth));
+    TEST_ASSERT_EQUAL_STRING(fourth.c_str(), readFile(inProject("snapshots/manuscript.md.~1")).c_str());
+    TEST_ASSERT_EQUAL_STRING(kOtherText.c_str(), readFile(inProject("snapshots/manuscript.md.~2")).c_str());
+    TEST_ASSERT_EQUAL_STRING(kNewText.c_str(), readFile(inProject("snapshots/manuscript.md.~3")).c_str());
+}
+
+// A save at the request of the user without a change of the document makes no snapshot
+void test_save_now_without_a_change_makes_no_snapshot() {
+    seed(kOldText);
+    TEST_ASSERT_EQUAL(ESP_OK, saveNow(kNewText));
+    const std::string state = projectState();
+    TEST_ASSERT_EQUAL(ESP_OK, saveNow(kNewText));
+    TEST_ASSERT_EQUAL_STRING(state.c_str(), projectState().c_str());
+}
+
+// An ordinary save makes a snapshot when the document has 500 words more or fewer than at
+// the last snapshot.
+void test_save_makes_a_snapshot_at_a_milestone() {
+    TEST_ASSERT_EQUAL(ESP_OK, save(doc(kNewText, 10)));
+    TEST_ASSERT_FALSE(fileExists(inProject("snapshots/manuscript.md.~1")));
+    TEST_ASSERT_EQUAL(ESP_OK, save(doc(kNewText, 400)));
+    TEST_ASSERT_FALSE(fileExists(inProject("snapshots/manuscript.md.~1")));
+    TEST_ASSERT_EQUAL(ESP_OK, save(doc(kNewText, 520)));
+    TEST_ASSERT_TRUE(fileExists(inProject("snapshots/manuscript.md.~1")));
+}
+
+// The manuscript is saved, the snapshot is not. The save reports success and a warning.
+void test_a_failed_snapshot_is_not_a_failed_save() {
+    seed(kOldText);
+    failCall(Op::Open, "manuscript.md.~1.tmp", 1, EIO);
+    TEST_ASSERT_EQUAL(ESP_OK, saveNow(kNewText));
+    TEST_ASSERT_EQUAL_STRING(kNewText.c_str(), readFile(inProject("manuscript.md")).c_str());
+    TEST_ASSERT_FALSE(fileExists(inProject("snapshots/manuscript.md.~1")));
+    TEST_ASSERT_FALSE(fileExists(inProject("snapshots/manuscript.md.~1.tmp")));
+    TEST_ASSERT_TRUE(logged('W', "No snapshot after the save"));
+    restart();
+    TEST_ASSERT_EQUAL_STRING(kNewText.c_str(), readFile(inProject("manuscript.md")).c_str());
+}
+
+// KNOWN GAP (docs/plans/remediation.md, step 4): the rotation removes "~3" before the copy.
+// When the copy fails, the rollback puts the names back, but "~3" is gone: a failed snapshot
+// costs the oldest snapshot.
+void test_known_gap_a_failed_snapshot_takes_the_oldest_snapshot_away() {
+    seed(kOldText);
+    writeFile(inProject("snapshots/manuscript.md.~1"), "A\n");
+    writeFile(inProject("snapshots/manuscript.md.~2"), "B\n");
+    writeFile(inProject("snapshots/manuscript.md.~3"), "C\n");
+    failCall(Op::Open, "manuscript.md.~1.tmp", 1, EIO);
+    TEST_ASSERT_EQUAL(ESP_OK, saveNow(kNewText));
+    TEST_ASSERT_EQUAL_STRING("A\n", readFile(inProject("snapshots/manuscript.md.~1")).c_str());
+    TEST_ASSERT_EQUAL_STRING("B\n", readFile(inProject("snapshots/manuscript.md.~2")).c_str());
+    TEST_ASSERT_FALSE(fileExists(inProject("snapshots/manuscript.md.~3")));
+}
+
+// KNOWN GAP (docs/plans/remediation.md, step 4): the oldest snapshot cannot go away (a
+// read-only card, a full card). The renames of the rotation then fail on FAT and the names
+// stay. The copy removes "~1" before it fails. The rollback moves the other names up: the
+// newest snapshot "A" is gone, "~1" and "~2" hold the older snapshots, and no snapshot of
+// the saved text exists.
+void test_known_gap_a_failed_snapshot_takes_the_newest_snapshot_away_when_the_oldest_stays() {
+    seed(kOldText);
+    writeFile(inProject("snapshots/manuscript.md.~1"), "A\n");
+    writeFile(inProject("snapshots/manuscript.md.~2"), "B\n");
+    writeFile(inProject("snapshots/manuscript.md.~3"), "C\n");
+    failCall(Op::Unlink, "manuscript.md.~3", 1, EPERM);
+    failCall(Op::Open, "manuscript.md.~1.tmp", 1, EIO);
+    TEST_ASSERT_EQUAL(ESP_OK, saveNow(kNewText));
+    TEST_ASSERT_EQUAL_STRING("B\n", readFile(inProject("snapshots/manuscript.md.~1")).c_str());
+    TEST_ASSERT_EQUAL_STRING("C\n", readFile(inProject("snapshots/manuscript.md.~2")).c_str());
+    TEST_ASSERT_FALSE(fileExists(inProject("snapshots/manuscript.md.~3")));
+}
+
+int main() {
+    UNITY_BEGIN();
+    RUN_TEST(test_save_puts_the_new_text_in_the_manuscript);
+    RUN_TEST(test_save_makes_the_project_folder);
+    RUN_TEST(test_save_on_a_card_in_usb_drive_mode_writes_nothing);
+    RUN_TEST(test_save_fails_when_the_card_refuses_the_project_folder);
+    RUN_TEST(test_save_fails_when_the_temporary_file_cannot_open);
+    RUN_TEST(test_save_fails_after_a_short_write);
+    RUN_TEST(test_save_fails_when_the_flush_fails);
+    RUN_TEST(test_save_fails_when_the_sync_fails);
+    RUN_TEST(test_save_fails_when_the_close_fails);
+    RUN_TEST(test_save_fails_when_the_complete_file_cannot_get_its_name);
+    RUN_TEST(test_save_keeps_the_complete_new_file_when_the_old_manuscript_cannot_move);
+    RUN_TEST(test_save_puts_the_old_manuscript_back_when_the_new_file_cannot_move_in);
+    RUN_TEST(test_save_leaves_the_old_manuscript_for_the_restart_when_the_rollback_fails);
+    RUN_TEST(test_power_cut_before_the_temporary_file_opens);
+    RUN_TEST(test_power_cut_during_the_write_of_the_temporary_file);
+    RUN_TEST(test_power_cut_before_the_complete_file_gets_its_name);
+    RUN_TEST(test_power_cut_before_the_old_manuscript_moves);
+    RUN_TEST(test_power_cut_after_the_old_manuscript_moved);
+    RUN_TEST(test_power_cut_before_the_old_manuscript_goes_away);
+    RUN_TEST(test_discard_keeps_the_recovered_text_with_the_snapshots);
+    RUN_TEST(test_keep_manuscript_before_restore_moves_the_manuscript);
+    RUN_TEST(test_discard_fails_and_keeps_the_recovered_text_when_the_move_fails);
+    RUN_TEST(test_known_gap_discard_takes_an_earlier_recovered_file_away_when_the_move_fails);
+    RUN_TEST(test_known_gap_repair_is_silent_when_the_old_manuscript_cannot_come_back);
+    RUN_TEST(test_repair_cleans_the_temporary_files_next_to_the_manuscript);
+    RUN_TEST(test_repair_makes_the_complete_new_file_the_manuscript_when_nothing_else_is_there);
+    RUN_TEST(test_recovery_is_not_needed_when_the_new_file_has_the_text_of_the_manuscript);
+    RUN_TEST(test_known_gap_a_save_takes_an_unresolved_recovery_away);
+    RUN_TEST(test_save_now_rotates_the_snapshots);
+    RUN_TEST(test_save_now_without_a_change_makes_no_snapshot);
+    RUN_TEST(test_save_makes_a_snapshot_at_a_milestone);
+    RUN_TEST(test_a_failed_snapshot_is_not_a_failed_save);
+    RUN_TEST(test_known_gap_a_failed_snapshot_takes_the_oldest_snapshot_away);
+    RUN_TEST(test_known_gap_a_failed_snapshot_takes_the_newest_snapshot_away_when_the_oldest_stays);
+    return UNITY_END();
+}

@@ -1,6 +1,7 @@
 #include "autosave.h"
 #include "storage_manager.h"
 #include "file_utils.h"
+#include "file_io.h"
 #include <esp_log.h>
 #include <sys/stat.h>
 #include <cerrno>
@@ -92,8 +93,8 @@ esp_err_t AutosaveManager::performSave(const DocSnapshot& snapshot, bool user_re
 esp_err_t AutosaveManager::atomicSave(const std::string& project_path,
                                       const PieceTableSnapshot& table) {
     struct stat st;
-    if (stat(project_path.c_str(), &st) != 0) {
-        if (mkdir(project_path.c_str(), 0755) != 0 && errno != EEXIST) {
+    if (scribe::ioStat(project_path.c_str(), &st) != 0) {
+        if (scribe::ioMkdir(project_path.c_str(), 0755) != 0 && errno != EEXIST) {
             ESP_LOGE(TAG, "Failed to create project dir %s: errno %d (%s)", project_path.c_str(),
                      errno, strerror(errno));
             return ESP_FAIL;
@@ -102,7 +103,7 @@ esp_err_t AutosaveManager::atomicSave(const std::string& project_path,
 
     // Step 1: write the new text to the temporary file
     const std::string tmp_path = project_path + "/autosave.tmp";
-    FILE* f = fopen(tmp_path.c_str(), "wb");
+    FILE* f = scribe::ioOpen(tmp_path.c_str(), "wb");
     if (!f) {
         ESP_LOGE(TAG, "Failed to open %s: errno %d (%s)", tmp_path.c_str(), errno,
                  strerror(errno));
@@ -110,15 +111,15 @@ esp_err_t AutosaveManager::atomicSave(const std::string& project_path,
     }
 
     esp_err_t write_ret = writeSnapshot(f, table);
-    if (write_ret == ESP_OK && fflush(f) != 0) {
+    if (write_ret == ESP_OK && scribe::ioFlush(f) != 0) {
         write_ret = ESP_FAIL;
     }
-    if (write_ret == ESP_OK && fsync(fileno(f)) != 0) {
+    if (write_ret == ESP_OK && scribe::ioSync(fileno(f)) != 0) {
         ESP_LOGW(TAG, "fsync failed for %s: errno %d (%s)", tmp_path.c_str(), errno,
                  strerror(errno));
         write_ret = ESP_FAIL;
     }
-    const int close_ret = fclose(f);
+    const int close_ret = scribe::ioClose(f);
     if (write_ret == ESP_OK && close_ret != 0) {
         write_ret = ESP_FAIL;
     }
@@ -126,7 +127,7 @@ esp_err_t AutosaveManager::atomicSave(const std::string& project_path,
     if (write_ret != ESP_OK) {
         // A part of the file is of no use for a recovery. The old manuscript is unchanged.
         ESP_LOGE(TAG, "Failed to write %s: %s", tmp_path.c_str(), esp_err_to_name(write_ret));
-        unlink(tmp_path.c_str());
+        scribe::ioUnlink(tmp_path.c_str());
         return write_ret;
     }
 
@@ -134,11 +135,11 @@ esp_err_t AutosaveManager::atomicSave(const std::string& project_path,
     // this file is complete. "autosave.tmp" is always a file that a failure cut off.
     const std::string new_path = project_path + "/autosave.new";
     const std::string final_path = project_path + "/manuscript.md";
-    unlink(new_path.c_str());  // A complete file of a save that did not end
-    if (rename(tmp_path.c_str(), new_path.c_str()) != 0) {
+    scribe::ioUnlink(new_path.c_str());  // A complete file of a save that did not end
+    if (scribe::ioRename(tmp_path.c_str(), new_path.c_str()) != 0) {
         ESP_LOGE(TAG, "Cannot rename %s to %s: errno %d (%s)", tmp_path.c_str(),
                  new_path.c_str(), errno, strerror(errno));
-        unlink(tmp_path.c_str());
+        scribe::ioUnlink(tmp_path.c_str());
         return ESP_FAIL;
     }
 
@@ -164,7 +165,7 @@ esp_err_t AutosaveManager::writeSnapshot(FILE* f, const PieceTableSnapshot& tabl
         }
 
         if (piece.length > 0) {
-            size_t written = fwrite(buffer.data() + piece.start, 1, piece.length, f);
+            size_t written = scribe::ioWrite(buffer.data() + piece.start, 1, piece.length, f);
             if (written != piece.length) {
                 ESP_LOGE(TAG, "Failed to write snapshot data: wrote %zu/%zu errno %d (%s)",
                          written, piece.length, errno, strerror(errno));
@@ -179,8 +180,8 @@ esp_err_t AutosaveManager::writeSnapshot(FILE* f, const PieceTableSnapshot& tabl
 esp_err_t AutosaveManager::createSnapshot(const std::string& project_path) {
     const std::string snapshot_dir = project_path + "/snapshots";
     struct stat st;
-    if (stat(snapshot_dir.c_str(), &st) != 0) {
-        if (mkdir(snapshot_dir.c_str(), 0755) != 0 && errno != EEXIST) {
+    if (scribe::ioStat(snapshot_dir.c_str(), &st) != 0) {
+        if (scribe::ioMkdir(snapshot_dir.c_str(), 0755) != 0 && errno != EEXIST) {
             ESP_LOGE(TAG, "Failed to create snapshot dir %s: errno %d (%s)", snapshot_dir.c_str(),
                      errno, strerror(errno));
             return ESP_FAIL;
@@ -202,17 +203,17 @@ esp_err_t AutosaveManager::createSnapshot(const std::string& project_path) {
     }
 
     // Rotate snapshots: ~3 goes away, ~2 becomes ~3, ~1 becomes ~2, the manuscript becomes ~1
-    unlink(snap3.c_str());
-    rename(snap2.c_str(), snap3.c_str());
-    rename(snap1.c_str(), snap2.c_str());
+    scribe::ioUnlink(snap3.c_str());
+    scribe::ioRename(snap2.c_str(), snap3.c_str());
+    scribe::ioRename(snap1.c_str(), snap2.c_str());
 
     esp_err_t ret = scribe::copyFile(final_path, snap1);
     if (ret != ESP_OK) {
         ESP_LOGE(TAG, "Failed to write snapshot %s: %s", snap1.c_str(), esp_err_to_name(ret));
         // Put the old snapshots back when the copy did not make a file.
         if (!scribe::pathExists(snap1)) {
-            rename(snap2.c_str(), snap1.c_str());
-            rename(snap3.c_str(), snap2.c_str());
+            scribe::ioRename(snap2.c_str(), snap1.c_str());
+            scribe::ioRename(snap3.c_str(), snap2.c_str());
         }
         return ret;
     }
