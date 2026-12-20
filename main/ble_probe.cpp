@@ -20,6 +20,7 @@
 #include <os/os_mbuf.h>
 
 #include <array>
+#include <cctype>
 #include <cstdio>
 #include <cstring>
 #include <string>
@@ -48,13 +49,26 @@ constexpr int64_t kSessionUs = 120 * 1000 * 1000;
 // When no report came after this time, the probe starts the pairing (Just Works).
 constexpr int64_t kSecurityKickUs = 8 * 1000 * 1000;
 constexpr int kConnectTimeoutMs = 30000;
-constexpr int kConnectAttemptsPerKeyboard = 2;
+constexpr int kConnectAttemptsPerKeyboard = 4;
+// One scan cycle. The scan restarts, thus the controller reports every device again. A
+// keyboard that goes into pairing mode shows in the next cycle.
+constexpr int kScanCycleMs = 12000;
 
 const ble_uuid16_t kBatteryLevelUuid = {{BLE_UUID_TYPE_16}, kBatteryLevel};
 
 struct Probed {
     ble_addr_t addr;
     int attempts;
+};
+
+// The packets of a device that the probe examined. A device sends its advertisement and,
+// with an active scan, a scan response. The name and the service list are often in the
+// scan response only.
+struct Seen {
+    ble_addr_t addr;
+    bool adv = false;
+    bool scan_rsp = false;
+    bool keyboard = false;
 };
 
 // The handles of the HID service of the connected keyboard
@@ -88,7 +102,7 @@ int g_subscribe_tries = 0;
 Step g_step = Step::Done;
 HidHandles g_hid;
 std::vector<Probed> g_probed;
-std::vector<ble_addr_t> g_seen;
+std::vector<Seen> g_seen;
 esp_timer_handle_t g_session_timer = nullptr;
 esp_timer_handle_t g_security_timer = nullptr;
 esp_timer_handle_t g_scan_timer = nullptr;
@@ -141,14 +155,35 @@ std::string hexStr(const uint8_t* data, size_t len, size_t max = 24) {
 
 void logHeap(const char* why) {
     TaskHandle_t host = xTaskGetHandle("nimble_host");
-    ESP_LOGI(TAG, "heap %s: free=%u min-free=%u nimble_host hwm=%u", why,
+    ESP_LOGI(TAG, "heap %s: free=%u internal=%u largest-internal=%u min-free=%u nimble_host hwm=%u", why,
              static_cast<unsigned>(esp_get_free_heap_size()),
+             static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL)),
+             static_cast<unsigned>(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL)),
              static_cast<unsigned>(esp_get_minimum_free_heap_size()),
              host ? static_cast<unsigned>(uxTaskGetStackHighWaterMark(host)) : 0);
 }
 
 bool sameAddr(const ble_addr_t& a, const ble_addr_t& b) {
     return memcmp(a.val, b.val, 6) == 0;
+}
+
+bool g_connecting = false;
+
+Seen& trackSeen(const ble_addr_t& addr) {
+    for (Seen& s : g_seen) {
+        if (sameAddr(s.addr, addr)) return s;
+    }
+    g_seen.push_back({});
+    g_seen.back().addr = addr;
+    return g_seen.back();
+}
+
+bool nameIsKeyboard(const ble_hs_adv_fields& f) {
+    if (!f.name || f.name_len == 0) return false;
+    std::string name(reinterpret_cast<const char*>(f.name), f.name_len);
+    for (char& c : name) c = static_cast<char>(tolower(c));
+    return name.find("keyboard") != std::string::npos || name.find("k380") != std::string::npos ||
+           name.find("mx keys") != std::string::npos || name.find("logi") != std::string::npos;
 }
 
 int attemptsOf(const ble_addr_t& a) {
@@ -403,6 +438,7 @@ int gapEvent(struct ble_gap_event* event, void* arg) {
     int rc;
     switch (event->type) {
         case BLE_GAP_EVENT_CONNECT:
+            g_connecting = false;
             if (event->connect.status != 0) {
                 ESP_LOGE(TAG, "connect FAILED: status=%d", event->connect.status);
                 g_connected = false;
@@ -441,6 +477,7 @@ int gapEvent(struct ble_gap_event* event, void* arg) {
                      static_cast<long long>((esp_timer_get_time() - g_connect_us) / 1000), g_reports,
                      g_subscribe_tries);
             g_connected = false;
+            g_connecting = false;
             g_step = Step::Done;
             esp_timer_stop(g_session_timer);
             esp_timer_stop(g_security_timer);
@@ -453,15 +490,20 @@ int gapEvent(struct ble_gap_event* event, void* arg) {
             if (ble_hs_adv_parse_fields(&fields, event->disc.data, event->disc.length_data) != 0) {
                 return 0;
             }
-            const bool keyboard = advertisementIsKeyboard(fields);
+            const bool scan_rsp = event->disc.event_type == BLE_HCI_ADV_RPT_EVTYPE_SCAN_RSP;
             const bool connectable = event->disc.event_type == BLE_HCI_ADV_RPT_EVTYPE_ADV_IND ||
                                      event->disc.event_type == BLE_HCI_ADV_RPT_EVTYPE_DIR_IND;
-            bool seen = false;
-            for (const ble_addr_t& s : g_seen) {
-                if (sameAddr(s, event->disc.addr)) seen = true;
+            // The keyboard can show in the advertisement or in the scan response only.
+            const bool keyboard_now = advertisementIsKeyboard(fields) || nameIsKeyboard(fields);
+            Seen& seen = trackSeen(event->disc.addr);
+            const bool log_this = scan_rsp ? !seen.scan_rsp : !seen.adv;
+            if (scan_rsp) {
+                seen.scan_rsp = true;
+            } else {
+                seen.adv = true;
             }
-            if (!seen) {
-                g_seen.push_back(event->disc.addr);
+            seen.keyboard = seen.keyboard || keyboard_now;
+            if (log_this) {
                 std::string name = fields.name
                                        ? std::string(reinterpret_cast<const char*>(fields.name), fields.name_len)
                                        : "(no name)";
@@ -471,19 +513,23 @@ int gapEvent(struct ble_gap_event* event, void* arg) {
                     snprintf(buf, sizeof buf, "0x%04x ", fields.uuids16[i].value);
                     uuids += buf;
                 }
-                ESP_LOGI(TAG, "device %s rssi=%d %s name='%s' appearance=%u%s uuids=[%s]%s",
-                         addrStr(event->disc.addr).c_str(), event->disc.rssi,
+                ESP_LOGI(TAG, "%s %s rssi=%d %s name='%s' appearance=%u%s uuids=[%s]%s",
+                         scan_rsp ? "scan-rsp" : "adv    ", addrStr(event->disc.addr).c_str(), event->disc.rssi,
                          connectable ? "connectable" : "not-connectable", name.c_str(),
                          fields.appearance_is_present ? fields.appearance : 0,
                          fields.appearance_is_present ? "" : "(none)", uuids.c_str(),
-                         keyboard ? "  <== KEYBOARD" : "");
-                if (keyboard) {
+                         keyboard_now ? "  <== KEYBOARD" : "");
+                if (connectable || keyboard_now) {
+                    ESP_LOGI(TAG, "   raw (%u bytes): %s", event->disc.length_data,
+                             hexStr(event->disc.data, event->disc.length_data, 62).c_str());
+                }
+                if (keyboard_now) {
                     // Phase 0, R7: compare this line before and after a restart of the keyboard.
                     ESP_LOGI(TAG, "KEYBOARD ADDRESS: %s  rssi=%d", addrStr(event->disc.addr).c_str(),
                              event->disc.rssi);
                 }
             }
-            if (keyboard && connectable && !g_connected &&
+            if (seen.keyboard && connectable && !g_connected && !g_connecting &&
                 attemptsOf(event->disc.addr) < kConnectAttemptsPerKeyboard) {
                 countAttempt(event->disc.addr);
                 g_peer_addr = event->disc.addr;
@@ -498,6 +544,7 @@ int gapEvent(struct ble_gap_event* event, void* arg) {
                 rc = ble_gap_connect(g_own_addr_type, &event->disc.addr, kConnectTimeoutMs, &params,
                                      gapEvent, nullptr);
                 if (rc == 0) {
+                    g_connecting = true;
                     ESP_LOGI(TAG, "connecting to the keyboard (timeout %d ms)...", kConnectTimeoutMs);
                 } else {
                     ESP_LOGW(TAG, "connect did not start: rc=%d", rc);
@@ -507,9 +554,9 @@ int gapEvent(struct ble_gap_event* event, void* arg) {
         }
 
         case BLE_GAP_EVENT_DISC_COMPLETE:
-            ESP_LOGI(TAG, "scan ended: reason=%d. Scan again in 2 s.", event->disc_complete.reason);
-            if (!g_connected) {
-                esp_timer_start_once(g_scan_timer, 2000000);
+            if (!g_connected && !g_connecting) {
+                ESP_LOGI(TAG, "scan cycle ended: reason=%d. Scan again in 1 s.", event->disc_complete.reason);
+                esp_timer_start_once(g_scan_timer, 1000000);
             }
             return 0;
 
@@ -593,15 +640,23 @@ int gapEvent(struct ble_gap_event* event, void* arg) {
 }
 
 void startScan() {
-    if (g_connected) {
+    if (g_connected || g_connecting) {
         return;
     }
     struct ble_gap_disc_params params = {};
-    params.itvl = 32;
-    params.window = 32;
-    params.filter_duplicates = 1;
+    // A scan with a low duty cycle: window 11.25 ms every 80 ms. The reports come spread
+    // over time. A scan with a 100 % duty cycle reports every device in the first second;
+    // that burst uses all the DMA memory of the SDIO read task (about 16 KB of internal
+    // heap is free with the Wi-Fi up), and the task asserts.
+    params.itvl = 0x80;
+    params.window = 0x12;
+    // No duplicate filter in the controller: with the filter, the controller reports the
+    // advertisement of a connectable device and drops its scan response. The name and the
+    // HID service UUID of a keyboard are in the scan response.
+    params.filter_duplicates = 0;
+    // Log each packet type of each device one time in each cycle.
     g_seen.clear();
-    int rc = ble_gap_disc(g_own_addr_type, BLE_HS_FOREVER, &params, gapEvent, nullptr);
+    int rc = ble_gap_disc(g_own_addr_type, kScanCycleMs, &params, gapEvent, nullptr);
     if (rc != 0) {
         if (rc == BLE_HS_EALREADY) {
             return;
@@ -610,8 +665,9 @@ void startScan() {
         esp_timer_start_once(g_scan_timer, 2000000);
         return;
     }
-    ESP_LOGI(TAG, "SCANNING. Put a keyboard in pairing mode: K380, press an Easy-Switch key that has "
-                  "no pairing. MX Keys Mini, hold an Easy-Switch key for 3 s.");
+    ESP_LOGI(TAG, "SCANNING for %d ms. Put a keyboard in pairing mode: K380, press an Easy-Switch key "
+                  "that has no pairing. MX Keys Mini, hold an Easy-Switch key for 3 s.",
+             kScanCycleMs);
 }
 
 void onSync() {
@@ -647,8 +703,8 @@ void hostTask(void* param) {
 
 }  // namespace
 
-void ble_probe_start() {
-    ESP_LOGI(TAG, "probe: start (TEST ONLY, docs/plans/ble-keyboard.md Phase 0)");
+void probeInit(void*) {
+    ESP_LOGI(TAG, "probe: init now. The Wi-Fi of the app is up (TEST ONLY, docs/plans/ble-keyboard.md Phase 0)");
     logHeap("before nimble_port_init");
     esp_err_t rc = nimble_port_init();
     if (rc != 0) {
@@ -684,4 +740,20 @@ void ble_probe_start() {
     esp_timer_start_periodic(heap_timer, 30 * 1000 * 1000);
 
     nimble_port_freertos_init(hostTask);
+}
+
+// TEST ONLY: the Wi-Fi of the app initializes at about 6 s after the boot. With the BLE
+// host up before that, the Wi-Fi init RPC to the C6 times out and the P4 restarts. The
+// probe starts after the Wi-Fi is up.
+constexpr int64_t kProbeStartDelayUs = 25 * 1000 * 1000;
+
+void ble_probe_start() {
+    ESP_LOGI(TAG, "probe: the BLE init starts in %lld s, after the Wi-Fi init (TEST ONLY)",
+             static_cast<long long>(kProbeStartDelayUs / 1000000));
+    esp_timer_create_args_t args = {};
+    args.callback = probeInit;
+    args.name = "ble_probe_start";
+    esp_timer_handle_t timer = nullptr;
+    esp_timer_create(&args, &timer);
+    esp_timer_start_once(timer, kProbeStartDelayUs);
 }

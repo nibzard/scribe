@@ -47,7 +47,14 @@ CONFIG_ESP_HOSTED_ENABLED=y
 CONFIG_ESP_HOSTED_SDIO_HOST_INTERFACE=y
 CONFIG_ESP_HOSTED_SDIO_4_BIT_BUS=y
 CONFIG_ESP_HOSTED_SDIO_BUS_WIDTH=4
-CONFIG_ESP_HOSTED_SDIO_CLOCK_FREQ_KHZ=40000
+# 40 MHz gives CMD53 timeouts on the SDIO link when the Bluetooth scan sends the
+# advertising reports of the C6 to the P4. The transport then resets the P4.
+CONFIG_ESP_HOSTED_SDIO_CLOCK_FREQ_KHZ=20000
+# The streaming mode of the receive path gives CMD53 timeouts on a write when the Bluetooth
+# scan sends advertising reports at the same time. The packet mode reads one packet for
+# each interrupt of the slave.
+CONFIG_ESP_HOSTED_SDIO_OPTIMIZATION_RX_NONE=y
+CONFIG_ESP_HOSTED_SDIO_OPTIMIZATION_RX_STREAMING_MODE=n
 CONFIG_ESP_HOSTED_SDIO_PIN_CMD=13
 CONFIG_ESP_HOSTED_SDIO_PIN_CLK=12
 CONFIG_ESP_HOSTED_SDIO_PIN_D0=11
@@ -73,6 +80,10 @@ CONFIG_ESP_HOSTED_NIMBLE_HCI_VHCI=y
 # The pairing must survive a restart. Without this option the bonds are in the RAM only.
 CONFIG_BT_NIMBLE_NVS_PERSIST=y
 CONFIG_BT_NIMBLE_MAX_BONDS=1
+# The internal RAM of the P4 is nearly full when the Wi-Fi is up (about 22 KB free). The
+# Bluetooth controller is on the C6, thus the buffers of the host need no DMA memory and
+# can live in the PSRAM.
+CONFIG_BT_NIMBLE_MEM_ALLOC_MODE_EXTERNAL=y
 CONFIG_BT_NIMBLE_ROLE_PERIPHERAL=n
 CONFIG_BT_NIMBLE_ROLE_BROADCASTER=n
 
