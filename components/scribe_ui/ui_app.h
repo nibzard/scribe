@@ -16,6 +16,7 @@
 #include "../scribe_services/ai_assist.h"
 #include "../scribe_services/github_backup.h"
 #include "../scribe_services/wifi_manager.h"
+#include "../scribe_services/wifi_policy.h"
 #include "ui_screens/dialog_backup.h"
 #include "ui_screens/confirm_dialog.h"
 #include "../scribe_export/send_to_computer.h"
@@ -276,6 +277,9 @@ public:
     const std::string& getCurrentProjectName() const { return current_project_name_; }
     bool usesLvglPort() const { return lvgl_port_enabled_; }
     void updateAutoOrientation();
+    // Applies the policy of the WiFi: starts or stops the WiFi for a request, the schedule,
+    // or the end of the work. The periodic work of the UI task calls it.
+    void tickWiFiPolicy();
     void setRecoveredContent(const std::string& project_id, const std::string& content);
     void setSaving(bool saving) { saving_ = saving; }
     bool isSaving() const { return saving_; }
@@ -327,6 +331,12 @@ private:
     std::string current_project_path_;
     std::string current_project_name_;
     AppSettings settings_;
+    // Decides when the WiFi is on. The periodic work of the UI task asks it.
+    WiFiPolicy wifi_policy_;
+    // The WiFi manager is on since the last tick
+    bool wifi_policy_started_ = false;
+    // The start that runs came from the schedule, not from a request
+    bool wifi_policy_start_automatic_ = false;
     int current_orientation_ = -1;
     std::function<void(const std::string& id)> project_open_request_cb_;
     std::function<void(const std::string& id)> project_opened_cb_;

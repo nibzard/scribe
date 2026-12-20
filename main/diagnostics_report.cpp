@@ -159,7 +159,8 @@ std::string buildDiagnosticsReport(const AppSettings& settings) {
     appendLine(report, "Auto-sleep: %d", settings.auto_sleep);
     appendLine(report, "Orientation: %s", orientationLabel(settings.display_orientation));
     appendLine(report, "Backup enabled: %s", yesNo(settings.backup_enabled));
-    appendLine(report, "WiFi enabled: %s", yesNo(settings.wifi_enabled));
+    appendLine(report, "WiFi mode: %s",
+               settings.wifi_mode == WifiMode::Auto ? "auto" : "off");
 
     return report;
 }

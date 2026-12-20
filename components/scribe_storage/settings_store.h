@@ -8,6 +8,10 @@ inline constexpr int kAutosaveIntervalDefault = 1;
 inline constexpr int kAutosaveIntervalOptions[] = {1, 2, 3, 5, 10, 15, 30, 60};
 }  // namespace SettingsDefaults
 
+// The mode of the WiFi. Off: the device connects only for a request (Sync now, an AI command,
+// the WiFi settings). Auto: the device also connects by itself when a backup waits.
+enum class WifiMode : uint8_t { Off = 0, Auto = 1 };
+
 // Application settings persistence
 // Stores user preferences in /Scribe/settings.json per SPECS.md section 5
 
@@ -40,8 +44,8 @@ struct AppSettings {
     // 3=landscape inverted, 4=portrait inverted
     int display_orientation = 0;
 
-    // WiFi enabled
-    bool wifi_enabled = false;
+    // The mode of the WiFi
+    WifiMode wifi_mode = WifiMode::Off;
 
     // Screen brightness (0-100)
     int brightness = 50;

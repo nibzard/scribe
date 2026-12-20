@@ -322,7 +322,7 @@ Advanced has: Wi‑Fi, Storage, USB storage, Cloud backup, AI assistance, Diagno
 - `settings.advanced` → **Advanced**
 - `settings.storage` → **Storage**
 - `settings.usb_storage` → **USB storage**
-- `settings.wifi` → **Wi-Fi**
+- `settings.wifi` → **Wi-Fi** (the switch is the mode of section 3.13: On is Auto)
 - `settings.wifi_on` → **On**
 - `settings.wifi_off` → **Off**
 - `settings.backup` → **Cloud backup**
@@ -468,6 +468,12 @@ The recovery offers only a complete file (`autosave.new`). It never offers a fil
 - `power.unsaved_warning` → **The file is not saved. Repeat the command to continue without the save.**
 
 ### 3.13 Wi‑Fi
+**Modes.** The switch of the Wi-Fi screen is the mode of the Wi-Fi. The device keeps the mode in `settings.json` as `wifi_mode` (`off` or `auto`). A file with the old key `wifi_enabled` reads as Off (false) or Auto (true).
+- **Off**: the device makes no connection by itself. It connects only for a request: the Wi-Fi screen while it is open, "Sync now", an AI command, or the last sync before a power off.
+- **On (Auto)**: like Off, and the device also connects by itself when the cloud backup has work and is set up (token and target). Automatic starts are at most 30 minutes apart. An automatic attempt that fails makes the next one wait 30 minutes, 1 hour, 2 hours. After the fourth failure, the device makes no automatic attempt until the next boot. A success ends the wait.
+- A request holds the connection until it ends. A connection without work ends 20 seconds after the last work.
+- The Wi-Fi screen keeps the Wi-Fi on while it is open, in both modes, so that the user can scan.
+- A failed automatic attempt stops the Wi-Fi at once. The wait of the policy replaces the retry of the driver.
 - `wifi.status_disconnected` → **Not connected**
 - `wifi.status_connected` → **Connected to {ssid}**
 - `wifi.status_off` → **Wi-Fi is off**

@@ -670,7 +670,8 @@ esp_err_t UIApp::init() {
 
     wifi_screen_->setBackCallback([this]() { showAdvanced(); });
     wifi_screen_->setToggleCallback([this](bool enabled) {
-        settings_.wifi_enabled = enabled;
+        // The switch is the mode of the WiFi: on is Auto, off is Off.
+        settings_.wifi_mode = enabled ? WifiMode::Auto : WifiMode::Off;
         markSettingsDirty();
         applySettings();
         updateWiFiScreen();
@@ -965,11 +966,13 @@ void UIApp::handleStorageFormatUpdate(bool done, bool success, const std::string
 }
 
 void UIApp::showWiFi() {
+    current_screen_ = ScreenType::WiFi;
+    // The screen keeps the WiFi on while it is open, so that the user can scan.
+    tickWiFiPolicy();
     if (wifi_screen_) {
         updateWiFiScreen();
         wifi_screen_->show();
     }
-    current_screen_ = ScreenType::WiFi;
 }
 
 void UIApp::updateWiFiScreen() {
@@ -979,17 +982,56 @@ void UIApp::updateWiFiScreen() {
     WiFiManager& wifi = WiFiManager::getInstance();
     // The switch shows the state of the Wi-Fi. The Wi-Fi cannot start when the device has
     // no Wi-Fi module, or when the module does not answer.
-    const bool enabled = settings_.wifi_enabled && wifi.isEnabled();
-    const bool connected = enabled && wifi.isConnected();
+    // The switch is the mode of the WiFi: on is Auto. The connection shows the state of the
+    // WiFi manager, in both modes: a request or the schedule can have the WiFi on in Off.
+    const bool enabled = settings_.wifi_mode == WifiMode::Auto;
+    const bool connected = wifi.isConnected();
     std::string ssid = connected ? wifi.getSSID() : "";
     std::string connecting =
-        (!connected && enabled && wifi.isConnecting()) ? wifi.getConnectingSSID() : "";
+        (!connected && wifi.isEnabled() && wifi.isConnecting()) ? wifi.getConnectingSSID() : "";
     wifi_screen_->updateStatus(enabled, connected, ssid.c_str(), connecting.c_str());
+}
+
+void UIApp::tickWiFiPolicy() {
+    // The WiFi settings screen keeps the WiFi on while it is open, so that the user can scan.
+    if (current_screen_ == ScreenType::WiFi) {
+        wifi_policy_.hold(WiFiPolicy::Holder::Settings);
+    } else {
+        wifi_policy_.release(WiFiPolicy::Holder::Settings);
+    }
+    GitHubBackup& backup = GitHubBackup::getInstance();
+    wifi_policy_.setBackupUsable(backup.isEnabled() && backup.isConfigured());
+
+    WiFiManager& wifi = WiFiManager::getInstance();
+    const int64_t now_ms = esp_timer_get_time() / 1000;
+    const bool pending = backup.isPending();
+    const bool enabled = wifi.isEnabled();
+    if (enabled && !wifi_policy_started_) {
+        wifi_policy_.onStart(now_ms, wifi_policy_start_automatic_);
+        wifi_policy_started_ = true;
+    } else if (!enabled && wifi_policy_started_) {
+        wifi_policy_.onStopped();
+        wifi_policy_started_ = false;
+    }
+    if (!enabled && wifi_policy_.wantConnection(now_ms, pending)) {
+        // A start without a request came from the schedule.
+        wifi_policy_start_automatic_ = !wifi_policy_.hasHolder();
+        wifi.setEnabled(true);
+    } else if (enabled && wifi_policy_.wantStop(now_ms, pending)) {
+        wifi.setEnabled(false);
+    }
 }
 
 void UIApp::handleWiFiStatus(bool connected, const std::string& ssid) {
     // A failed attempt comes with the name of its network.
     const bool attempt_failed = !connected && !ssid.empty();
+    // The policy of the WiFi follows the connection.
+    const int64_t now_ms = esp_timer_get_time() / 1000;
+    if (connected) {
+        wifi_policy_.onConnected(now_ms);
+    } else if (attempt_failed) {
+        wifi_policy_.onAttemptFailed(now_ms);
+    }
     if (connected || attempt_failed) {
         wifi_connect_request_us_ = 0;
     }
@@ -2798,13 +2840,9 @@ void UIApp::applySettings() {
     }
     MIPIDSI::setBacklight(settings_.brightness);
     setKeyboardLayout(intToLayout(settings_.keyboard_layout));
-    WiFiManager& wifi = WiFiManager::getInstance();
-    wifi.setEnabled(settings_.wifi_enabled);
-    if (settings_.wifi_enabled && !wifi.isEnabled() && current_screen_ == ScreenType::WiFi) {
-        // The Wi-Fi did not start. The setting stays as it is: the device tries again at the
-        // next start.
-        showToast(Strings::getInstance().get("wifi.unavailable"));
-    }
+    // The policy of the WiFi decides when the WiFi is on. The next tick acts on the mode.
+    wifi_policy_.setMode(settings_.wifi_mode == WifiMode::Auto ? WiFiPolicy::Mode::Auto
+                                                                : WiFiPolicy::Mode::Off);
 
     // The target and the switch of the cloud backup come from the settings.
     applyBackupSettings();
