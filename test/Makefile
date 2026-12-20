@@ -24,10 +24,10 @@ EDITOR_CORE_SRCS = $(EDITOR_SRCS) $(EDITOR_DIR)/editor_core.cpp $(EDITOR_DIR)/se
 
 INPUT_SRCS = $(INPUT_DIR)/key_event.cpp $(INPUT_DIR)/keymap.cpp \
               $(INPUT_DIR)/key_report_tracker.cpp $(INPUT_DIR)/key_repeater.cpp \
-              $(INPUT_DIR)/keybinding.cpp
+              $(INPUT_DIR)/key_pipeline.cpp $(INPUT_DIR)/keybinding.cpp
 
 TESTS = test_piece_table test_undo_stack test_editor_core test_line_layout \
-        test_keymap test_key_report_tracker test_keybinding test_fonts
+        test_keymap test_key_report_tracker test_key_pipeline test_keybinding test_fonts
 
 .PHONY: all run clean $(TESTS)
 
@@ -50,6 +50,9 @@ test_keymap: test_keymap.cpp $(INPUT_SRCS)
 
 test_key_report_tracker: test_key_report_tracker.cpp $(INPUT_DIR)/key_report_tracker.cpp \
                           $(INPUT_DIR)/key_repeater.cpp
+	$(CXX) $(CXXFLAGS) -o $@ $^ $(UNITY_SRC)
+
+test_key_pipeline: test_key_pipeline.cpp $(INPUT_SRCS)
 	$(CXX) $(CXXFLAGS) -o $@ $^ $(UNITY_SRC)
 
 test_keybinding: test_keybinding.cpp $(INPUT_DIR)/keybinding.cpp $(INPUT_DIR)/key_event.cpp

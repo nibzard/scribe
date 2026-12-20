@@ -13,4 +13,9 @@ idf_component_register(SRCS "app_main.cpp" "diagnostics_report.cpp"
         scribe_secrets
         scribe_utils
         scribe_hw
+    PRIV_REQUIRES bt nvs_flash
 )
+
+if(CONFIG_SCRIBE_BLE_PROBE)
+    target_sources(${COMPONENT_LIB} PRIVATE "ble_probe.cpp")
+endif()

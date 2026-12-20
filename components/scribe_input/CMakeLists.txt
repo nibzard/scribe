@@ -3,6 +3,7 @@ idf_component_register(SRCS
     "keymap.cpp"
     "key_report_tracker.cpp"
     "key_repeater.cpp"
+    "key_pipeline.cpp"
     "keyboard_host.cpp"
     "keyboard_host_control.cpp"
     "keybinding.cpp"

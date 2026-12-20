@@ -15,6 +15,7 @@
 #include "app_event.h"
 #include "app_build_info.h"
 #include "diagnostics_report.h"
+#include "ble_probe.h"  // TEST ONLY: BLE keyboard spike, docs/plans/ble-keyboard.md Phase 0
 
 #include "storage_manager.h"
 #include "project_library.h"
@@ -1379,6 +1380,10 @@ extern "C" void app_main(void)
         ret = nvs_flash_init();
     }
     ESP_ERROR_CHECK(ret);
+
+#if CONFIG_SCRIBE_BLE_PROBE
+    ble_probe_start();
+#endif
 
     // Initialize the queues
     g_event_queue = xQueueCreate(32, sizeof(Event));
