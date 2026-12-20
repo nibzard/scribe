@@ -1,6 +1,6 @@
 # Spec — Bluetooth keyboard (BLE HID over GATT)
 
-**Status:** Draft for review
+**Status:** Approved 2026-12-20. Section 8 has the decisions.
 **Date:** 2026-12-20
 **Branch:** `feat/ble-keyboard`
 **Implementation plan:** `docs/plans/ble-keyboard.md`
@@ -46,7 +46,8 @@ The feature is off by default. The device remembers one keyboard.
 - BLE mice, media keys, and consumer control keys. `KeyEvent` has no such key.
 - A keyboard that supports the report protocol only (section 4.4 explains the boot protocol).
 - Entry of a passkey on the device.
-- More than one paired keyboard.
+- More than one paired keyboard at a time. "Pair new keyboard" replaces the paired
+  keyboard (section 2.2).
 - A keyboard with a private address that changes (RPA, resolvable private address).
 - A Bluetooth keyboard that wakes the device.
 - The LED state of the keyboard (Caps Lock) sent from the device.
@@ -87,7 +88,10 @@ screen does this in `screen_settings.cpp:465-478`; the Wi-Fi screen does not).
 6. When the device finds no keyboard, the list shows "No keyboard found". The user can
    start a new search.
 
-When the user pairs a second keyboard, the device forgets the first keyboard.
+**Change the keyboard.** "Pair new keyboard" is available when a keyboard is paired. The
+device disconnects the paired keyboard, then scans (steps 3 to 5). When the new pairing is
+complete, the device forgets the old keyboard. The user does not select "Forget keyboard"
+first. "Forget keyboard" is for the case where the user wants no keyboard.
 
 ### 2.3 Status line
 | State of the keyboard | Text |
@@ -304,12 +308,12 @@ request a larger MTU.
 | Off | The setting goes on | Starting |
 | Starting | The host is in sync, and no keyboard is paired | Idle |
 | Starting | The host is in sync, and a keyboard is paired | Searching |
-| Idle, Searching | The user selects "Pair new keyboard" | Pairing |
-| Pairing | 30 seconds with no selection | The state before the pairing |
+| Idle, Searching, Ready | The user selects "Pair new keyboard". The device ends the connection of the paired keyboard. | Pairing |
+| Pairing | 30 seconds with no selection | Idle when no keyboard is paired, else Searching |
 | Pairing | The user selects a keyboard | Connecting |
 | Searching | The scan finds the paired keyboard | Connecting |
 | Connecting | The link is up, the encryption is on, and the subscription is done | Ready |
-| Connecting | An error or a timeout of 30 seconds | The state before the connection, with an error for the UI |
+| Connecting | An error or a timeout of 30 seconds | Idle when no keyboard is paired, else Searching. The UI gets the error. |
 | Ready | The link is lost | A wait of 1 second, then Searching |
 | Any | The setting goes off, or the device sleeps | Off |
 
@@ -456,27 +460,29 @@ branch of `test/CMakeLists.txt` (`add_scribe_test`).
 
 ---
 
-## 8. Open questions and decisions
+## 8. Decisions and open questions
 
-Decisions for the review:
-1. **Host stack.** NimBLE with a GATT client in the project (this spec), or Bluedroid with
-   the managed component `espressif/esp_hid`. Appendix A compares the two.
-2. **One keyboard or several.** This spec: one keyboard. The store of NimBLE has 3 bonds by
-   default; a list of keyboards needs a screen with a list and a rule for the reconnect.
-3. **The stop before the sleep.** This spec stops the stack. The alternative keeps the link
-   and repairs the transport after the wake. The stop is the safe path.
-4. **R1.** When the C6 of the stock device has no BLE controller, the feature needs a C6
-   firmware with the controller. That is a decision about the product: a user must update
-   the C6, or the device updates it.
+### Decisions (2026-12-20)
+1. **Host stack: NimBLE** with a GATT client in the project. Appendix A has the comparison.
+2. **One paired keyboard at a time.** The user changes the keyboard with "Pair new
+   keyboard" (section 2.2). The device forgets the old keyboard when the new pairing is
+   complete. A list of paired keyboards is not in this version.
+3. **The firmware stops the stack before the sleep** (section 4.8).
+4. **The firmware of the C6.** Phase 0 of the plan reads the features of the stock C6
+   firmware. When it has no BLE controller, the development units get a slave firmware
+   with the controller over serial (risk R1). An update of the C6 from the device is a
+   separate spec. It starts when Phase 0 shows that the stock firmware needs it.
 
-Open questions:
-- The text `power.sleeping` says "Press any key to wake". Today the power button and the
-  touch screen wake the device (`power_manager.cpp:35-53`). Draftling reports that the
-  touch interrupt on GPIO 23 is not a wake source on the ESP32-P4. That is a question for
-  the power plan, not for this spec.
-- The Wi-Fi branch changes the wake model of the UI task (`UI_TICK`, `UI_CALL`). The queue
-  of the Bluetooth events needs a wake of the UI task after that change, or the UI reacts
-  250 ms late. Phase 5 handles it.
+### Open questions
+- **The text `power.sleeping` says "Press any key to wake".** Today the power button and
+  the touch screen wake the device (`power_manager.cpp:35-53`). Draftling reports that the
+  touch interrupt on GPIO 23 is not a wake source on the ESP32-P4. The Bluetooth keyboard
+  does not change this. The power plan owns the question. Phase 6 adds a line to `TODO.md`.
+- **The wake model of the UI task.** The Wi-Fi branch changes it (`UI_TICK`, `UI_CALL`).
+  The queue of the Bluetooth events needs a wake of the UI task after that change, or the
+  UI reacts 250 ms late. Phase 5 does the change when the branch merges.
+- **A private address (RPA).** Phase 0 compares the address of each keyboard before and
+  after a restart. A keyboard with a changing address is a later version (risk R7).
 
 ---
 

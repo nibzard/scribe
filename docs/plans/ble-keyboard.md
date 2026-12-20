@@ -28,8 +28,8 @@ Phase 1  KeyPipeline (refactor)  -----+
 Phase 2  Component + HOGP helpers ----+  (after Phase 0 says go)
 ```
 
-Phase 0 decides. When the C6 firmware has no BLE controller (spec risk R1), stop after
-Phase 0 and bring the decision to Niko (spec section 8, decision 4). Phase 1 is correct
+Phase 0 decides. When the C6 firmware has no BLE controller (spec risk R1), flash the
+development unit over serial (spec section 8, decision 4) and continue. Phase 1 is correct
 without Bluetooth and can merge on its own.
 
 ---
@@ -65,8 +65,9 @@ SDIO errors, if any.
      ESP-Hosted 1.4.x for the ESP32-C6 (`managed_components/espressif__esp_hosted/slave/`
      with its `sdkconfig.defaults.esp32c6`, which has `CONFIG_BT_ENABLED=y` and
      `CONFIG_BT_CONTROLLER_ONLY=y`). Flash it over serial: hold GPIO 9 low during the
-     reset (the C6 has no boot button). Then repeat step 3. **Stop and report to Niko**
-     before this step: the product needs a decision when each device needs the update.
+     reset (the C6 has no boot button). Then repeat step 3. This is decision 4 of the
+     spec: flash the development unit and continue. Write in the report of the pull
+     request that each stock unit needs this update.
 4. Put the K380 in pairing mode. Run the probe. Confirm: the keyboard is in the log, the
    flag is true, the address type is public or random. Power the keyboard off and on. Run
    the probe again. The address is the same (else R7).
@@ -261,9 +262,11 @@ at the end, or with Phase 3.
    - `DISC`: when the state is `Pairing`, add the keyboard to the list when
      `advertisementIsKeyboard` is true, and post the list. When the state is `Searching`
      and the address is the bonded address, `ble_gap_connect`.
-6. `startPairing()`: the worker cancels a scan that runs, sets `Pairing`, and calls
-   `ble_gap_disc(own_addr_type, 30000, ...)`. The scan is active. `DISC_COMPLETE` after
-   30 s sets the old state and posts an empty list.
+6. `startPairing()`: the worker ends the connection of the paired keyboard when there is
+   one (spec section 2.2, "Change the keyboard"), cancels a scan that runs, sets
+   `Pairing`, and calls `ble_gap_disc(own_addr_type, 30000, ...)`. The scan is active.
+   `DISC_COMPLETE` after 30 s sets `Idle` when no keyboard is paired, else `Searching`,
+   and posts an empty list.
 7. The GATT chain, each step in the callback of the step before:
    `ble_gattc_disc_svc_by_uuid(0x1812)` → `ble_gattc_disc_all_chrs(start, end)` → write
    0 to `0x2A4E` when present → write 1 to `0x2A4C` when present →
@@ -325,6 +328,8 @@ at the end, or with Phase 3.
    - "Forget keyboard" opens a `ConfirmDialog` on a layer of `UiDialog::createOverlay`.
      The text is `bluetooth.forget_confirm` with the name. Cancel has the focus.
    - No field for a password. The pairing is "Just Works".
+   - The button "Pair new keyboard" is active in `Idle`, `Searching`, and `Ready`. It is
+     not active in `Off`, `Pairing`, and `Connecting`.
    - Callbacks: `BackCallback`, `ToggleCallback(bool)`, `PairCallback()`,
      `ForgetCallback()`, `SelectCallback(int index)`.
 4. `UIApp`, with the anchors of the Wi-Fi screen:
@@ -428,7 +433,8 @@ at the end, or with Phase 3.
    - `LESSONS_LEARNED.md`: the UART transport trap, `BT_NIMBLE_NVS_PERSIST`, the boot
      protocol UUID `0x2A22`, `ble_sm_inject_io` for "Just Works", the SDIO clock, and the
      log line of the C6 features.
-   - `ISSUES.md`, `TODO.md`: one line for the follow-ups of this plan.
+   - `ISSUES.md`, `TODO.md`: one line for the follow-ups of this plan, and one line for
+     the copy of `power.sleeping` (spec section 8; the power plan owns it).
 6. Full clean build for the device and for Wokwi. `make -C test run`. `ctest`. Review of
    the diff with the `code-review` command. Pull request with the body of
    `.codex/skills/feature-workflow/SKILL.md`.
