@@ -39,6 +39,7 @@ struct Card {
     std::vector<Call> journal;
     std::unordered_map<FILE*, std::string> file_paths;
     std::unordered_map<int, std::string> fd_paths;
+    size_t available_bytes = scribe::kUnknownMemory;
 };
 
 Card& card() {
@@ -274,8 +275,14 @@ int hookMkdir(const char* path, mode_t mode) {
     return ret;
 }
 
+// The largest block of memory that one allocation can take. A test sets it.
+size_t hookAvailableBytes() {
+    return card().available_bytes;
+}
+
 void installHooks() {
     scribe::FileIo& io = scribe::fileIo();
+    io.available_bytes = hookAvailableBytes;
     io.open = hookOpen;
     io.close = hookClose;
     io.read = hookRead;
@@ -363,6 +370,10 @@ void unmountCard() {
 
 void mountCard() {
     StorageManager::getInstance().mountCard();
+}
+
+void setAvailableMemory(size_t bytes) {
+    card().available_bytes = bytes;
 }
 
 std::string cardPath(const std::string& relative) {

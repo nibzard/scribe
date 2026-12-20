@@ -292,17 +292,23 @@ void EditorCore::editText(size_t pos, size_t removed_len, const std::string& ins
     revision_++;
 }
 
-void EditorCore::insert(const std::string& text) {
+bool EditorCore::insert(const std::string& text) {
     if (text.empty()) {
         if (hasSelection()) {
             deleteSelection();
         }
-        return;
+        return true;
     }
 
     const bool replaces = hasSelection();
     const size_t pos = replaces ? selection_.min() : cursor_.pos;
     const size_t removed_len = replaces ? selection_.length() : 0;
+    if (getLength() - removed_len + text.length() > kMaxDocumentBytes) {
+        // The document is at the size limit of the device. The edit does not go in: a larger
+        // document could not be read back from the card.
+        edit_refused_ = true;
+        return false;
+    }
     const std::string replaced = replaces ? text_cache_.substr(pos, removed_len) : std::string();
 
     editText(pos, removed_len, text);
@@ -320,6 +326,7 @@ void EditorCore::insert(const std::string& text) {
     cursor_.pos = pos + text.length();
     selection_.start = selection_.end = cursor_.pos;
     updateCursorLineCol();
+    return true;
 }
 
 void EditorCore::deleteSelection() {

@@ -74,7 +74,10 @@ public:
     bool hasSelection() const { return selection_.isActive(); }
 
     // Edit operations. Each operation is one undo step.
-    void insert(const std::string& text);  // Replaces the selection when there is one
+    // Replaces the selection when there is one. The function returns false and changes
+    // nothing when the document would grow past `kMaxDocumentBytes`: the device must not
+    // make a document that it cannot open again. `consumeEditRefused` tells the UI.
+    bool insert(const std::string& text);
     void deleteSelection();
     void deleteChar(int direction);   // -1 backspace, 1 delete. Removes one character.
     void deleteWord(int direction);   // -1 ctrl+backspace, 1 ctrl+delete
@@ -94,6 +97,13 @@ public:
         const bool lost = undo_history_lost_;
         undo_history_lost_ = false;
         return lost;
+    }
+    // True one time after an edit that the device refused because the document is at its
+    // size limit. The function clears the flag.
+    bool consumeEditRefused() {
+        const bool refused = edit_refused_;
+        edit_refused_ = false;
+        return refused;
     }
 
     // Find
@@ -125,6 +135,8 @@ private:
     UndoStack undo_stack_;
     // Set when `undo_stack_.push` refuses a command. See `consumeUndoHistoryLost`.
     bool undo_history_lost_ = false;
+    // Set when `insert` refuses an edit. See `consumeEditRefused`.
+    bool edit_refused_ = false;
     Cursor cursor_;
     Selection selection_;
     EditorMode mode_;

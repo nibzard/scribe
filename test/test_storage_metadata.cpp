@@ -273,6 +273,91 @@ void test_settings_ignores_a_temporary_file_of_a_crash() {
     TEST_ASSERT_EQUAL_STRING("ink", loaded_again.theme_id.c_str());
 }
 
+// The power fails at each step of a write of settings.json. After the restart, the load
+// gives the previous settings or the newer ones, and never the defaults while a file of the
+// user is on the card.
+static esp_err_t saveWithCut(SettingsStore& store, const AppSettings& settings) {
+    try {
+        return store.save(settings);
+    } catch (const PowerCut&) {
+        return 0x7EEE;
+    }
+}
+
+void test_power_cut_inside_a_settings_write() {
+    SettingsStore& store = SettingsStore::getInstance();
+    AppSettings other;
+    other.theme_id = "ink";
+
+    // Before the old file moves away: the old file is the file, the complete temporary
+    // file of the newer write is not committed.
+    TEST_ASSERT_EQUAL(ESP_OK, store.save(customSettings()));
+    powerCut(Op::Rename, kSettings, 1);
+    TEST_ASSERT_EQUAL(0x7EEE, saveWithCut(store, other));
+    AppSettings loaded;
+    TEST_ASSERT_EQUAL(ESP_OK, store.load(loaded));
+    TEST_ASSERT_TRUE(loaded == customSettings());
+    // The complete temporary file of the newer write stays next to the file: the device
+    // does not delete a text that it did not commit. The next write overwrites it.
+    TEST_ASSERT_TRUE(fileExists(kSettings + ".tmp"));
+    TEST_ASSERT_EQUAL(ESP_OK, store.save(customSettings()));
+    TEST_ASSERT_FALSE(fileExists(kSettings + ".tmp"));
+
+    // After the old file moved away, before the new file moves in: the complete temporary
+    // file is the newest text.
+    removeFile(kSettings);
+    TEST_ASSERT_EQUAL(ESP_OK, store.save(customSettings()));
+    powerCut(Op::Rename, kSettings, 2);
+    TEST_ASSERT_EQUAL(0x7EEE, saveWithCut(store, other));
+    TEST_ASSERT_FALSE(fileExists(kSettings));
+    TEST_ASSERT_TRUE(fileExists(kSettings + ".old"));
+    TEST_ASSERT_EQUAL(ESP_OK, store.load(loaded));
+    TEST_ASSERT_EQUAL_STRING("ink", loaded.theme_id.c_str());
+    TEST_ASSERT_FALSE(fileExists(kSettings + ".old"));
+
+    // After the new file is in place, before the old file goes away: the new file is the
+    // file. The old file stays until the next write: a read deletes no text.
+    TEST_ASSERT_EQUAL(ESP_OK, store.save(customSettings()));
+    powerCut(Op::Unlink, kSettings + ".old", 2);
+    TEST_ASSERT_EQUAL(0x7EEE, saveWithCut(store, other));
+    TEST_ASSERT_TRUE(fileExists(kSettings + ".old"));
+    TEST_ASSERT_EQUAL(ESP_OK, store.load(loaded));
+    TEST_ASSERT_EQUAL_STRING("ink", loaded.theme_id.c_str());
+    TEST_ASSERT_TRUE(fileExists(kSettings + ".old"));
+    TEST_ASSERT_EQUAL(ESP_OK, store.save(other));
+    TEST_ASSERT_EQUAL(1, rootFiles().size());
+}
+
+// The same steps for library.json: after the restart, the list is the list of a file that
+// the device wrote completely.
+void test_power_cut_inside_a_library_write() {
+    ProjectLibrary& library = ProjectLibrary::getInstance();
+    TEST_ASSERT_EQUAL(ESP_OK, library.load());
+    std::string id;
+    TEST_ASSERT_EQUAL(ESP_OK, library.createProject("Notes", id));
+
+    // After the old file moved away, before the new file moves in
+    powerCut(Op::Rename, kLibrary, 2);
+    bool cut = false;
+    try {
+        library.updateProjectWordCount(id, 9);
+        library.flush();
+    } catch (const PowerCut&) {
+        cut = true;
+    }
+    TEST_ASSERT_TRUE(cut);
+    TEST_ASSERT_FALSE(fileExists(kLibrary));
+    library.reset();
+    TEST_ASSERT_EQUAL(ESP_OK, library.load());
+    TEST_ASSERT_EQUAL(1, projectIds().size());
+    ProjectInfo info;
+    TEST_ASSERT_TRUE(library.getProjectById(id, info));
+    // The complete temporary file of the stopped write became the file: it has the new count
+    TEST_ASSERT_EQUAL(9, info.total_words);
+    TEST_ASSERT_FALSE(fileExists(kLibrary + ".old"));
+    TEST_ASSERT_FALSE(fileExists(kLibrary + ".tmp"));
+}
+
 // A file over the limit of its reader stays on the card. The reader reports
 // ESP_ERR_INVALID_SIZE, uses the defaults, and writes nothing.
 void test_a_file_over_the_limit_stays_on_the_card() {
@@ -534,6 +619,41 @@ void test_library_comes_back_from_the_old_file() {
     TEST_ASSERT_FALSE(fileExists(kLibrary + ".tmp"));
 }
 
+// A write of project.json stopped after the old file moved away. The next write of the save
+// state brings the previous file back first, then writes the time into it.
+void test_project_json_comes_back_from_the_old_file() {
+    ProjectLibrary& library = ProjectLibrary::getInstance();
+    TEST_ASSERT_EQUAL(ESP_OK, library.load());
+    std::string id;
+    TEST_ASSERT_EQUAL(ESP_OK, library.createProject("Notes", id));
+    const std::string project_json = "Projects/" + id + "/project.json";
+    const std::string previous = readFile(project_json);
+    removeFile(project_json);
+    writeFile(project_json + ".old", previous);
+    writeFile(project_json + ".tmp", "{\"version\": 1, \"name\": \"Not");
+
+    TEST_ASSERT_EQUAL(ESP_OK, library.updateProjectSavedState(id, 7, "2026-12-20T12:00:00Z"));
+    TEST_ASSERT_TRUE(squeezed(project_json).find("\"last_saved_utc\":\"2026-12-20T12:00:00Z\"") != std::string::npos);
+    TEST_ASSERT_TRUE(squeezed(project_json).find("\"name\":\"Notes\"") != std::string::npos);
+    TEST_ASSERT_FALSE(fileExists(project_json + ".old"));
+    TEST_ASSERT_FALSE(fileExists(project_json + ".tmp"));
+}
+
+// The complete temporary file of a stopped write of project.json is the newest file: a scan
+// of the card reads the name from it.
+void test_a_scan_reads_project_json_from_the_complete_temporary_file() {
+    writeFile("Projects/p_a/project.json.old", "{\"version\": 1, \"id\": \"p_a\", \"name\": \"Old name\"}");
+    writeFile("Projects/p_a/project.json.tmp", "{\"version\": 1, \"id\": \"p_a\", \"name\": \"New name\"}");
+    ProjectLibrary& library = ProjectLibrary::getInstance();
+    TEST_ASSERT_EQUAL(ESP_OK, library.load());  // no library.json: the list comes from the card
+    ProjectInfo info;
+    TEST_ASSERT_TRUE(library.getProjectById("p_a", info));
+    TEST_ASSERT_EQUAL_STRING("New name", info.name.c_str());
+    // The temporary file became the file, and the old file went away
+    TEST_ASSERT_TRUE(readFile("Projects/p_a/project.json").find("New name") != std::string::npos);
+    TEST_ASSERT_FALSE(fileExists("Projects/p_a/project.json.old"));
+}
+
 // The paths in library.json of older versions: absolute, relative, with and without the
 // trailing slash. The load makes one form of them.
 void test_library_load_normalizes_the_paths() {
@@ -554,6 +674,11 @@ void test_library_load_normalizes_the_paths() {
     TEST_ASSERT_EQUAL_STRING("Projects/p_c/", info.path.c_str());
     TEST_ASSERT_TRUE(library.getProjectById("p_d", info));
     TEST_ASSERT_EQUAL_STRING("Projects/p_d/", info.path.c_str());
+    // The legacy forms name the folder of their id: no conflict
+    TEST_ASSERT_FALSE(info.path_conflict);
+    TEST_ASSERT_TRUE(library.getProjectById("p_a", info) && !info.path_conflict);
+    TEST_ASSERT_TRUE(library.getProjectById("p_b", info) && !info.path_conflict);
+    TEST_ASSERT_TRUE(library.getProjectById("p_c", info) && !info.path_conflict);
     TEST_ASSERT_EQUAL_STRING("p_c", library.getLastOpenedProjectId().c_str());
 }
 
@@ -562,39 +687,69 @@ void test_library_load_normalizes_the_paths() {
 // ============================================================================
 
 // A library entry points project A at the folder of project B (a file that a computer or an
-// older firmware changed). The device reads and writes the folder of the id: B does not
-// change, and A does not get a copy of the text of B.
-void test_a_wrong_path_in_the_library_cannot_redirect_the_folder() {
+// older firmware changed). The entry is a conflict: the device reads and writes nothing for
+// A, even when the folder of A is on the card. B does not change. The entry stays in the
+// library file for a repair on a computer.
+void test_a_conflicting_path_is_rejected_before_writes() {
     writeFile(kLibrary,
               "{\"version\": 1, \"projects\": ["
               "{\"id\": \"p_a\", \"name\": \"A\", \"path\": \"Projects/p_b/\"},"
               "{\"id\": \"p_b\", \"name\": \"B\", \"path\": \"Projects/p_b/\"}]}");
+    writeFile("Projects/p_a/project.json", "{\"name\": \"A\"}");
+    writeFile("Projects/p_a/manuscript.md", "text of A\n");
     writeFile("Projects/p_b/project.json", "{\"name\": \"B\"}");
     writeFile("Projects/p_b/manuscript.md", "text of B\n");
 
     ProjectLibrary& library = ProjectLibrary::getInstance();
     TEST_ASSERT_EQUAL(ESP_OK, library.load());
+    TEST_ASSERT_TRUE(logged('W', "its folder is Projects/p_b/"));
 
-    // The entry of A points at the folder of B, and that folder is there. The device looks
-    // at the folder of the id: A is not on the card.
+    // A is in the list (the UI can show it), but it has no usable folder
     ProjectInfo info_a;
     TEST_ASSERT_TRUE(library.getProjectById("p_a", info_a));
+    TEST_ASSERT_TRUE(info_a.path_conflict);
+    TEST_ASSERT_FALSE(hasUsableFolder(info_a));
     TEST_ASSERT_FALSE(library.projectFolderExists(info_a));
 
-    // The save state of A goes to the folder of A, when A is there
-    writeFile("Projects/p_a/project.json", "{\"name\": \"A\"}");
-    writeFile("Projects/p_a/manuscript.md", "text of A\n");
-    TEST_ASSERT_TRUE(library.projectFolderExists(info_a));
-    TEST_ASSERT_EQUAL(ESP_OK, library.updateProjectSavedState("p_a", 3, "2026-12-20T10:00:00Z"));
-    TEST_ASSERT_TRUE(squeezed("Projects/p_a/project.json").find("\"last_saved_utc\":\"2026-12-20T10:00:00Z\"") != std::string::npos);
-    TEST_ASSERT_FALSE(squeezed("Projects/p_b/project.json").find("last_saved_utc") != std::string::npos);
+    // Nothing is written for A: not the save state, not the archive
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_STATE, library.updateProjectSavedState("p_a", 3, "2026-12-20T10:00:00Z"));
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_STATE, library.archiveProject("p_a"));
+    TEST_ASSERT_FALSE(squeezed("Projects/p_a/project.json").find("last_saved_utc") != std::string::npos);
+    TEST_ASSERT_TRUE(fileExists("Projects/p_a/project.json"));
+    TEST_ASSERT_FALSE(fileExists("Archive/p_a/project.json"));
 
-    // The archive of A moves the folder of A
-    TEST_ASSERT_EQUAL(ESP_OK, library.archiveProject("p_a"));
-    TEST_ASSERT_FALSE(fileExists("Projects/p_a/project.json"));
-    TEST_ASSERT_TRUE(fileExists("Archive/p_a/project.json"));
-    TEST_ASSERT_TRUE(fileExists("Projects/p_b/project.json"));
+    // B is fine, and B does not change
+    ProjectInfo info_b;
+    TEST_ASSERT_TRUE(library.getProjectById("p_b", info_b));
+    TEST_ASSERT_FALSE(info_b.path_conflict);
+    TEST_ASSERT_TRUE(library.projectFolderExists(info_b));
     TEST_ASSERT_EQUAL_STRING("text of B\n", readFile("Projects/p_b/manuscript.md").c_str());
+
+    // The entry of A stays in the file with its path
+    TEST_ASSERT_EQUAL(ESP_OK, library.flush());
+    TEST_ASSERT_TRUE(squeezed(kLibrary).find("\"id\":\"p_a\",\"name\":\"A\",\"path\":\"Projects/p_b/\"") != std::string::npos);
+    // A scan of the card (after the loss of the file) lists A again with the folder of its id
+    removeFile(kLibrary);
+    library.reset();
+    TEST_ASSERT_EQUAL(ESP_OK, library.load());
+    TEST_ASSERT_TRUE(library.getProjectById("p_a", info_a));
+    TEST_ASSERT_FALSE(info_a.path_conflict);
+}
+
+// A wrong path that an update brings goes through the same check.
+void test_an_update_with_a_conflicting_path_is_marked() {
+    ProjectLibrary& library = ProjectLibrary::getInstance();
+    TEST_ASSERT_EQUAL(ESP_OK, library.load());
+    std::string id;
+    TEST_ASSERT_EQUAL(ESP_OK, library.createProject("Notes", id));
+    ProjectInfo info;
+    TEST_ASSERT_TRUE(library.getProjectById(id, info));
+    info.path = "Projects/somewhere_else/";
+    TEST_ASSERT_EQUAL(ESP_OK, library.updateProject(info));
+    TEST_ASSERT_TRUE(library.getProjectById(id, info));
+    TEST_ASSERT_TRUE(info.path_conflict);
+    TEST_ASSERT_FALSE(library.projectFolderExists(info));
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_STATE, library.archiveProject(id));
 }
 
 // An id is a part of a path. An id with other characters opens no folder, whatever the
@@ -711,6 +866,8 @@ int main() {
     RUN_TEST(test_settings_load_of_a_damaged_file_uses_the_previous_file);
     RUN_TEST(test_settings_ignores_a_temporary_file_of_a_crash);
     RUN_TEST(test_a_file_over_the_limit_stays_on_the_card);
+    RUN_TEST(test_power_cut_inside_a_settings_write);
+    RUN_TEST(test_power_cut_inside_a_library_write);
     RUN_TEST(test_session_state_save_load_and_clear);
     RUN_TEST(test_session_state_load_of_a_missing_file_leaves_the_state);
     RUN_TEST(test_session_state_save_keeps_the_file_when_the_write_fails);
@@ -725,8 +882,11 @@ int main() {
     RUN_TEST(test_archive_project_fails_when_the_folder_cannot_move);
     RUN_TEST(test_library_load_of_a_damaged_file_lists_the_projects_on_the_card);
     RUN_TEST(test_library_comes_back_from_the_old_file);
+    RUN_TEST(test_project_json_comes_back_from_the_old_file);
+    RUN_TEST(test_a_scan_reads_project_json_from_the_complete_temporary_file);
     RUN_TEST(test_library_load_normalizes_the_paths);
-    RUN_TEST(test_a_wrong_path_in_the_library_cannot_redirect_the_folder);
+    RUN_TEST(test_a_conflicting_path_is_rejected_before_writes);
+    RUN_TEST(test_an_update_with_a_conflicting_path_is_marked);
     RUN_TEST(test_an_id_with_other_characters_opens_no_folder);
     RUN_TEST(test_a_scan_skips_folders_that_are_not_projects);
     RUN_TEST(test_duplicate_ids_keep_the_first_entry);

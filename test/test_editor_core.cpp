@@ -893,6 +893,33 @@ void test_undo_limits_hold_after_undo_and_redo(void) {
     TEST_ASSERT_EQUAL(12001 - 1 - 2 * (undo_count - 1), editor.getLength());
 }
 
+// An edit that would make the document larger than the limit of the device does not go in.
+// The device must not make a document that it cannot read back from the card. The user
+// hears it one time. A deletion makes room, and the next edit goes in.
+void test_an_edit_past_the_document_limit_is_refused(void) {
+    EditorCore editor;
+    const size_t three_mb = 3 * 1024 * 1024;
+    editor.load(std::string(three_mb, 'a'));
+    TEST_ASSERT_TRUE(editor.insert(std::string(kMaxDocumentBytes - three_mb, 'b')));
+    TEST_ASSERT_EQUAL(kMaxDocumentBytes, editor.getLength());
+    TEST_ASSERT_FALSE(editor.consumeEditRefused());
+
+    TEST_ASSERT_FALSE(editor.insert("x"));
+    TEST_ASSERT_EQUAL(kMaxDocumentBytes, editor.getLength());
+    TEST_ASSERT_TRUE(editor.consumeEditRefused());
+    TEST_ASSERT_FALSE(editor.consumeEditRefused());  // one time
+    // The undo history is intact: the refused edit is not a command
+    editor.undo();
+    TEST_ASSERT_EQUAL(three_mb, editor.getLength());
+
+    // A deletion makes room
+    editor.moveCursorDocumentEnd();
+    editor.deleteChar(-1);
+    TEST_ASSERT_TRUE(editor.insert("x"));
+    TEST_ASSERT_EQUAL(three_mb, editor.getLength());
+    TEST_ASSERT_FALSE(editor.consumeEditRefused());
+}
+
 // Main test runner
 int main(void) {
     UNITY_BEGIN();
@@ -930,6 +957,7 @@ int main(void) {
     RUN_TEST(test_undo_history_has_a_text_limit);
     RUN_TEST(test_an_edit_over_the_undo_limit_is_applied_and_the_history_is_lost);
     RUN_TEST(test_undo_limits_hold_after_undo_and_redo);
+    RUN_TEST(test_an_edit_past_the_document_limit_is_refused);
     RUN_TEST(test_line_move_without_navigator_moves_by_paragraph);
     RUN_TEST(test_line_move_with_navigator_moves_by_rows);
     RUN_TEST(test_text_matches_piece_table_after_random_edits);

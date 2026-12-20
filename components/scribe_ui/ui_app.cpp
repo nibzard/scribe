@@ -1722,6 +1722,10 @@ void UIApp::updateEditor() {
         // The edit is in the document, but the user cannot undo it.
         showToast(Strings::getInstance().get("editor.undo_lost"));
     }
+    if (editor_ && editor_->consumeEditRefused()) {
+        // The document is at the size limit of the device. Nothing went in.
+        showToast(Strings::getInstance().get("editor.document_full"));
+    }
 }
 
 void UIApp::refreshHUD() {
@@ -1906,8 +1910,12 @@ bool UIApp::openProjectInternal(const std::string& id) {
     const RecoveryCheck recovery = checkProjectRecovery(id);
     if (recovery.repair != ESP_OK) {
         // A file could not move. The manuscript is missing, and the text is where it was.
+        // The project does not open: an open project without a manuscript takes the next
+        // save of an empty document, and the user would not see the text that is on the card.
+        // The user can open the project again; the repair runs again.
         ESP_LOGE(TAG, "The files of %s need a repair that did not end", id.c_str());
         showToast(strings.get("storage.repair_failed"));
+        return false;
     }
     // The folder is the folder of the id. `info.path` is what an older version wrote; the
     // device does not read or write through it.
@@ -2075,8 +2083,12 @@ bool UIApp::reloadCurrentProject() {
     // stopped save. The recovery check comes before the manuscript is read.
     const RecoveryCheck recovery = checkProjectRecovery(current_project_id_);
     if (recovery.repair != ESP_OK) {
+        // The manuscript is missing and the repair could not put it back. The reload reads
+        // nothing then and the editor would show an empty document. The editor keeps its
+        // text, which is the text that the card had before.
         ESP_LOGE(TAG, "The files of %s need a repair that did not end", current_project_id_.c_str());
         showToast(Strings::getInstance().get("storage.repair_failed"));
+        return false;
     }
     if (recovery.needed) {
         setRecoveredContent(current_project_id_, recovery.content, recovery.content_valid);
@@ -2323,6 +2335,13 @@ void UIApp::checkCurrentProjectRecovery() {
         return;
     }
     const RecoveryCheck recovery = checkProjectRecovery(current_project_id_);
+    if (recovery.repair != ESP_OK) {
+        // The repair could not put the manuscript back. Nothing moves here: the save stays
+        // blocked, the user hears it, and the next open of the project runs the repair again.
+        ESP_LOGE(TAG, "The files of %s need a repair that did not end", current_project_id_.c_str());
+        showToast(Strings::getInstance().get("storage.repair_failed"));
+        return;
+    }
     if (!recovery.needed) {
         // The repair put the files in order. The next save starts.
         return;

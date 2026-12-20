@@ -225,6 +225,44 @@ void test_recover_falls_back_to_the_old_file_when_the_temporary_file_cannot_move
     // The complete temporary file stays: it is a text that nobody lost.
     TEST_ASSERT_TRUE(fileExists(kDir + "/a.txt.tmp"));
 }
+
+// The card cannot give the temporary file. It can be the newest text: it is not deleted. It
+// goes under a name that no cleanup removes, and the previous file comes back.
+void test_recover_keeps_a_temporary_file_that_the_card_cannot_read() {
+    writeFile(kDir + "/a.txt.old", "{\"old\": 1}");
+    writeFile(kDir + "/a.txt.tmp", "{\"new\": 2}");
+    failCall(Op::Open, "a.txt.tmp", 1, EIO);
+    TEST_ASSERT_EQUAL(scribe::FileRecovery::OldFile,
+                      scribe::recoverAtomicWrite(path("a.txt"), scribe::isCompleteJson));
+    TEST_ASSERT_EQUAL_STRING("{\"old\": 1}", readFile(kDir + "/a.txt").c_str());
+    TEST_ASSERT_FALSE(fileExists(kDir + "/a.txt.tmp"));
+    TEST_ASSERT_EQUAL_STRING("{\"new\": 2}", readFile(kDir + "/a.txt.unverified").c_str());
+    TEST_ASSERT_TRUE(logged('W', "cannot read"));
+
+    // A second one gets the next free name; the first stays
+    removeFile(kDir + "/a.txt");
+    writeFile(kDir + "/a.txt.old", "{\"old\": 1}");
+    writeFile(kDir + "/a.txt.tmp", "{\"new\": 3}");
+    failCall(Op::Open, "a.txt.tmp", 1, EIO);
+    scribe::recoverAtomicWrite(path("a.txt"), scribe::isCompleteJson);
+    TEST_ASSERT_EQUAL_STRING("{\"new\": 2}", readFile(kDir + "/a.txt.unverified").c_str());
+    TEST_ASSERT_EQUAL_STRING("{\"new\": 3}", readFile(kDir + "/a.txt.unverified_2").c_str());
+
+    // The cleanup of a later start does not remove them
+    scribe::recoverAtomicWrite(path("a.txt"), scribe::isCompleteJson);
+    TEST_ASSERT_TRUE(fileExists(kDir + "/a.txt.unverified"));
+    TEST_ASSERT_TRUE(fileExists(kDir + "/a.txt.unverified_2"));
+}
+
+// A damaged ".old" file does not take the name of the file. It stays where it is.
+void test_recover_does_not_promote_a_damaged_old_file() {
+    writeFile(kDir + "/a.txt.old", "{\"old\": ");
+    TEST_ASSERT_EQUAL(scribe::FileRecovery::None,
+                      scribe::recoverAtomicWrite(path("a.txt"), scribe::isCompleteJson));
+    TEST_ASSERT_FALSE(fileExists(kDir + "/a.txt"));
+    TEST_ASSERT_EQUAL_STRING("{\"old\": ", readFile(kDir + "/a.txt.old").c_str());
+    TEST_ASSERT_TRUE(logged('E', "not a complete file"));
+}
 void test_write_file_fails_when_a_stale_old_file_stays() {
     writeFile(kDir + "/a.txt", "old");
     writeFile(kDir + "/a.txt.old", "older");
@@ -359,6 +397,34 @@ void test_recover_does_not_take_a_temporary_file_over_the_limit() {
     TEST_ASSERT_EQUAL_STRING("{\"old\": 1}", readFile(kDir + "/a.txt").c_str());
 }
 
+// The device has no exceptions: a reader asks for the memory before it takes it. When the
+// largest free block is smaller than the file, the reader reports ESP_ERR_NO_MEM and takes
+// nothing. The file stays on the card.
+void test_read_whole_file_refuses_a_file_that_does_not_fit_the_memory() {
+    writeFile(kDir + "/a.txt", "0123456789");
+    std::string out;
+    setAvailableMemory(9);
+    TEST_ASSERT_EQUAL(ESP_ERR_NO_MEM, scribe::readWholeFile(path("a.txt"), out));
+    TEST_ASSERT_TRUE(out.empty());
+    TEST_ASSERT_TRUE(logged('E', "largest free block"));
+    TEST_ASSERT_EQUAL_STRING("0123456789", readFile(kDir + "/a.txt").c_str());
+
+    // The block for the file and its terminator is enough
+    setAvailableMemory(11);
+    TEST_ASSERT_EQUAL(ESP_OK, scribe::readWholeFile(path("a.txt"), out));
+    TEST_ASSERT_EQUAL(10, out.size());
+
+    // Unknown memory: no limit
+    setAvailableMemory(scribe::kUnknownMemory);
+    TEST_ASSERT_EQUAL(ESP_OK, scribe::readWholeFile(path("a.txt"), out));
+    TEST_ASSERT_EQUAL(10, out.size());
+}
+
+// The editor and the reader share one limit: a document that the editor holds always fits
+// a read, and a file that the reader takes always fits the editor.
+static_assert(scribe::kMaxManuscriptBytes == kMaxDocumentBytes,
+              "The manuscript limit of the storage code is the document limit of the editor");
+
 // ============================================================================
 // writeNewFile and findNewFilePath
 // ============================================================================
@@ -480,6 +546,8 @@ int main() {
     RUN_TEST(test_recover_cleans_the_files_next_to_a_file);
     RUN_TEST(test_recover_does_nothing_without_files);
     RUN_TEST(test_recover_falls_back_to_the_old_file_when_the_temporary_file_cannot_move);
+    RUN_TEST(test_recover_keeps_a_temporary_file_that_the_card_cannot_read);
+    RUN_TEST(test_recover_does_not_promote_a_damaged_old_file);
     RUN_TEST(test_write_file_fails_when_a_stale_old_file_stays);
     RUN_TEST(test_move_file_overwrite_needs_the_temporary_file);
     RUN_TEST(test_move_file_overwrite_without_an_old_file_needs_one_rename);
@@ -492,6 +560,7 @@ int main() {
     RUN_TEST(test_read_whole_file_of_an_empty_file_and_of_bytes_with_zero);
     RUN_TEST(test_read_whole_file_refuses_a_file_over_the_limit);
     RUN_TEST(test_recover_does_not_take_a_temporary_file_over_the_limit);
+    RUN_TEST(test_read_whole_file_refuses_a_file_that_does_not_fit_the_memory);
     RUN_TEST(test_write_new_file_refuses_a_path_in_use);
     RUN_TEST(test_write_new_file_and_its_failure);
     RUN_TEST(test_find_new_file_path_skips_the_names_in_use);

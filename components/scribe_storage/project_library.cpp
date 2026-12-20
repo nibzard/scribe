@@ -82,6 +82,31 @@ bool isValidProjectId(const std::string& id) {
     return true;
 }
 
+bool hasUsableFolder(const ProjectInfo& project) {
+    return isValidProjectId(project.id) && !project.path_conflict;
+}
+
+namespace {
+
+// True when `path` is there and is not the folder of the id
+bool pathConflicts(const ProjectInfo& project) {
+    return !project.path.empty() && project.path != std::string("Projects/") + project.id + "/";
+}
+
+// Read project.json. When a write of the file stopped before the new file was in place, the
+// complete temporary file, or the previous file, comes back first.
+esp_err_t readProjectJson(const std::string& path, std::string& content) {
+    esp_err_t ret = scribe::readWholeFile(path, content, scribe::kMaxProjectJsonBytes);
+    if (ret == ESP_ERR_NOT_FOUND &&
+        scribe::recoverAtomicWrite(path, scribe::isCompleteJson, scribe::kMaxProjectJsonBytes) !=
+            scribe::FileRecovery::None) {
+        ret = scribe::readWholeFile(path, content, scribe::kMaxProjectJsonBytes);
+    }
+    return ret;
+}
+
+}  // namespace
+
 ProjectLibrary& ProjectLibrary::getInstance() {
     static ProjectLibrary instance;
     return instance;
@@ -192,6 +217,13 @@ esp_err_t ProjectLibrary::load() {
                     info.path.push_back('/');
                 }
             }
+            // The entry must name the folder of its id. An entry that names another folder
+            // is a conflict: it stays in the file, and nothing reads or writes for it.
+            info.path_conflict = pathConflicts(info);
+            if (info.path_conflict) {
+                ESP_LOGW(TAG, "The project %s says that its folder is %s. The device uses no folder for it until the entry says the folder of its id.",
+                         info.id.c_str(), info.path.c_str());
+            }
 
             cJSON* last_opened = cJSON_GetObjectItem(proj, "last_opened_utc");
             info.last_opened_utc = (cJSON_IsString(last_opened) && last_opened->valuestring)
@@ -243,7 +275,7 @@ void ProjectLibrary::addProjectsFromCard() {
         info.path = std::string("Projects/") + folder_name + "/";
 
         std::string content;
-        if (scribe::readWholeFile(folder + "/project.json", content, scribe::kMaxProjectJsonBytes) == ESP_OK) {
+        if (readProjectJson(folder + "/project.json", content) == ESP_OK) {
             cJSON* root = cJSON_Parse(content.c_str());
             if (root) {
                 cJSON* name = cJSON_GetObjectItem(root, "name");
@@ -360,9 +392,9 @@ bool ProjectLibrary::getProjectById(const std::string& id, ProjectInfo& out) con
 }
 
 bool ProjectLibrary::projectFolderExists(const ProjectInfo& project) const {
-    // The folder comes from the id, not from `path`: an entry that points at another folder
-    // cannot make the device read or write that folder.
-    if (!isValidProjectId(project.id)) {
+    // The folder comes from the id, and the entry must name that folder. An entry that points
+    // at another folder, or that has an id that is not valid, opens no folder.
+    if (!hasUsableFolder(project)) {
         return false;
     }
     const std::string folder = getProjectDir(project.id);
@@ -372,11 +404,14 @@ bool ProjectLibrary::projectFolderExists(const ProjectInfo& project) const {
 
 esp_err_t ProjectLibrary::updateProject(const ProjectInfo& project) {
     std::lock_guard<std::recursive_mutex> lock(mutex_);
+    // The entry says whether its path is the folder of its id.
+    ProjectInfo entry = project;
+    entry.path_conflict = pathConflicts(entry);
     ProjectInfo* info = findProject(project.id);
     if (info) {
-        *info = project;
+        *info = entry;
     } else {
-        library_.projects.push_back(project);
+        library_.projects.push_back(entry);
     }
     dirty_ = true;
     return save();
@@ -431,13 +466,19 @@ esp_err_t ProjectLibrary::updateProjectSavedState(const std::string& id, size_t 
     if (!info) {
         return ESP_ERR_NOT_FOUND;
     }
+    if (info->path_conflict) {
+        // The entry names another folder. Nothing is written until the entry is repaired.
+        ESP_LOGW(TAG, "The save state of %s is not written: its entry names another folder",
+                 id.c_str());
+        return ESP_ERR_INVALID_STATE;
+    }
     info->total_words = total_words;
     dirty_ = true;
 
     // Set the time of the last save in project.json
     const std::string project_json_path = getProjectDir(id) + "/project.json";
     std::string content;
-    if (scribe::readWholeFile(project_json_path, content, scribe::kMaxProjectJsonBytes) != ESP_OK) {
+    if (readProjectJson(project_json_path, content) != ESP_OK) {
         ESP_LOGW(TAG, "project.json not found for %s", id.c_str());
         return save();
     }
@@ -590,6 +631,11 @@ esp_err_t ProjectLibrary::archiveProject(const std::string& id) {
     ProjectInfo* info = findProject(id);
     if (!info) {
         return ESP_ERR_NOT_FOUND;
+    }
+    if (info->path_conflict) {
+        // The entry names another folder. No folder moves until the entry is repaired.
+        ESP_LOGW(TAG, "The project %s is not archived: its entry names another folder", id.c_str());
+        return ESP_ERR_INVALID_STATE;
     }
 
     // Move the project folder to the Archive folder. The folder is the folder of the id,

@@ -13,11 +13,20 @@ struct ProjectInfo {
     std::string path;
     std::string last_opened_utc;
     size_t total_words = 0;
+    // True when `path` is not the folder of `id` after the load made one form of it. A file
+    // that a computer or an older firmware changed can have such an entry. The entry stays in
+    // the library file, but no function of this class reads or writes for the project until
+    // the entry says the folder of its id. See `hasUsableFolder`.
+    bool path_conflict = false;
 };
 
 // True when the text can be the id of a project: one to 64 letters, digits, '_' or '-'.
 // The id is a part of a path, thus no other character is acceptable.
 bool isValidProjectId(const std::string& id);
+
+// True when the entry names one folder without doubt: the id is valid, and `path` is the
+// folder of the id (or empty). Every read and write of a project goes through this check.
+bool hasUsableFolder(const ProjectInfo& project);
 
 // Library JSON structure
 struct Library {

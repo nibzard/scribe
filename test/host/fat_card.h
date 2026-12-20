@@ -75,6 +75,10 @@ void clearCalls();
 // `clearCalls()`
 bool called(Op op, const std::string& path_part);
 
+// The largest block of memory that one allocation can take on the device. The default is
+// `scribe::kUnknownMemory`: no limit. A reader asks before it takes the memory for a file.
+void setAvailableMemory(size_t bytes);
+
 // The files of the card. The functions use the C library, not the file table.
 std::string readFile(const std::string& relative);  // Empty when the file is missing
 void writeFile(const std::string& relative, const std::string& content);

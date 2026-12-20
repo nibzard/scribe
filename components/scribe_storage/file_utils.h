@@ -4,6 +4,8 @@
 #include <cstddef>
 #include <string>
 
+#include "piece_table.h"
+
 struct PieceTableSnapshot;
 
 // File helpers for the SD card.
@@ -23,8 +25,9 @@ namespace scribe {
 // The largest file that each reader takes. A larger file stays on the card and the reader
 // reports ESP_ERR_INVALID_SIZE; nothing of it goes into the memory. The limits are a budget:
 // the device has PSRAM for the text, the undo history and the layout of one manuscript, and
-// the metadata files are small by design.
-constexpr size_t kMaxManuscriptBytes = 4 * 1024 * 1024;
+// the metadata files are small by design. The manuscript limit is the limit of the editor:
+// a document that the editor holds always fits a read.
+constexpr size_t kMaxManuscriptBytes = kMaxDocumentBytes;
 constexpr size_t kMaxSettingsBytes = 64 * 1024;
 constexpr size_t kMaxLibraryBytes = 1024 * 1024;
 constexpr size_t kMaxProjectJsonBytes = 16 * 1024;
@@ -69,8 +72,11 @@ enum class FileRecovery {
 //    away.
 //  - `path` is missing and "<path>.tmp" is complete (`is_complete` says so): the temporary
 //    file is the newest text. It becomes the file, and an ".old" file goes away.
-//  - `path` is missing and "<path>.old" is there: the previous text comes back with its name.
-//    A part of a write goes away.
+//  - `path` is missing and "<path>.tmp" is a part of a write (the device read all of it and
+//    it is not complete): the file goes away. When the device cannot read the file, it may be
+//    the newest text: it stays as "<path>.unverified", or "<path>.unverified_2", and so on.
+//  - `path` is missing and "<path>.old" is a complete file: the previous text comes back with
+//    its name. A damaged ".old" file stays where it is.
 //  - Nothing is there: nothing changes.
 // The function never removes the only complete text that it finds. A temporary file with
 // more than `max_bytes` is not a candidate.

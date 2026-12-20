@@ -8,6 +8,11 @@
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <unistd.h>
+#if __has_include(<esp_heap_caps.h>)
+#include <esp_heap_caps.h>
+#include <sdkconfig.h>
+#define SCRIBE_FILE_IO_HAS_HEAP 1
+#endif
 
 namespace scribe {
 
@@ -29,13 +34,35 @@ struct FileIo {
     DIR* (*opendir)(const char* path);
     struct dirent* (*readdir)(DIR* dir);
     int (*closedir)(DIR* dir);
+    // The largest block of memory that one allocation can take now. A reader of a file asks
+    // before it takes the memory for the file. The value is `kUnknownMemory` when the device
+    // cannot say.
+    size_t (*available_bytes)();
 };
+
+// The device cannot say how much memory is free
+constexpr size_t kUnknownMemory = static_cast<size_t>(-1);
+
+// The largest block of the memory that a large allocation takes. On the device, a large
+// allocation goes to the PSRAM.
+inline size_t largestFreeBlock() {
+#if defined(SCRIBE_FILE_IO_HAS_HEAP)
+#if defined(CONFIG_SPIRAM) && CONFIG_SPIRAM
+    return heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM);
+#else
+    return heap_caps_get_largest_free_block(MALLOC_CAP_8BIT);
+#endif
+#else
+    return kUnknownMemory;
+#endif
+}
 
 // The C library functions
 inline const FileIo& libcFileIo() {
     static const FileIo libc = {
         fopen,  fclose, fread,  fwrite, fflush, fsync, stat,
         fstat,  rename, unlink, mkdir,  opendir, readdir, closedir,
+        largestFreeBlock,
     };
     return libc;
 }
@@ -70,5 +97,6 @@ inline int ioMkdir(const char* path, mode_t mode) { return fileIo().mkdir(path, 
 inline DIR* ioOpenDir(const char* path) { return fileIo().opendir(path); }
 inline struct dirent* ioReadDir(DIR* dir) { return fileIo().readdir(dir); }
 inline int ioCloseDir(DIR* dir) { return fileIo().closedir(dir); }
+inline size_t ioAvailableBytes() { return fileIo().available_bytes(); }
 
 }  // namespace scribe

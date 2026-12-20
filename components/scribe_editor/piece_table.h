@@ -6,6 +6,13 @@
 #include <string>
 #include <vector>
 
+// The largest document that the editor holds and that the storage code reads. A document
+// that would grow past it does not take the edit, and a file that is larger stays on the
+// card. The same number is in both places: the device never makes a file that it cannot
+// open again. The budget is the PSRAM of the device for the text, its undo history and its
+// layout.
+constexpr size_t kMaxDocumentBytes = 4 * 1024 * 1024;
+
 // Piece table editor for efficient edits and snapshots
 // Based on the piece table data structure used in VS Code, AbiWord, etc.
 

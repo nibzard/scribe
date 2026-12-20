@@ -37,6 +37,16 @@ esp_err_t readWholeFile(const std::string& path, std::string& out, size_t max_by
         return ESP_ERR_INVALID_SIZE;
     }
 
+    // The firmware has no C++ exceptions: an allocation that cannot succeed stops the
+    // device. The reader asks for the memory before it takes it.
+    const size_t available = ioAvailableBytes();
+    if (size + 1 > available) {
+        ioClose(f);
+        ESP_LOGE(TAG, "%s has %u bytes. The largest free block of memory is %u bytes.",
+                 path.c_str(), static_cast<unsigned>(size), static_cast<unsigned>(available));
+        return ESP_ERR_NO_MEM;
+    }
+
     out.resize(size);
     const size_t read = (size > 0) ? ioRead(&out[0], 1, size, f) : 0;
     ioClose(f);
@@ -214,7 +224,8 @@ FileRecovery recoverAtomicWrite(const std::string& path, bool (*is_complete)(con
 
     if (pathExists(tmp_path)) {
         std::string text;
-        if (readWholeFile(tmp_path, text, max_bytes) == ESP_OK && is_complete(text)) {
+        const esp_err_t read = readWholeFile(tmp_path, text, max_bytes);
+        if (read == ESP_OK && is_complete(text)) {
             // The write stopped before the temporary file got the name of the file. The text
             // is complete, thus it is the newest text.
             if (ioRename(tmp_path.c_str(), path.c_str()) == 0) {
@@ -225,21 +236,39 @@ FileRecovery recoverAtomicWrite(const std::string& path, bool (*is_complete)(con
             }
             ESP_LOGE(TAG, "The complete temporary file %s cannot become %s: errno %d",
                      tmp_path.c_str(), path.c_str(), errno);
-        } else {
-            // A part of a write is of no use.
+        } else if (read == ESP_OK) {
+            // The device read the whole file and it is not complete: a part of a write. It is
+            // of no use.
             ioUnlink(tmp_path.c_str());
+        } else {
+            // The card could not give the file, or it is over the budget. It can be the
+            // newest text: it stays under a name that no cleanup removes, for a computer.
+            std::string keep;
+            if (findNewFilePath(path + ".unverified", "", keep) && ioRename(tmp_path.c_str(), keep.c_str()) == 0) {
+                ESP_LOGW(TAG, "The device cannot read %s (%s). It is in %s now.", tmp_path.c_str(),
+                         esp_err_to_name(read), keep.c_str());
+            } else {
+                ESP_LOGE(TAG, "The device cannot read %s (%s) and cannot keep it aside.", tmp_path.c_str(),
+                         esp_err_to_name(read));
+            }
         }
     }
 
     if (pathExists(old_path)) {
         // The write stopped after the old file got the other name. The previous text comes
-        // back.
-        if (ioRename(old_path.c_str(), path.c_str()) == 0) {
-            ESP_LOGW(TAG, "%s was missing. The previous file came back.", path.c_str());
-            return FileRecovery::OldFile;
+        // back when it is a complete file: a damaged file does not take the name.
+        std::string text;
+        if (readWholeFile(old_path, text, max_bytes) == ESP_OK && is_complete(text)) {
+            if (ioRename(old_path.c_str(), path.c_str()) == 0) {
+                ESP_LOGW(TAG, "%s was missing. The previous file came back.", path.c_str());
+                return FileRecovery::OldFile;
+            }
+            ESP_LOGE(TAG, "The old file %s cannot come back as %s: errno %d", old_path.c_str(),
+                     path.c_str(), errno);
+        } else {
+            ESP_LOGE(TAG, "The old file %s is not a complete file. It stays where it is.",
+                     old_path.c_str());
         }
-        ESP_LOGE(TAG, "The old file %s cannot come back as %s: errno %d", old_path.c_str(),
-                 path.c_str(), errno);
     }
 
     return FileRecovery::None;
