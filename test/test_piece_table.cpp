@@ -535,6 +535,70 @@ void test_random_edits_match_a_reference_and_bound_the_buffers(void) {
     TEST_ASSERT_TRUE(pt.pieceCount() <= PieceTable::kCompactThreshold);
 }
 
+// Randomized UTF-8 edits against a reference string. The edits cut at the start of a
+// character only, as the editor does. The buffers stay within the bound that a compaction
+// implies: between two compactions the buffers hold the live text, the unused-byte limit and
+// one edit at most, thus a compaction copies at most that much, and the peak of the buffers
+// is bounded by the largest live text of the run.
+void test_random_utf8_edits_match_a_reference_and_bound_the_peak() {
+    PieceTable pt;
+    std::string reference = "Start: \xC3\xA9\xE4\xB8\xAD\n";
+    pt.load(reference);
+    uint32_t seed = 777;
+    auto next = [&seed]() {
+        seed = seed * 1103515245u + 12345u;
+        return (seed >> 8) & 0xFFFFFF;
+    };
+    // The pieces are one to four bytes long. The longest edit of the run.
+    const std::string pieces[] = {
+        "x", " ", "\n", "\xC3\xA9", "\xE4\xB8\xAD\xE6\x96\x87", "\xF0\x9F\x9C\x81",
+        "one two \xC3\xBC three \xE2\x82\xAC", std::string(300, 'z'),
+    };
+    const size_t kLongestEdit = 300;
+    auto charStart = [&reference](size_t pos) {
+        while (pos > 0 && pos < reference.size() && (static_cast<unsigned char>(reference[pos]) & 0xC0) == 0x80) {
+            pos--;
+        }
+        return pos;
+    };
+
+    size_t peak_buffers = 0;
+    size_t largest_text = reference.size();
+    for (int i = 0; i < 4000; i++) {
+        const size_t length = pt.length();
+        if (next() % 2 == 0 || length == 0) {
+            const std::string& text = pieces[next() % 8];
+            const size_t pos = charStart(next() % (length + 1));
+            pt.insert(pos, text);
+            reference.insert(pos, text);
+        } else {
+            size_t start = charStart(next() % length);
+            size_t end = charStart(start + 1 + (next() % 9));
+            if (end > reference.size()) end = reference.size();
+            pt.remove(start, end);
+            reference.erase(start, end - start);
+        }
+        pt.maybeCompact();
+        const size_t buffers = pt.addBufferBytes() + pt.originalBufferBytes();
+        largest_text = std::max(largest_text, reference.size());
+        peak_buffers = std::max(peak_buffers, buffers);
+        if (i % 40 == 0) {
+            TEST_ASSERT_EQUAL_STRING(reference.c_str(), pt.getText().c_str());
+            // No edit cut a character: a continuation byte never follows an ASCII byte.
+            for (size_t p = 1; p < reference.size(); p++) {
+                if ((static_cast<unsigned char>(reference[p]) & 0xC0) == 0x80) {
+                    TEST_ASSERT_TRUE((static_cast<unsigned char>(reference[p - 1]) & 0x80) == 0x80);
+                }
+            }
+        }
+    }
+    TEST_ASSERT_EQUAL_STRING(reference.c_str(), pt.getText().c_str());
+    // Between two compactions: the live text twice at the most (the original and the add
+    // buffer), the unused-byte limit, and one edit.
+    TEST_ASSERT_TRUE(peak_buffers <= 2 * largest_text + PieceTable::kMinUnusedBytes + kLongestEdit);
+    TEST_ASSERT_TRUE(pt.pieceCount() <= PieceTable::kCompactThreshold);
+}
+
 // Main test runner
 int main(void) {
     UNITY_BEGIN();
@@ -580,6 +644,7 @@ int main(void) {
     RUN_TEST(test_an_empty_document_releases_its_buffers);
     RUN_TEST(test_a_snapshot_keeps_its_text_across_a_compaction);
     RUN_TEST(test_random_edits_match_a_reference_and_bound_the_buffers);
+    RUN_TEST(test_random_utf8_edits_match_a_reference_and_bound_the_peak);
 
     return UNITY_END();
 }

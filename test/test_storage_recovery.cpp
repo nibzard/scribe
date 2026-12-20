@@ -59,7 +59,11 @@ static esp_err_t save(const std::string& text) {
 }
 
 static esp_err_t saveNow(const std::string& text) {
-    return AutosaveManager::getInstance().saveNow(doc(text));
+    try {
+        return AutosaveManager::getInstance().saveNow(doc(text));
+    } catch (const PowerCut&) {
+        return kPowerCut;
+    }
 }
 
 // The content of every file of the project, in the order of the paths
@@ -614,6 +618,85 @@ void test_a_failed_snapshot_is_not_a_failed_save() {
     TEST_ASSERT_EQUAL_STRING(kNewText.c_str(), readFile(inProject("manuscript.md")).c_str());
 }
 
+// ============================================================================
+// The power fails inside the rotation of the snapshots. The manuscript is on the card
+// before the rotation starts; a cut costs one older snapshot at the most.
+// ============================================================================
+
+static void seedSnapshots() {
+    writeFile(inProject("snapshots/manuscript.md.~1"), "A\n");
+    writeFile(inProject("snapshots/manuscript.md.~2"), "B\n");
+    writeFile(inProject("snapshots/manuscript.md.~3"), "C\n");
+}
+
+// Before the rotation removes "~3": every snapshot stays.
+void test_power_cut_before_the_rotation_removes_the_oldest_snapshot() {
+    seed(kOldText);
+    seedSnapshots();
+    powerCut(Op::Unlink, "manuscript.md.~3", 1);
+    TEST_ASSERT_EQUAL(kPowerCut, saveNow(kNewText));
+    restart();
+    TEST_ASSERT_EQUAL_STRING(kNewText.c_str(), readFile(inProject("manuscript.md")).c_str());
+    TEST_ASSERT_EQUAL_STRING("A\n", readFile(inProject("snapshots/manuscript.md.~1")).c_str());
+    TEST_ASSERT_EQUAL_STRING("B\n", readFile(inProject("snapshots/manuscript.md.~2")).c_str());
+    TEST_ASSERT_EQUAL_STRING("C\n", readFile(inProject("snapshots/manuscript.md.~3")).c_str());
+    TEST_ASSERT_FALSE(checkRecoveryNeeded(kProject));
+}
+
+// After "~3" went away and before "~2" moves: the history has a hole at "~3".
+void test_power_cut_inside_the_rotation_loses_the_oldest_snapshot() {
+    seed(kOldText);
+    seedSnapshots();
+    powerCut(Op::Rename, "manuscript.md.~2", 1);
+    TEST_ASSERT_EQUAL(kPowerCut, saveNow(kNewText));
+    restart();
+    TEST_ASSERT_EQUAL_STRING(kNewText.c_str(), readFile(inProject("manuscript.md")).c_str());
+    TEST_ASSERT_EQUAL_STRING("A\n", readFile(inProject("snapshots/manuscript.md.~1")).c_str());
+    TEST_ASSERT_EQUAL_STRING("B\n", readFile(inProject("snapshots/manuscript.md.~2")).c_str());
+    TEST_ASSERT_FALSE(fileExists(inProject("snapshots/manuscript.md.~3")));
+    // The next save at the request of the user makes the history complete again
+    TEST_ASSERT_EQUAL(ESP_OK, saveNow(kOtherText));
+    TEST_ASSERT_EQUAL_STRING(kOtherText.c_str(), readFile(inProject("snapshots/manuscript.md.~1")).c_str());
+    TEST_ASSERT_EQUAL_STRING("A\n", readFile(inProject("snapshots/manuscript.md.~2")).c_str());
+    TEST_ASSERT_EQUAL_STRING("B\n", readFile(inProject("snapshots/manuscript.md.~3")).c_str());
+}
+
+// After the renames of the rotation, before the copy: the saved text is the manuscript and
+// the two older snapshots are there. The next save brings "~1" back.
+void test_power_cut_before_the_snapshot_copy() {
+    seed(kOldText);
+    seedSnapshots();
+    powerCut(Op::Open, "manuscript.md.~1.tmp", 1);
+    TEST_ASSERT_EQUAL(kPowerCut, saveNow(kNewText));
+    restart();
+    TEST_ASSERT_EQUAL_STRING(kNewText.c_str(), readFile(inProject("manuscript.md")).c_str());
+    TEST_ASSERT_FALSE(fileExists(inProject("snapshots/manuscript.md.~1")));
+    TEST_ASSERT_EQUAL_STRING("A\n", readFile(inProject("snapshots/manuscript.md.~2")).c_str());
+    TEST_ASSERT_EQUAL_STRING("B\n", readFile(inProject("snapshots/manuscript.md.~3")).c_str());
+    TEST_ASSERT_EQUAL(ESP_OK, saveNow(kNewText));
+    TEST_ASSERT_EQUAL_STRING(kNewText.c_str(), readFile(inProject("snapshots/manuscript.md.~1")).c_str());
+}
+
+// The power fails inside the repair, before the old manuscript moves back. Nothing changed:
+// the next repair does the move.
+void test_power_cut_inside_the_repair() {
+    writeFile(inProject("manuscript.md.old"), kOldText);
+    writeFile(inProject("autosave.new"), kNewText);
+    powerCut(Op::Rename, "manuscript.md.old", 1);
+    bool cut = false;
+    try {
+        repairManuscript(kProject);
+    } catch (const PowerCut&) {
+        cut = true;
+    }
+    TEST_ASSERT_TRUE(cut);
+    TEST_ASSERT_FALSE(fileExists(inProject("manuscript.md")));
+    TEST_ASSERT_TRUE(fileExists(inProject("manuscript.md.old")));
+    restart();
+    TEST_ASSERT_EQUAL_STRING(kOldText.c_str(), readFile(inProject("manuscript.md")).c_str());
+    TEST_ASSERT_EQUAL_STRING(kNewText.c_str(), readFile(inProject("autosave.new")).c_str());
+}
+
 // KNOWN GAP (docs/plans/remediation.md, step 4): the rotation removes "~3" before the copy.
 // When the copy fails, the rollback puts the names back, but "~3" is gone: a failed snapshot
 // costs the oldest snapshot.
@@ -747,6 +830,10 @@ int main() {
     RUN_TEST(test_save_now_without_a_change_makes_no_snapshot);
     RUN_TEST(test_save_makes_a_snapshot_at_a_milestone);
     RUN_TEST(test_a_failed_snapshot_is_not_a_failed_save);
+    RUN_TEST(test_power_cut_before_the_rotation_removes_the_oldest_snapshot);
+    RUN_TEST(test_power_cut_inside_the_rotation_loses_the_oldest_snapshot);
+    RUN_TEST(test_power_cut_before_the_snapshot_copy);
+    RUN_TEST(test_power_cut_inside_the_repair);
     RUN_TEST(test_known_gap_a_failed_snapshot_takes_the_oldest_snapshot_away);
     RUN_TEST(test_known_gap_a_failed_snapshot_takes_the_newest_snapshot_away_when_the_oldest_stays);
     return UNITY_END();
