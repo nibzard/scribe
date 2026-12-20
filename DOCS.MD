@@ -396,6 +396,9 @@ responsibilities and the core files to start with.
 - `components/scribe_ui/Kconfig`: UI-related build-time settings.
 
 #### 3.6.5 Input + Keyboard
+- On the test branch, `main/ble_probe.cpp` scans for `MX MCHNCL`, cancels discovery
+  before connecting, and requests boot keyboard notifications. The probe logs reports
+  over serial for two minutes and does not save a bond.
 - `components/scribe_input/key_event.*`: Normalized key event model + HID mapping.
 - `components/scribe_input/keymap.*`: Layout mapping (US, UK, DE, FR, HR) with UTF-8 characters.
 - `components/scribe_input/keybinding.*`: High-level shortcut mapping to app actions.

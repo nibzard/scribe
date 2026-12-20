@@ -46,8 +46,6 @@ constexpr uint16_t kAppearanceKeyboard = 961;
 
 // The probe keeps a keyboard for this time, then it scans again.
 constexpr int64_t kSessionUs = 120 * 1000 * 1000;
-// When no report came after this time, the probe starts the pairing (Just Works).
-constexpr int64_t kSecurityKickUs = 8 * 1000 * 1000;
 constexpr int kConnectTimeoutMs = 30000;
 constexpr int kConnectAttemptsPerKeyboard = 4;
 // One scan cycle. The scan restarts, thus the controller reports every device again. A
@@ -68,11 +66,13 @@ struct Seen {
     ble_addr_t addr;
     bool adv = false;
     bool scan_rsp = false;
-    bool keyboard = false;
+    bool target = false;
 };
 
 // The handles of the HID service of the connected keyboard
 struct HidHandles {
+    uint16_t start = 0, end = 0;
+    uint16_t battery_start = 0, battery_end = 0;
     bool valid = false;
     uint16_t hid_info = 0;
     uint16_t report_map = 0;
@@ -104,7 +104,7 @@ HidHandles g_hid;
 std::vector<Probed> g_probed;
 std::vector<Seen> g_seen;
 esp_timer_handle_t g_session_timer = nullptr;
-esp_timer_handle_t g_security_timer = nullptr;
+
 esp_timer_handle_t g_scan_timer = nullptr;
 
 std::string addrStr(const ble_addr_t& a) {
@@ -183,7 +183,7 @@ bool nameIsKeyboard(const ble_hs_adv_fields& f) {
     std::string name(reinterpret_cast<const char*>(f.name), f.name_len);
     for (char& c : name) c = static_cast<char>(tolower(c));
     return name.find("keyboard") != std::string::npos || name.find("k380") != std::string::npos ||
-           name.find("mx keys") != std::string::npos || name.find("logi") != std::string::npos;
+           name.find("mx keys") != std::string::npos || name.find("mx mchncl") != std::string::npos;
 }
 
 int attemptsOf(const ble_addr_t& a) {
@@ -290,22 +290,24 @@ void nextStep() {
             advance();
             return;
         case Step::WriteProtocolMode:
-            if (g_hid.protocol_mode && (g_hid.protocol_mode_props & BLE_GATT_CHR_F_WRITE)) {
-                static const uint8_t boot = 0x00;
-                ESP_LOGI(TAG, "try %d: write protocol mode = boot", g_subscribe_tries);
-                rc = ble_gattc_write_flat(g_conn_handle, g_hid.protocol_mode, &boot, 1, onWrite,
-                                          (void*)"protocol mode = boot");
-                break;
+            if (g_hid.protocol_mode && g_hid.boot_input) {
+                static const uint8_t boot = 0;
+                if (g_hid.protocol_mode_props & BLE_GATT_CHR_F_WRITE_NO_RSP) {
+                    rc = ble_gattc_write_no_rsp_flat(g_conn_handle, g_hid.protocol_mode, &boot, 1);
+                    if (rc) ESP_LOGW(TAG, "boot mode command failed: rc=%d", rc);
+                } else if (g_hid.protocol_mode_props & BLE_GATT_CHR_F_WRITE) {
+                    rc = ble_gattc_write_flat(g_conn_handle, g_hid.protocol_mode, &boot, 1, onWrite,
+                                              (void*)"protocol mode = boot");
+                    break;
+                }
             }
             advance();
             return;
         case Step::WriteControlPoint:
             if (g_hid.control_point) {
-                static const uint8_t exit_suspend = 0x01;
-                ESP_LOGI(TAG, "try %d: write control point = exit suspend", g_subscribe_tries);
-                rc = ble_gattc_write_flat(g_conn_handle, g_hid.control_point, &exit_suspend, 1, onWrite,
-                                          (void*)"control point = exit suspend");
-                break;
+                static const uint8_t exit_suspend = 1;
+                rc = ble_gattc_write_no_rsp_flat(g_conn_handle, g_hid.control_point, &exit_suspend, 1);
+                if (rc) ESP_LOGW(TAG, "exit suspend command failed: rc=%d", rc);
             }
             advance();
             return;
@@ -346,9 +348,18 @@ void logHidSummary() {
     }
 }
 
+int onChrDisc(uint16_t, const ble_gatt_error*, const ble_gatt_chr*, void*);
+
+void discoverHid(uint16_t handle) {
+    int rc = ble_gattc_disc_all_chrs(handle, g_hid.start, g_hid.end, onChrDisc, nullptr);
+    if (rc) ESP_LOGE(TAG, "HID discovery failed: rc=%d", rc);
+}
+
 int onBatteryChr(uint16_t conn_handle, const ble_gatt_error* error, const ble_gatt_chr* chr, void* arg) {
     if (error->status == 0 && chr) {
         g_hid.battery_level = chr->val_handle;
+    } else if (error->status && g_connected && conn_handle == g_conn_handle) {
+        discoverHid(conn_handle);
     }
     return 0;
 }
@@ -390,23 +401,26 @@ int onChrDisc(uint16_t conn_handle, const ble_gatt_error* error, const ble_gatt_
 
 int onSvcDisc(uint16_t conn_handle, const ble_gatt_error* error, const ble_gatt_svc* svc, void* arg) {
     if (error->status != 0) {
-        if (error->status != BLE_HS_EDONE) {
-            ESP_LOGW(TAG, "service discovery: status=%d", error->status);
+        if (error->status != BLE_HS_EDONE || !g_hid.valid) {
+            ESP_LOGW(TAG, "HID service unavailable: status=%d", error->status);
+            return 0;
         }
+        // Run one ATT procedure at a time on the fixed bearer.
+        if (g_hid.battery_start &&
+            !ble_gattc_disc_chrs_by_uuid(conn_handle, g_hid.battery_start, g_hid.battery_end,
+                                         &kBatteryLevelUuid.u, onBatteryChr, nullptr)) return 0;
+        discoverHid(conn_handle);
         return 0;
     }
     const uint16_t u = svc->uuid.u.type == BLE_UUID_TYPE_16 ? svc->uuid.u16.value : 0;
     ESP_LOGI(TAG, "service %s handles %d-%d", uuidStr(svc->uuid).c_str(), svc->start_handle, svc->end_handle);
-    int rc = 0;
     if (u == kHidService) {
         g_hid.valid = true;
-        rc = ble_gattc_disc_all_chrs(conn_handle, svc->start_handle, svc->end_handle, onChrDisc, nullptr);
+        g_hid.start = svc->start_handle;
+        g_hid.end = svc->end_handle;
     } else if (u == kBatteryService) {
-        rc = ble_gattc_disc_chrs_by_uuid(conn_handle, svc->start_handle, svc->end_handle, &kBatteryLevelUuid.u,
-                                         onBatteryChr, nullptr);
-    }
-    if (rc != 0) {
-        ESP_LOGW(TAG, "characteristic discovery did not start for %s: rc=%d", uuidStr(svc->uuid).c_str(), rc);
+        g_hid.battery_start = svc->start_handle;
+        g_hid.battery_end = svc->end_handle;
     }
     return 0;
 }
@@ -417,16 +431,6 @@ void onSessionEnd(void*) {
              static_cast<long long>((esp_timer_get_time() - g_connect_us) / 1000000), g_reports);
     logHeap("end of the session");
     ble_gap_terminate(g_conn_handle, BLE_ERR_REM_USER_CONN_TERM);
-}
-
-void onSecurityKick(void*) {
-    if (!g_connected || g_reports > 0) return;
-    ESP_LOGI(TAG, "no report after %lld s: start the pairing (Just Works, no bond)",
-             static_cast<long long>(kSecurityKickUs / 1000000));
-    int rc = ble_gap_security_initiate(g_conn_handle);
-    if (rc != 0) {
-        ESP_LOGW(TAG, "security_initiate rc=%d", rc);
-    }
 }
 
 void onHeapTimer(void*) { logHeap("periodic"); }
@@ -462,12 +466,11 @@ int gapEvent(struct ble_gap_event* event, void* arg) {
                     ESP_LOGI(TAG, "CONNECTED: handle=%d", g_conn_handle);
                 }
             }
-            ble_gap_disc_cancel();
             esp_timer_start_once(g_session_timer, kSessionUs);
-            esp_timer_start_once(g_security_timer, kSecurityKickUs);
-            rc = ble_gattc_disc_all_svcs(g_conn_handle, onSvcDisc, nullptr);
-            if (rc != 0) {
-                ESP_LOGE(TAG, "service discovery did not start: rc=%d", rc);
+            rc = ble_gap_security_initiate(g_conn_handle);
+            if (rc && rc != BLE_HS_EALREADY) {
+                ESP_LOGE(TAG, "pairing did not start: rc=%d", rc);
+                ble_gap_terminate(g_conn_handle, BLE_ERR_REM_USER_CONN_TERM);
             }
             return 0;
 
@@ -480,7 +483,6 @@ int gapEvent(struct ble_gap_event* event, void* arg) {
             g_connecting = false;
             g_step = Step::Done;
             esp_timer_stop(g_session_timer);
-            esp_timer_stop(g_security_timer);
             if (!ble_gap_disc_active()) {
                 esp_timer_start_once(g_scan_timer, 2000000);
             }
@@ -502,7 +504,10 @@ int gapEvent(struct ble_gap_event* event, void* arg) {
             } else {
                 seen.adv = true;
             }
-            seen.keyboard = seen.keyboard || keyboard_now;
+            // Limit automatic pairing to the keyboard under test.
+            constexpr char target[] = "MX MCHNCL";
+            seen.target |= fields.name && fields.name_len == sizeof(target) - 1 &&
+                           memcmp(fields.name, target, sizeof(target) - 1) == 0;
             if (log_this) {
                 std::string name = fields.name
                                        ? std::string(reinterpret_cast<const char*>(fields.name), fields.name_len)
@@ -529,8 +534,14 @@ int gapEvent(struct ble_gap_event* event, void* arg) {
                              event->disc.rssi);
                 }
             }
-            if (seen.keyboard && connectable && !g_connected && !g_connecting &&
+            if (seen.target && connectable && !g_connected && !g_connecting &&
                 attemptsOf(event->disc.addr) < kConnectAttemptsPerKeyboard) {
+                // NimBLE rejects a connection while discovery owns the central role.
+                rc = ble_gap_disc_cancel();
+                if (rc != 0) {
+                    ESP_LOGW(TAG, "scan cancellation failed: rc=%d", rc);
+                    return 0;
+                }
                 countAttempt(event->disc.addr);
                 g_peer_addr = event->disc.addr;
                 struct ble_gap_conn_params params = {};
@@ -548,6 +559,7 @@ int gapEvent(struct ble_gap_event* event, void* arg) {
                     ESP_LOGI(TAG, "connecting to the keyboard (timeout %d ms)...", kConnectTimeoutMs);
                 } else {
                     ESP_LOGW(TAG, "connect did not start: rc=%d", rc);
+                    esp_timer_start_once(g_scan_timer, 2000000);
                 }
             }
             return 0;
@@ -569,9 +581,10 @@ int gapEvent(struct ble_gap_event* event, void* arg) {
             ESP_LOGI(TAG, "ENC_CHANGE: status=%d encrypted=%u authenticated=%u bonded=%u",
                      event->enc_change.status, sec.encrypted, sec.authenticated, sec.bonded);
             if (event->enc_change.status == 0) {
-                ++g_subscribe_tries;
-                g_step = Step::WriteProtocolMode;
-                nextStep();
+                rc = ble_gattc_disc_all_svcs(g_conn_handle, onSvcDisc, nullptr);
+                if (rc) ESP_LOGE(TAG, "service discovery failed: rc=%d", rc);
+            } else {
+                ble_gap_terminate(g_conn_handle, BLE_ERR_REM_USER_CONN_TERM);
             }
             return 0;
         }
@@ -581,11 +594,8 @@ int gapEvent(struct ble_gap_event* event, void* arg) {
             return 0;
 
         case BLE_GAP_EVENT_PASSKEY_ACTION:
-            ESP_LOGI(TAG, "PASSKEY_ACTION: action=%d. Accept: Just Works.", event->passkey.params.action);
-            rc = ble_sm_inject_io(event->passkey.conn_handle, BLE_SM_IOACT_NONE);
-            if (rc != 0) {
-                ESP_LOGW(TAG, "ble_sm_inject_io rc=%d", rc);
-            }
+            ESP_LOGW(TAG, "Unexpected passkey action %d", event->passkey.params.action);
+            ble_gap_terminate(event->passkey.conn_handle, BLE_ERR_REM_USER_CONN_TERM);
             return 0;
 
         case BLE_GAP_EVENT_REPEAT_PAIRING:
@@ -665,8 +675,7 @@ void startScan() {
         esp_timer_start_once(g_scan_timer, 2000000);
         return;
     }
-    ESP_LOGI(TAG, "SCANNING for %d ms. Put a keyboard in pairing mode: K380, press an Easy-Switch key "
-                  "that has no pairing. MX Keys Mini, hold an Easy-Switch key for 3 s.",
+    ESP_LOGI(TAG, "SCANNING for %d ms. Hold an MX Mechanical Mini Easy-Switch key for 3 s.",
              kScanCycleMs);
 }
 
@@ -727,9 +736,6 @@ void probeInit(void*) {
     args.callback = onSessionEnd;
     args.name = "ble_probe_session";
     esp_timer_create(&args, &g_session_timer);
-    args.callback = onSecurityKick;
-    args.name = "ble_probe_security";
-    esp_timer_create(&args, &g_security_timer);
     args.callback = scanAgain;
     args.name = "ble_probe_scan";
     esp_timer_create(&args, &g_scan_timer);
