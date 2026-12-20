@@ -1490,6 +1490,11 @@ void UIApp::runOnUi(std::function<void()> fn) {
     if (xQueueSend(ui_call_queue_, &item, 0) != pdTRUE) {
         delete item;
         ESP_LOGW(TAG, "The UI call queue is full. One call is not executed.");
+        return;
+    }
+    // The UI task blocks on its event queue, so the call needs a wake.
+    if (ui_call_pending_cb_) {
+        ui_call_pending_cb_();
     }
 }
 
@@ -1510,6 +1515,9 @@ bool UIApp::runOnUiWaiting(std::function<void()> fn, uint32_t timeout_ms) {
             return false;
         }
         vTaskDelay(1);
+    }
+    if (ui_call_pending_cb_) {
+        ui_call_pending_cb_();
     }
     return true;
 }

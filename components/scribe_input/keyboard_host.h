@@ -8,7 +8,6 @@
 #include <functional>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
-#include <freertos/semphr.h>
 #include <usb/usb_host.h>
 #if defined(__has_include)
 #if __has_include(<usb/hid_host.h>)
@@ -32,8 +31,11 @@ typedef int hid_host_interface_event_t;
 using KeyCallback = std::function<void(const KeyEvent&)>;
 
 // USB HID host keyboard driver
-// The keyboard task calls the callback. A key that the user holds repeats (see
-// KeyRepeater). The Space key does not repeat, because the user holds it to show the HUD.
+// Two tasks serve the USB host. The lib task handles the events of the port (a device that
+// connects or disconnects) and blocks until one comes. The keyboard task handles the reports
+// of the device and the repeat of a held key, and calls the callback. Without a held key, it
+// blocks until a report comes. A key that the user holds repeats (see KeyRepeater). The
+// Space key does not repeat, because the user holds it to show the HUD.
 class KeyboardHost {
 public:
     static KeyboardHost& getInstance();
@@ -79,7 +81,6 @@ private:
     uint8_t device_subclass_{0};
     uint8_t device_proto_{0};
     bool report_len_warned_{false};
-    SemaphoreHandle_t task_semaphore_{nullptr};
 
     // HID report parsing
     void parseHIDReport(const uint8_t* report, size_t len);
@@ -102,4 +103,7 @@ private:
 
     // Task entry point
     static void keyboardHostTask(void* arg);
+
+    // Entry point of the task that handles the events of the USB host library
+    static void usbLibTask(void* arg);
 };

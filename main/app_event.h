@@ -44,6 +44,11 @@ enum class EventType : uint8_t {
     // 1 = the card was mounted again, 2 = the firmware cannot use the card
     CARD_CHECK_RESULT,
     BATTERY_LOW,        // Low battery warning
+
+    // The periodic timer of the UI task fired. The UI task does its periodic work.
+    UI_TICK,
+    // A function that `UIApp::runOnUi` queued is waiting. The UI task runs it.
+    UI_CALL,
 };
 
 // Result of the read of a ".env" file after USB drive mode

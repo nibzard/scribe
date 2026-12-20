@@ -6,6 +6,7 @@
 #include <esp_lcd_io_i2c.h>
 #include <esp_lcd_panel_io.h>
 #include <esp_lcd_touch_st7123.h>
+#include <esp_lvgl_port.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 
@@ -13,6 +14,19 @@ namespace {
 constexpr gpio_num_t kTouchIntPin = GPIO_NUM_23;
 constexpr uint32_t kTouchI2cAddr = 0x55;
 constexpr int kProbeTimeoutMs = 50;
+
+// Period of the LVGL read timer of this indev while the panel has no touch. The interrupt
+// pin makes the LVGL port read at once, so the timer is only a safety net.
+constexpr uint32_t kIdleReadMs = 500;
+// Period of the LVGL read timer during a touch, so that the release shows at once.
+constexpr uint32_t kActiveReadMs = 20;
+
+// The panel pulled the interrupt pin low: it has a report. The LVGL port task reads each
+// indev right after this event.
+void touchInterruptCallback(esp_lcd_touch_handle_t tp) {
+    (void)tp;
+    lvgl_port_task_wake(LVGL_PORT_EVENT_TOUCH, nullptr);
+}
 
 }  // namespace
 
@@ -99,12 +113,26 @@ esp_err_t TouchST7123::init(int width, int height) {
         return ret;
     }
 
+    // The interrupt pin of the panel wakes the LVGL port task for each report.
+    ret = esp_lcd_touch_register_interrupt_callback(touch_, touchInterruptCallback);
+    if (ret != ESP_OK) {
+        ESP_LOGW("SCRIBE_TOUCH_ST7123", "Touch interrupt registration failed: %s",
+                 esp_err_to_name(ret));
+    }
+
     initialized_ = true;
     return ESP_OK;
 }
 
 bool TouchST7123::read(lv_indev_data_t* data) {
     if (!initialized_ || !touch_) {
+        return false;
+    }
+
+    // The pin is low while the panel has a report. Without a report, do not read the bus.
+    if (gpio_get_level(kTouchIntPin) != 0) {
+        data->state = LV_INDEV_STATE_RELEASED;
+        data->point = last_point_;
         return false;
     }
 
@@ -133,6 +161,9 @@ bool TouchST7123::read(lv_indev_data_t* data) {
 }
 
 void TouchST7123::lvglReadCb(lv_indev_t* indev, lv_indev_data_t* data) {
-    (void)indev;
     TouchST7123::getInstance().read(data);
+    // Read fast during a touch, so that the release shows at once. Read slowly without a
+    // touch: the interrupt pin wakes the read.
+    lv_timer_set_period(lv_indev_get_read_timer(indev),
+                        data->state == LV_INDEV_STATE_PRESSED ? kActiveReadMs : kIdleReadMs);
 }
