@@ -4,6 +4,18 @@
 **Branch:** `feat/ble-keyboard`
 **Date:** 2026-12-20
 
+## Status
+
+| Phase | State | Commit |
+|---|---|---|
+| 0 — Radio path spike | Not started. Needs the device. | — |
+| 1 — `KeyPipeline` | Done. Host tests and the device build pass. The USB check on the device is open. | `refactor(input): extract KeyPipeline from KeyboardHost` |
+| 2 — Component and HOGP helpers | Not started. Waits for Phase 0. | — |
+| 3 — Service | Not started | — |
+| 4 — Screen, setting, strings | Not started | — |
+| 5 — Lifecycle | Not started | — |
+| 6 — Validation, docs | Not started | — |
+
 ---
 
 ## Rules for every phase

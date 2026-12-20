@@ -1,25 +1,10 @@
+// ABOUTME: USB HID host keyboard transport. The reports of the USB keyboard go to a KeyPipeline.
+// ABOUTME: The keyboard task polls the repeat of the pipeline and sends the events to the callback.
 #include "keyboard_host.h"
-#include "key_repeater.h"
 #include <esp_log.h>
 #include <esp_timer.h>
-#include <cstring>
 
 static const char* TAG = "SCRIBE_KBD_HOST";
-
-// Copies a UTF-8 text of 4 bytes at most to a buffer of 5 bytes
-static void copyText(char out[5], const char* text) {
-    size_t n = 0;
-    for (; text && text[n] != '\0' && n < 4; ++n) {
-        out[n] = text[n];
-    }
-    out[n] = '\0';
-}
-
-KeyboardHost::KeyboardHost() {
-    tracker_.setCallback([this](uint8_t usage, bool pressed, uint8_t modifiers) {
-        handleKey(usage, pressed, modifiers);
-    });
-}
 
 KeyboardHost& KeyboardHost::getInstance() {
     static KeyboardHost instance;
@@ -181,10 +166,7 @@ esp_err_t KeyboardHost::closeKeyboardDevice() {
     }
 #endif
     // A new keyboard starts without held keys, without Caps Lock, and without a dead key.
-    tracker_.reset();
-    mapper_.reset();
-    repeater_.reset();
-    repeat_usage_ = 0;
+    pipeline_.reset();
     hid_device_handle_ = nullptr;
     device_subclass_ = 0;
     device_proto_ = 0;
@@ -213,7 +195,7 @@ void KeyboardHost::hidHostCallback(hid_host_device_handle_t hid_device_handle,
             esp_err_t ret = hid_host_device_get_raw_input_report_data(
                 hid_device_handle, report, sizeof(report), &report_len);
             if (ret == ESP_OK && report_len > 0) {
-                host->parseHIDReport(report, report_len);
+                host->handleReport(report, report_len);
             }
             break;
         }
@@ -230,55 +212,13 @@ void KeyboardHost::hidHostCallback(hid_host_device_handle_t hid_device_handle,
 #endif
 }
 
-void KeyboardHost::parseHIDReport(const uint8_t* report, size_t len) {
-    if (!tracker_.process(report, len)) {
-        if (!report_len_warned_) {
-            ESP_LOGW(TAG, "Invalid HID report (length %u); ignoring", static_cast<unsigned>(len));
-            report_len_warned_ = true;
-        }
+void KeyboardHost::handleReport(const uint8_t* report, size_t len) {
+    if (pipeline_.ingestReport(report, len, esp_timer_get_time())) {
         return;
     }
-    // A modifier that the user presses during a repeat changes the repeated character.
-    if (repeater_.activeUsage() != 0) {
-        repeat_modifiers_ = report[0];
-    }
-}
-
-void KeyboardHost::handleKey(uint8_t usage, bool pressed, uint8_t modifiers) {
-    if (pressed) {
-        mapper_.onKeyPress(usage);
-    }
-    const KeyEvent event = mapper_.makeEvent(usage, pressed, modifiers);
-    if (event.key == KeyEvent::Key::UNKNOWN) {
-        // Modifier keys and unknown keys do not go to the UI.
-        return;
-    }
-
-    repeater_.onKey(pressed, usage, keyAutoRepeats(event.key), esp_timer_get_time());
-    if (pressed && repeater_.activeUsage() == usage) {
-        repeat_usage_ = usage;
-        repeat_press_modifiers_ = modifiers;
-        repeat_modifiers_ = modifiers;
-        copyText(repeat_text_, event.text);
-    }
-
-    if (callback_) {
-        callback_(event);
-    }
-}
-
-void KeyboardHost::emitAutoRepeat() {
-    if (!repeater_.poll(esp_timer_get_time())) {
-        return;
-    }
-    KeyEvent event = mapper_.makeRepeatEvent(repeat_usage_, repeat_modifiers_);
-    if (repeat_modifiers_ == repeat_press_modifiers_) {
-        // The modifiers did not change. The repeat types the same text as the press. Thus
-        // a composed character (for example "\xC3\xA9") repeats correctly.
-        copyText(event.text, repeat_text_);
-    }
-    if (callback_) {
-        callback_(event);
+    if (!report_len_warned_) {
+        ESP_LOGW(TAG, "Invalid HID report (length %u); ignoring", static_cast<unsigned>(len));
+        report_len_warned_ = true;
     }
 }
 
@@ -304,7 +244,7 @@ void KeyboardHost::keyboardHostTask(void* arg) {
     ESP_LOGI(TAG, "Keyboard host task running");
 
     while (host->running_.load()) {
-        host->emitAutoRepeat();
+        host->pipeline_.pollRepeat(esp_timer_get_time());
 
         uint32_t event_flags = 0;
         usb_host_lib_handle_events(pdMS_TO_TICKS(10), &event_flags);
