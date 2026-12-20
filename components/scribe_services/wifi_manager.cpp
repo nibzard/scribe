@@ -25,6 +25,7 @@
 
 #if SCRIBE_WIFI_AVAILABLE
 #include <esp_wifi.h>
+#include <esp_wifi_default.h>
 #include <esp_netif.h>
 #endif
 
@@ -65,32 +66,6 @@ int64_t nowMs() {
 
 }  // namespace
 
-#if SCRIBE_WIFI_REMOTE
-static esp_err_t prepareRemoteWiFiHardware() {
-#if defined(CONFIG_SCRIBE_WOKWI_SIM) && CONFIG_SCRIBE_WOKWI_SIM
-    return ESP_ERR_NOT_SUPPORTED;
-#else
-    tab5::IOExpander& io = tab5::IOExpander::getInstance();
-    esp_err_t ret = io.init();
-    if (ret != ESP_OK) {
-        return ret;
-    }
-
-    ret = io.setWlanPower(true);
-    if (ret != ESP_OK) {
-        return ret;
-    }
-
-    ret = io.setWifiAntennaExternal(false);
-    if (ret != ESP_OK) {
-        ESP_LOGW(TAG, "Failed to set WiFi antenna: %s", esp_err_to_name(ret));
-    }
-    vTaskDelay(pdMS_TO_TICKS(20));
-    return ESP_OK;
-#endif
-}
-#endif
-
 #if SCRIBE_WIFI_AVAILABLE
 // The networks of the last scan. Only the worker task uses this array.
 static wifi_ap_record_t s_scan_records[kMaxScanNetworks];
@@ -111,18 +86,6 @@ esp_err_t WiFiManager::init() {
 
     ESP_LOGI(TAG, "Initializing WiFi manager (opportunistic mode)...");
 
-    esp_err_t ret = initWiFiStack();
-    if (ret != ESP_OK) {
-        ESP_LOGW(TAG, "WiFi init failed: %s - WiFi will be unavailable", esp_err_to_name(ret));
-        return ret;
-    }
-
-    initialized_ = true;
-    ESP_LOGI(TAG, "WiFi manager initialized");
-    return ESP_OK;
-}
-
-esp_err_t WiFiManager::initWiFiStack() {
 #if SCRIBE_WIFI_AVAILABLE
     esp_err_t ret = esp_event_loop_create_default();
     if (ret != ESP_OK && ret != ESP_ERR_INVALID_STATE) {
@@ -130,23 +93,90 @@ esp_err_t WiFiManager::initWiFiStack() {
         return ret;
     }
 
-#if SCRIBE_WIFI_REMOTE
-    ret = prepareRemoteWiFiHardware();
-    if (ret != ESP_OK) {
-        ESP_LOGE(TAG, "Failed to power WiFi module: %s", esp_err_to_name(ret));
-        return ret;
-    }
-#endif
-
-    // Initialize TCP/IP stack
+    // The TCP/IP stack starts here, not with the chip: SNTP and the network clients use it
+    // before the first WiFi start.
     ret = esp_netif_init();
     if (ret != ESP_OK && ret != ESP_ERR_INVALID_STATE) {
         ESP_LOGE(TAG, "Failed to initialize netif: %s", esp_err_to_name(ret));
         return ret;
     }
 
+    // The worker task does the work that the event task must not do. It blocks on its
+    // queue, so it costs nothing while WiFi is off.
+    queue_ = xQueueCreate(32, sizeof(Msg));
+    if (!queue_) {
+        ESP_LOGE(TAG, "Failed to create the worker queue");
+        return ESP_ERR_NO_MEM;
+    }
+    if (xTaskCreate(workerLoop, "wifi_mgr", 4096, this, 4, nullptr) != pdPASS) {
+        ESP_LOGE(TAG, "Failed to create the worker task");
+        vQueueDelete(static_cast<QueueHandle_t>(queue_));
+        queue_ = nullptr;
+        return ESP_ERR_NO_MEM;
+    }
+#else
+    ESP_LOGW(TAG, "WiFi is not available in this build");
+    return ESP_ERR_NOT_SUPPORTED;
+#endif
+
+    // The chip gets no power here. The first `setEnabled(true)` powers it.
+    initialized_ = true;
+    ESP_LOGI(TAG, "WiFi manager initialized");
+    return ESP_OK;
+}
+
+esp_err_t WiFiManager::powerOnModule() {
+#if SCRIBE_WIFI_REMOTE
+#if defined(CONFIG_SCRIBE_WOKWI_SIM) && CONFIG_SCRIBE_WOKWI_SIM
+    return ESP_OK;
+#else
+    const int64_t start_ms = nowMs();
+    tab5::IOExpander& io = tab5::IOExpander::getInstance();
+    esp_err_t ret = io.init();
+    if (ret != ESP_OK) {
+        return ret;
+    }
+    ret = io.setWlanPower(true);
+    if (ret != ESP_OK) {
+        return ret;
+    }
+    ret = io.setWifiAntennaExternal(false);
+    if (ret != ESP_OK) {
+        ESP_LOGW(TAG, "Failed to set WiFi antenna: %s", esp_err_to_name(ret));
+    }
+    vTaskDelay(pdMS_TO_TICKS(20));
+    // The transport of esp_hosted stays up. Its deinit and init do not make a clean cycle
+    // on this version (the device aborts on the init after a power cut), and the transport
+    // sees the chip come up through its interrupt.
+    ESP_LOGI(TAG, "The WiFi chip has power (%lld ms)", static_cast<long long>(nowMs() - start_ms));
+    return ESP_OK;
+#endif
+#else
+    return ESP_OK;
+#endif
+}
+
+void WiFiManager::powerOffModule() {
+#if SCRIBE_WIFI_REMOTE
+#if defined(CONFIG_SCRIBE_WOKWI_SIM) && CONFIG_SCRIBE_WOKWI_SIM
+    // The simulator has no chip
+#else
+    tab5::IOExpander::getInstance().setWlanPower(false);
+    ESP_LOGI(TAG, "The WiFi chip has no power");
+#endif
+#endif
+}
+
+esp_err_t WiFiManager::initWiFiStack() {
+#if SCRIBE_WIFI_AVAILABLE
+    esp_err_t ret = powerOnModule();
+    if (ret != ESP_OK) {
+        ESP_LOGE(TAG, "Failed to power the WiFi chip: %s", esp_err_to_name(ret));
+        return ret;
+    }
+
     // Create default WiFi station interface
-    esp_netif_create_default_wifi_sta();
+    sta_netif_ = esp_netif_create_default_wifi_sta();
 
     // Initialize WiFi with default config
     wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT();
@@ -176,22 +206,29 @@ esp_err_t WiFiManager::initWiFiStack() {
         return ret;
     }
 
-    // The worker task does the work that the event task must not do.
-    queue_ = xQueueCreate(32, sizeof(Msg));
-    if (!queue_) {
-        ESP_LOGE(TAG, "Failed to create the worker queue");
-        return ESP_ERR_NO_MEM;
-    }
-    if (xTaskCreate(workerLoop, "wifi_mgr", 4096, this, 4, nullptr) != pdPASS) {
-        ESP_LOGE(TAG, "Failed to create the worker task");
-        vQueueDelete(static_cast<QueueHandle_t>(queue_));
-        queue_ = nullptr;
-        return ESP_ERR_NO_MEM;
-    }
-
+    stack_inited_.store(true);
+    ESP_LOGI(TAG, "WiFi stack ready");
     return ESP_OK;
 #else
     return ESP_ERR_NOT_SUPPORTED;
+#endif
+}
+
+void WiFiManager::deinitWiFiStack() {
+#if SCRIBE_WIFI_AVAILABLE
+    esp_event_handler_unregister(WIFI_EVENT, ESP_EVENT_ANY_ID, &wifi_event_handler);
+    esp_event_handler_unregister(IP_EVENT, IP_EVENT_STA_GOT_IP, &wifi_event_handler);
+
+    esp_err_t ret = esp_wifi_deinit();
+    if (ret != ESP_OK) {
+        ESP_LOGW(TAG, "Failed to deinit WiFi: %s", esp_err_to_name(ret));
+    }
+    if (sta_netif_) {
+        esp_netif_destroy_default_wifi(sta_netif_);
+        sta_netif_ = nullptr;
+    }
+    stack_inited_.store(false);
+    powerOffModule();
 #endif
 }
 
@@ -201,12 +238,15 @@ esp_err_t WiFiManager::setEnabled(bool enabled) {
     if (enabled == was_enabled) {
         return ESP_OK;
     }
-    if (enabled) {
-        ESP_LOGI(TAG, "Enabling WiFi...");
-        return startWiFi();
+    // The worker task does the work. The start of the chip takes time, and the stop takes
+    // the transport down: neither can run on the UI task.
+    Msg msg;
+    msg.type = enabled ? Msg::Type::Start : Msg::Type::Stop;
+    if (!post(msg)) {
+        enabled_.store(false);
+        return ESP_FAIL;
     }
-    ESP_LOGI(TAG, "Disabling WiFi...");
-    return stopWiFi();
+    return ESP_OK;
 #else
     (void)enabled;
     enabled_.store(false);
@@ -216,6 +256,14 @@ esp_err_t WiFiManager::setEnabled(bool enabled) {
 
 esp_err_t WiFiManager::startWiFi() {
 #if SCRIBE_WIFI_AVAILABLE
+    if (!stack_inited_.load()) {
+        esp_err_t ret = initWiFiStack();
+        if (ret != ESP_OK) {
+            enabled_.store(false);
+            return ret;
+        }
+    }
+
     esp_err_t ret = esp_wifi_start();
     if (ret != ESP_OK) {
         ESP_LOGE(TAG, "Failed to start WiFi: %s", esp_err_to_name(ret));
@@ -235,22 +283,23 @@ esp_err_t WiFiManager::stopWiFi() {
     // The events that follow must not start a connection attempt.
     connect_requested_.store(false);
     clearPendingConfig();
+    last_attempt_ms_.store(0);
 
     const bool was_connected = connected_.exchange(false);
-    if (was_connected || isAttemptActive()) {
+    if (stack_inited_.load() && (was_connected || isAttemptActive())) {
         esp_wifi_disconnect();
     }
     link_up_.store(false);
     setTargetSsid("");
 
-    esp_err_t ret = esp_wifi_stop();
-    if (ret != ESP_OK) {
-        ESP_LOGW(TAG, "Failed to stop WiFi: %s", esp_err_to_name(ret));
+    esp_err_t ret = ESP_OK;
+    if (stack_inited_.load()) {
+        ret = esp_wifi_stop();
+        if (ret != ESP_OK) {
+            ESP_LOGW(TAG, "Failed to stop WiFi: %s", esp_err_to_name(ret));
+        }
+        deinitWiFiStack();
     }
-
-    Msg msg;
-    msg.type = Msg::Type::Stopped;
-    post(msg);
 
     if (was_connected) {
         notifyStatus(false, "");
@@ -298,6 +347,11 @@ esp_err_t WiFiManager::startScan(WiFiScanCallback callback) {
 #if SCRIBE_WIFI_AVAILABLE
     if (!enabled_.load()) {
         ESP_LOGE(TAG, "WiFi is not enabled");
+        return ESP_ERR_INVALID_STATE;
+    }
+    if (!stack_inited_.load()) {
+        // The worker task powers the chip and starts the driver after `setEnabled(true)`.
+        ESP_LOGW(TAG, "WiFi is starting. A scan is not possible now");
         return ESP_ERR_INVALID_STATE;
     }
     if (!callback) {
@@ -392,7 +446,7 @@ esp_err_t WiFiManager::disconnect() {
     clearPendingConfig();
 
     const bool was_connected = connected_.exchange(false);
-    if (was_connected || isAttemptActive()) {
+    if (stack_inited_.load() && (was_connected || isAttemptActive())) {
         esp_err_t ret = esp_wifi_disconnect();
         if (ret != ESP_OK) {
             ESP_LOGW(TAG, "Disconnect failed: %s", esp_err_to_name(ret));
@@ -694,7 +748,12 @@ void WiFiManager::processMessage(const Msg& msg) {
             startRequestedConnection();
             break;
 
-        case Msg::Type::Stopped:
+        case Msg::Type::Start:
+            startWiFi();
+            break;
+
+        case Msg::Type::Stop:
+            stopWiFi();
             reconnect_pending_ = false;
             finishScan(nullptr);
             break;

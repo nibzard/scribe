@@ -53,15 +53,20 @@ class WiFiManager {
 public:
     static WiFiManager& getInstance();
 
-    // Initialize WiFi
+    // Initialize WiFi. The function creates the worker task. The WiFi chip gets no power
+    // here: the first `setEnabled(true)` powers it and starts the driver.
     esp_err_t init();
 
-    // Enable/disable WiFi. After the start, the driver connects by itself to the network of
-    // the last connection.
+    // Enable/disable WiFi. The worker task does the work: the start powers the chip and
+    // starts the driver, then the driver connects by itself to the network of the last
+    // connection. The stop stops the driver and removes the power of the chip.
     esp_err_t setEnabled(bool enabled);
 
     // Check if WiFi is enabled
     bool isEnabled() const { return enabled_.load(); }
+
+    // True while the WiFi chip has power and the driver is ready
+    bool isPowered() const { return stack_inited_.load(); }
 
     // Check if the device has an IP address
     bool isConnected() const { return connected_.load(); }
@@ -129,7 +134,8 @@ private:
             GotIp,          // the device has an IP address
             StaStart,       // the driver started the station
             Connect,        // `connect()` got a network
-            Stopped         // `stopWiFi()` stopped the driver
+            Start,          // `setEnabled(true)`: power the chip and start the driver
+            Stop            // `setEnabled(false)`: stop the driver and power the chip off
         };
         Type type;
         // ScanDone: status of the scan (0 is a success)
@@ -150,6 +156,8 @@ private:
     std::atomic<int64_t> last_attempt_ms_{0};
     // `init()` ran without error
     bool initialized_ = false;
+    // The chip has power and the driver is ready
+    std::atomic<bool> stack_inited_{false};
 
     // Guards the eight members that follow
     mutable std::mutex mutex_;
@@ -170,14 +178,28 @@ private:
     int64_t next_attempt_ms_ = 0;
     uint32_t reconnect_delay_ms_ = 0;
     int64_t scan_deadline_ms_ = 0;
+    // The station interface of the driver. The type is `esp_netif_t*`.
+    void* sta_netif_ = nullptr;
 
-    // Initialize WiFi stack
+    // Give the chip power and start the transport to it
+    esp_err_t powerOnModule();
+
+    // Stop the transport and remove the power of the chip
+    void powerOffModule();
+
+    // Power the chip, then start the network interface and the driver. The worker task
+    // calls the function when the stack is down.
     esp_err_t initWiFiStack();
 
-    // Configure and start WiFi
+    // Stop the driver, destroy the network interface, and power the chip off. The worker
+    // task calls the function.
+    void deinitWiFiStack();
+
+    // Start the driver. The worker task calls the function: the start of the chip takes
+    // time.
     esp_err_t startWiFi();
 
-    // Stop WiFi
+    // Stop the driver and power the chip off. The worker task calls the function.
     esp_err_t stopWiFi();
 
     // A connection attempt started less than `kAttemptWindowMs` ago and did not report, or
