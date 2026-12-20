@@ -28,6 +28,11 @@ void touchInterruptCallback(esp_lcd_touch_handle_t tp) {
     lvgl_port_task_wake(LVGL_PORT_EVENT_TOUCH, nullptr);
 }
 
+// The handler of the GPIO ISR service
+void touchGpioIsr(void* arg) {
+    touchInterruptCallback(static_cast<esp_lcd_touch_handle_t>(arg));
+}
+
 }  // namespace
 
 TouchST7123& TouchST7123::getInstance() {
@@ -113,8 +118,15 @@ esp_err_t TouchST7123::init(int width, int height) {
         return ret;
     }
 
-    // The interrupt pin of the panel wakes the LVGL port task for each report.
-    ret = esp_lcd_touch_register_interrupt_callback(touch_, touchInterruptCallback);
+    // The interrupt pin of the panel wakes the LVGL port task for each report. Another
+    // driver installs the GPIO ISR service at boot. A second install logs an error, so the
+    // handler goes in directly; the framework installs the service only when it is missing.
+    ret = gpio_isr_handler_add(kTouchIntPin, touchGpioIsr, touch_);
+    if (ret == ESP_ERR_INVALID_STATE) {
+        ret = esp_lcd_touch_register_interrupt_callback(touch_, touchInterruptCallback);
+    } else if (ret == ESP_OK) {
+        ret = gpio_intr_enable(kTouchIntPin);
+    }
     if (ret != ESP_OK) {
         ESP_LOGW("SCRIBE_TOUCH_ST7123", "Touch interrupt registration failed: %s",
                  esp_err_to_name(ret));
