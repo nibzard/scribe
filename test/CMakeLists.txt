@@ -121,6 +121,10 @@ else()
     # test_wifi_policy builds the policy of the WiFi connection, which has no I/O.
     add_scribe_test(test_wifi_policy "${CMAKE_CURRENT_LIST_DIR}/test_wifi_policy.cpp"
                     "${SCRIBE_SERVICES_DIR}/wifi_policy.cpp")
+    # test_save_coordinator builds the decisions of the save logic of the app, which has no I/O.
+    add_scribe_test(test_save_coordinator "${CMAKE_CURRENT_LIST_DIR}/test_save_coordinator.cpp"
+                    "${CMAKE_CURRENT_LIST_DIR}/../main/save_coordinator.cpp")
+    target_include_directories(test_save_coordinator PRIVATE "${CMAKE_CURRENT_LIST_DIR}/../main")
     # test_fonts reads files of the repository: the sources of the keyboard layouts and the
     # generated fonts. Thus it is a test of the host only. SCRIBE_ROOT is the root of the
     # repository.

@@ -15,6 +15,7 @@
 #include "app_event.h"
 #include "app_build_info.h"
 #include "diagnostics_report.h"
+#include "save_coordinator.h"
 #include "ble_probe.h"  // TEST ONLY: BLE keyboard spike, docs/plans/ble-keyboard.md Phase 0
 
 #include "storage_manager.h"
@@ -160,41 +161,10 @@ struct StorageRequest {
     size_t cursor_pos = 0;
 };
 
-// A command of the user that must wait for the save of the open document
-enum class PendingAction : uint8_t {
-    None,
-    OpenProject,
-    ArchiveProject,
-    // A command of the Export screen: "send_to_computer", "sd_md", or "sd_txt"
-    ExportCommand,
-    EnterUsbStorage,
-    Sleep,
-    PowerOff
-};
-
-// The state of the save logic and of the commands. Only the UI task reads and writes it.
+// The state of the commands and of the screens. The save logic is in `g_saves`. Only the UI
+// task reads and writes it.
 struct UiState {
-    // The revision of the text that is on the card
-    uint64_t last_saved_revision = 0;
-    uint64_t last_seen_revision = 0;
-    int inflight_saves = 0;
-    // The number changes when the document in the editor changes. A result of a save has the
-    // number of its document.
-    uint32_t save_generation = 0;
-
-    PendingAction pending_action = PendingAction::None;
-    std::string pending_param;
-
-    // The save before `forced_action` failed. The same command a second time runs without
-    // a save.
-    PendingAction forced_action = PendingAction::None;
-    std::string forced_param;
-    TickType_t forced_at = 0;
-    uint32_t forced_generation = 0;
-
-    TickType_t last_edit_time = 0;
     int autosave_interval_minutes = 0;
-    TickType_t autosave_delay = 0;
     TickType_t last_orientation_check = 0;
 
     // A computer was connected in this USB drive mode
@@ -211,14 +181,17 @@ struct UiState {
 
 static UiState g_state;
 
+// The save logic of the open document. Only the UI task uses it.
+static SaveCoordinator g_saves;
+
 static SpaceHoldDetector g_space_hold;
 
 // Forward declarations
 static void ui_task(void* arg);
 static void storage_task(void* arg);
-static void runAction(PendingAction action, const std::string& param);
-static void requestAction(PendingAction action, const std::string& param);
-static bool queueSave(bool user_requested);
+static void runCommand(SaveCommand action, const std::string& param);
+static void requestAction(SaveCommand action, const std::string& param);
+static bool tryQueueSave(bool user_requested);
 static void resetSaveState();
 
 // ---- Events and requests -------------------------------------------------------------------
@@ -329,6 +302,10 @@ static bool queueSimpleRequest(StorageRequestType type) {
 }
 
 // ---- The save logic. The functions run on the UI task. --------------------------------------
+//
+// `g_saves` makes the decisions (see save_coordinator.h). The functions here report what
+// happened and do what the decision says: put a save in the queue, run a command, or tell
+// the user.
 
 static bool hasOpenProject() {
     return !g_ui->getCurrentProjectId().empty();
@@ -340,10 +317,7 @@ static bool isDocumentDirty() {
     if (!g_editor) {
         return false;
     }
-    if (g_editor->getRevision() != g_state.last_saved_revision) {
-        return true;
-    }
-    return !hasOpenProject() && g_editor->getLength() > 0;
+    return g_saves.isDirty(g_editor->getRevision(), hasOpenProject(), g_editor->getLength());
 }
 
 // True when a save can start now. A complete text of a save that did not end is on the card
@@ -355,16 +329,6 @@ static bool storageCanSave() {
            !g_state.power_off_waiting;
 }
 
-static void clearPending() {
-    g_state.pending_action = PendingAction::None;
-    g_state.pending_param.clear();
-}
-
-static void clearForced() {
-    g_state.forced_action = PendingAction::None;
-    g_state.forced_param.clear();
-}
-
 static void syncUnsavedFlag() {
     g_ui->setUnsavedChanges(isDocumentDirty());
 }
@@ -372,43 +336,22 @@ static void syncUnsavedFlag() {
 // The text in the editor is on the card, or the editor shows a different document. Text
 // that has no project stays "unsaved".
 static void resetSaveState() {
-    if (g_editor) {
-        g_state.last_saved_revision = g_editor->getRevision();
-        g_state.last_seen_revision = g_state.last_saved_revision;
-    } else {
-        g_state.last_saved_revision = 0;
-        g_state.last_seen_revision = 0;
-    }
-    // The results of the saves of the earlier document have no effect
-    ++g_state.save_generation;
-    g_state.inflight_saves = 0;
-    clearPending();
-    clearForced();
-    g_state.last_edit_time = xTaskGetTickCount();
+    g_saves.documentOnCard(g_editor ? g_editor->getRevision() : 0, xTaskGetTickCount());
     g_ui->setSaving(false);
     g_ui->setUnsavedChanges(false);
 }
 
-// Save the open document on the storage task. The function returns false when the save
-// cannot start.
-static bool queueSave(bool user_requested) {
-    if (!storageCanSave()) {
-        return false;
+// The app does what a decision of the coordinator says about a command.
+static void handleCommandFailure(const CommandFailure& failure) {
+    if (failure.run_now) {
+        runCommand(failure.command, failure.param);
+        return;
     }
-    StorageRequest* req = nullptr;
-    if (!makeRequest(StorageRequestType::Save, req)) {
-        return false;
+    if (failure.write_error) {
+        toastKey("storage.write_error");
+        return;
     }
-    req->snapshot = g_editor->createSnapshot(g_ui->getCurrentProjectId());
-    req->user_requested = user_requested;
-    req->generation = g_state.save_generation;
-
-    if (!queueStorageRequest(req)) {
-        return false;
-    }
-    ++g_state.inflight_saves;
-    g_ui->setSaving(true);
-    return true;
+    toastKey("power.unsaved_warning");
 }
 
 static void powerOffNow();
@@ -416,16 +359,16 @@ static void enterUsbStorage();
 static void enterSleep();
 static void startPowerOff();
 
-static void runAction(PendingAction action, const std::string& param) {
+static void runCommand(SaveCommand action, const std::string& param) {
     switch (action) {
-        case PendingAction::None:
+        case SaveCommand::None:
             break;
-        case PendingAction::OpenProject:
+        case SaveCommand::OpenProject:
             // `UIApp` tells the app through the "project opened" callback. The callback sets
             // the save state for the new document.
             g_ui->openProject(param);
             break;
-        case PendingAction::ArchiveProject: {
+        case SaveCommand::ArchiveProject: {
             const bool was_open = param == g_ui->getCurrentProjectId();
             g_ui->completeProjectArchive(param);
             if (was_open && !hasOpenProject()) {
@@ -434,157 +377,123 @@ static void runAction(PendingAction action, const std::string& param) {
             }
             break;
         }
-        case PendingAction::ExportCommand:
+        case SaveCommand::ExportCommand:
             g_ui->runExportCommand(param);
             break;
-        case PendingAction::EnterUsbStorage:
+        case SaveCommand::EnterUsbStorage:
             enterUsbStorage();
             break;
-        case PendingAction::Sleep:
+        case SaveCommand::Sleep:
             g_ui->flushSettings();
             enterSleep();
             break;
-        case PendingAction::PowerOff:
+        case SaveCommand::PowerOff:
             startPowerOff();
             break;
     }
 }
 
-// The storage task reported the save that must come before a command, and the save failed.
-static void saveBeforeCommandFailed(PendingAction action, const std::string& param) {
-    switch (action) {
-        case PendingAction::Sleep:
-            // Light sleep keeps the memory. The text is still in the editor after the wake,
-            // and the next save writes it.
-            runAction(action, param);
-            return;
-        case PendingAction::EnterUsbStorage:
-            // USB drive mode needs the card. The text stays in the editor.
+// Do what a decision says. The decision is the result of `saveResult`, or the failure of a
+// save that could not start.
+static void handleStep(const SaveResult& result) {
+    switch (result.step) {
+        case SaveStep::QueueSave:
+            // The command waits for the new text of the user. The queue has a free place
+            // or not: in both cases the coordinator knows the state after `tryQueueSave`.
+            (void)tryQueueSave(true);
             break;
-        default:
-            // The user can repeat the command. The repeat goes on without the save.
-            g_state.forced_action = action;
-            g_state.forced_param = param;
-            g_state.forced_at = xTaskGetTickCount();
-            g_state.forced_generation = g_ui->getInputGeneration();
-            toastKey("power.unsaved_warning");
-            return;
+        case SaveStep::RunCommand:
+            runCommand(result.command, result.param);
+            break;
+        case SaveStep::CommandFailed:
+            handleCommandFailure(
+                g_saves.takeCommandFailure(g_ui->getInputGeneration(), xTaskGetTickCount()));
+            break;
+        case SaveStep::RetrySaveLater:
+        case SaveStep::Nothing:
+            break;
     }
-    toastKey("storage.write_error");
 }
 
-// The save before the pending command ended with success.
-static void runPendingActionAfterSave() {
-    if (g_state.inflight_saves > 0) {
-        return;
+// Put a save of the open document in the queue of the storage task. The coordinator decided
+// that the save must start. The function reports the outcome to the coordinator, and it
+// does what a failed start of a save before a command needs. The function returns false
+// when the save did not start.
+static bool tryQueueSave(bool user_requested) {
+    StorageRequest* req = nullptr;
+    if (!makeRequest(StorageRequestType::Save, req)) {
+        SaveResult failed;
+        failed.step = g_saves.saveNotQueued(user_requested, xTaskGetTickCount());
+        handleStep(failed);
+        return false;
     }
-    if (isDocumentDirty()) {
-        // The user typed during the save. The new text goes to the card first.
-        if (queueSave(true)) {
-            return;
-        }
-        PendingAction action = g_state.pending_action;
-        std::string param = std::move(g_state.pending_param);
-        clearPending();
-        saveBeforeCommandFailed(action, param);
-        return;
-    }
+    req->snapshot = g_editor->createSnapshot(g_ui->getCurrentProjectId());
+    req->user_requested = user_requested;
+    req->generation = g_saves.generation();
 
-    PendingAction action = g_state.pending_action;
-    std::string param = std::move(g_state.pending_param);
-    clearPending();
-    runAction(action, param);
+    if (!queueStorageRequest(req)) {
+        // The queue is full: one request is not executed. The command of the user must
+        // not wait for a result that never comes.
+        SaveResult failed;
+        failed.step = g_saves.saveNotQueued(user_requested, xTaskGetTickCount());
+        handleStep(failed);
+        return false;
+    }
+    g_saves.saveQueued(user_requested);
+    g_ui->setSaving(true);
+    return true;
 }
 
 // Run a command that needs the open document on the card. The command waits when a save
 // must come first.
-static void requestAction(PendingAction action, const std::string& param) {
-    const TickType_t now = xTaskGetTickCount();
-
-    // The save before this command failed a short time ago, and the user repeats the
-    // command. The command goes on without the save.
-    if (g_state.forced_action == action && g_state.forced_param == param &&
-        g_ui->getInputGeneration() != g_state.forced_generation &&
-        (now - g_state.forced_at) < pdMS_TO_TICKS(kForceWindowMs)) {
-        clearForced();
-        clearPending();
-        runAction(action, param);
-        return;
+static void requestAction(SaveCommand action, const std::string& param) {
+    const uint32_t now = xTaskGetTickCount();
+    const SaveStep step = g_saves.command(action, param, storageCanSave(), isDocumentDirty(),
+                                          hasOpenProject(), g_ui->getInputGeneration(), now);
+    switch (step) {
+        case SaveStep::RunCommand:
+            runCommand(action, param);
+            break;
+        case SaveStep::QueueSave:
+            (void)tryQueueSave(true);
+            break;
+        case SaveStep::CommandFailed:
+            handleCommandFailure(g_saves.takeCommandFailure(g_ui->getInputGeneration(), now));
+            break;
+        case SaveStep::RetrySaveLater:
+        case SaveStep::Nothing:
+            break;
     }
-
-    if (isDocumentDirty() && hasOpenProject()) {
-        // The text must be on the card before the command runs
-        g_state.pending_action = action;
-        g_state.pending_param = param;
-        if (g_state.inflight_saves == 0 && !queueSave(true)) {
-            clearPending();
-            saveBeforeCommandFailed(action, param);
-        }
-        return;
-    }
-
-    if (g_state.inflight_saves > 0) {
-        // A save is in progress. Its result starts the command.
-        g_state.pending_action = action;
-        g_state.pending_param = param;
-        return;
-    }
-
-    if (isDocumentDirty() && action == PendingAction::PowerOff) {
-        // The text has no project. It cannot go to the card, and it is lost at power off.
-        g_state.forced_action = action;
-        g_state.forced_param = param;
-        g_state.forced_at = now;
-        g_state.forced_generation = g_ui->getInputGeneration();
-        toastKey("power.unsaved_warning");
-        return;
-    }
-
-    // The text is on the card, or the command keeps the text in the memory
-    clearPending();
-    runAction(action, param);
 }
 
 static void handleStorageSaveResult(const Event& event) {
     const bool success = (event.int_param & 1) != 0;
     const bool user_requested = (event.int_param & 2) != 0;
 
-    if (event.param2 != g_state.save_generation) {
+    const SaveResult result =
+        g_saves.saveResult(event.param2, success, user_requested, event.u64_param,
+                           isDocumentDirty(), xTaskGetTickCount());
+    if (result.ignored) {
         // The save wrote a document that the editor does not show anymore
         return;
     }
 
-    if (g_state.inflight_saves > 0) {
-        --g_state.inflight_saves;
-    }
-    if (success && event.u64_param > g_state.last_saved_revision) {
-        g_state.last_saved_revision = event.u64_param;
-    }
-    g_ui->setSaving(g_state.inflight_saves > 0);
+    g_ui->setSaving(g_saves.isSaving());
 
     if (!success) {
         toastKey("storage.write_error");
-        // The autosave tries again after a short time
-        g_state.last_edit_time = xTaskGetTickCount() - (g_state.autosave_delay - pdMS_TO_TICKS(kAutosaveRetryMs));
-        if (g_state.pending_action != PendingAction::None) {
-            PendingAction action = g_state.pending_action;
-            std::string param = std::move(g_state.pending_param);
-            clearPending();
-            saveBeforeCommandFailed(action, param);
-        }
+        // The autosave tries again after a short time. A command that waited fails now.
+        handleStep(result);
         return;
     }
 
     syncUnsavedFlag();
     g_ui->refreshHUD();
 
-    if (user_requested && g_state.pending_action == PendingAction::None && !isDocumentDirty()) {
+    if (result.show_saved_toast) {
         toastKey("hud.saved");
     }
-
-    if (g_state.pending_action != PendingAction::None && g_state.inflight_saves == 0) {
-        runPendingActionAfterSave();
-    }
+    handleStep(result);
 }
 
 // ---- USB drive mode, sleep, and power off. The functions run on the UI task. --------------
@@ -763,7 +672,8 @@ static void handleEvent(const Event& event) {
             g_ui->toggleHUD();
             break;
         case EventType::SAVE_REQUEST:
-            if (!queueSave(true)) {
+            // A save at the request of the user. When it cannot start, the user hears it.
+            if (g_saves.userSave(storageCanSave()) != SaveStep::QueueSave || !tryQueueSave(true)) {
                 toastKey(hasOpenProject() ? "storage.write_error" : "storage.no_project");
             }
             break;
@@ -771,14 +681,14 @@ static void handleEvent(const Event& event) {
             std::string target;
             if (takeStringParam(event, target) && !target.empty() &&
                 target != g_ui->getCurrentProjectId()) {
-                requestAction(PendingAction::OpenProject, target);
+                requestAction(SaveCommand::OpenProject, target);
             }
             break;
         }
         case EventType::PROJECT_ARCHIVE: {
             std::string target;
             if (takeStringParam(event, target) && !target.empty()) {
-                requestAction(PendingAction::ArchiveProject, target);
+                requestAction(SaveCommand::ArchiveProject, target);
             }
             break;
         }
@@ -786,15 +696,15 @@ static void handleEvent(const Event& event) {
             // A command of the Export screen. The open document goes to the card first.
             std::string command;
             if (takeStringParam(event, command) && !command.empty()) {
-                requestAction(PendingAction::ExportCommand, command);
+                requestAction(SaveCommand::ExportCommand, command);
             }
             break;
         }
         case EventType::SLEEP_ENTER:
-            requestAction(PendingAction::Sleep, std::string());
+            requestAction(SaveCommand::Sleep, std::string());
             break;
         case EventType::POWER_OFF:
-            requestAction(PendingAction::PowerOff, std::string());
+            requestAction(SaveCommand::PowerOff, std::string());
             break;
         case EventType::POWER_OFF_EXECUTE:
             powerOffNow();
@@ -803,7 +713,7 @@ static void handleEvent(const Event& event) {
             handleStorageSaveResult(event);
             break;
         case EventType::STORAGE_RECOVERY_PENDING:
-            if (event.param2 == g_state.save_generation) {
+            if (event.param2 == g_saves.generation()) {
                 // The save of the open document did not start: the recovery screen comes first.
                 g_ui->checkCurrentProjectRecovery();
             }
@@ -849,7 +759,7 @@ static void handleEvent(const Event& event) {
             break;
         case EventType::USB_STORAGE_REQUEST:
             if (event.int_param == 1) {
-                requestAction(PendingAction::EnterUsbStorage, std::string());
+                requestAction(SaveCommand::EnterUsbStorage, std::string());
             } else {
                 exitUsbStorage();
             }
@@ -966,26 +876,20 @@ static void uiPeriodicWork() {
     const int minutes = g_ui->getAutosaveIntervalMinutes();
     if (minutes != g_state.autosave_interval_minutes) {
         g_state.autosave_interval_minutes = minutes;
-        g_state.autosave_delay = autosaveDelayFromMinutes(minutes);
+        g_saves.setAutosaveDelay(autosaveDelayFromMinutes(minutes));
     }
 
     if (g_editor) {
-        const uint64_t revision = g_editor->getRevision();
-        if (revision != g_state.last_seen_revision) {
-            g_state.last_seen_revision = revision;
-            g_state.last_edit_time = now;
+        if (g_saves.textChanged(g_editor->getRevision(), now)) {
             syncUnsavedFlag();
         }
 
-        // Save the document after the time without input
-        const TickType_t save_time = g_state.last_edit_time + g_state.autosave_delay;
-        if (isDocumentDirty() && g_state.inflight_saves == 0 && timeReached(save_time, now)) {
-            if (queueSave(false)) {
-                ESP_LOGI(TAG, "Autosave triggered");
-            } else {
-                // The save can start later, for example when the card is available again
-                g_state.last_edit_time = now - (g_state.autosave_delay - pdMS_TO_TICKS(kAutosaveRetryMs));
-            }
+        // Save the document after the time without input. A save that cannot start now
+        // (the card is not there, the queue is full) starts after the retry time; the
+        // coordinator set that time.
+        if (g_saves.autosave(storageCanSave(), isDocumentDirty(), now) == SaveStep::QueueSave &&
+            tryQueueSave(false)) {
+            ESP_LOGI(TAG, "Autosave triggered");
         }
     }
 
@@ -1009,7 +913,8 @@ static void ui_task(void* arg) {
     const bool use_lvgl_port = ui.usesLvglPort();
 
     g_state.autosave_interval_minutes = ui.getAutosaveIntervalMinutes();
-    g_state.autosave_delay = autosaveDelayFromMinutes(g_state.autosave_interval_minutes);
+    g_saves.setTiming(pdMS_TO_TICKS(kForceWindowMs), pdMS_TO_TICKS(kAutosaveRetryMs));
+    g_saves.setAutosaveDelay(autosaveDelayFromMinutes(g_state.autosave_interval_minutes));
 
     // Open the project of the last session. The open runs the recovery check of the project:
     // a complete text of a save that did not end brings the recovery screen before the user

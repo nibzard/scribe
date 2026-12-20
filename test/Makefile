@@ -13,6 +13,7 @@ INPUT_DIR = $(COMPONENTS)/scribe_input
 UTILS_DIR = $(COMPONENTS)/scribe_utils
 SERVICES_DIR = $(COMPONENTS)/scribe_services
 STORAGE_DIR = $(COMPONENTS)/scribe_storage
+MAIN_DIR = ../main
 UNITY_DIR = $(IDF_PATH)/components/unity/unity/src
 UNITY_SRC = $(UNITY_DIR)/unity.c
 UNITY_OBJ = unity.o
@@ -46,7 +47,7 @@ STORAGE_FLAGS = -I$(STORAGE_DIR) -I$(HOST_DIR) -I$(IDF_PATH)/components/json/cJS
 
 TESTS = test_piece_table test_undo_stack test_editor_core test_line_layout \
         test_keymap test_key_report_tracker test_ble_hid test_key_pipeline test_keybinding \
-        test_fonts test_wifi_policy \
+        test_fonts test_wifi_policy test_save_coordinator \
         test_file_utils test_storage_recovery test_storage_metadata
 
 .PHONY: all run clean $(TESTS)
@@ -94,7 +95,11 @@ test_fonts: test_fonts.cpp
 test_wifi_policy: test_wifi_policy.cpp $(SERVICES_DIR)/wifi_policy.cpp
 	$(CXX) $(CXXFLAGS) -o $@ $^ $(UNITY_OBJ)
 
-# The C sources of ESP-IDF compile as C code.
+# test_save_coordinator builds the decisions of the save logic of the app, which has no I/O.
+test_save_coordinator: test_save_coordinator.cpp $(MAIN_DIR)/save_coordinator.cpp
+	$(CXX) $(CXXFLAGS) -I$(MAIN_DIR) -o $@ $^ $(UNITY_OBJ)
+
+$1
 $(UNITY_OBJ): $(UNITY_SRC)
 	$(CC) -std=c11 -O1 -c -o $@ $<
 
