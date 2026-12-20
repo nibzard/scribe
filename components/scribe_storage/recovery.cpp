@@ -27,6 +27,15 @@ bool moveFile(const std::string& from, const std::string& to) {
     return true;
 }
 
+// Make the snapshots folder, then give a path in it that no file has: "<manuscript.md><suffix>",
+// or "<manuscript.md>_2<suffix>", and so on. A file of an earlier recovery stays.
+bool makeSnapshotName(const std::string& project_id, const char* suffix, std::string& out) {
+    const std::string snapshot_dir = std::string(SCRIBE_PROJECTS_DIR) + "/" + project_id +
+                                     "/snapshots";
+    scribe::ioMkdir(snapshot_dir.c_str(), 0755);
+    return scribe::findNewFilePath(snapshot_dir + "/manuscript.md", suffix, out);
+}
+
 }  // namespace
 
 std::string getAutosaveNewPath(const std::string& project_id) {
@@ -86,23 +95,34 @@ bool readRecoveredContent(const std::string& project_id, std::string& out) {
     return scribe::readWholeFile(getAutosaveNewPath(project_id), out) == ESP_OK;
 }
 
+RecoveryCheck checkProjectRecovery(const std::string& project_id) {
+    RecoveryCheck check;
+    check.repair = repairManuscript(project_id);
+    // The repair could not put the manuscript back: the complete text of the stopped save is
+    // still a candidate for the recovery screen.
+    check.needed = checkRecoveryNeeded(project_id);
+    if (check.needed) {
+        check.content_valid = readRecoveredContent(project_id, check.content);
+    }
+    return check;
+}
+
 esp_err_t discardRecoveredContent(const std::string& project_id) {
     const std::string new_path = getAutosaveNewPath(project_id);
     if (!scribe::pathExists(new_path)) {
         return ESP_OK;
     }
 
-    const std::string snapshot_dir = std::string(SCRIBE_PROJECTS_DIR) + "/" + project_id +
-                                     "/snapshots";
-    scribe::ioMkdir(snapshot_dir.c_str(), 0755);
-
+    std::string keep_path;
+    if (!makeSnapshotName(project_id, ".recovered", keep_path)) {
+        return ESP_FAIL;
+    }
     // Keep the recovered text with the snapshots. The user can open the file on a computer.
-    const std::string keep_path = snapshot_dir + "/manuscript.md.recovered";
     if (!moveFile(new_path, keep_path)) {
         return ESP_FAIL;
     }
 
-    ESP_LOGI(TAG, "The recovered text of %s is in the snapshots folder", project_id.c_str());
+    ESP_LOGI(TAG, "The recovered text of %s is in %s", project_id.c_str(), keep_path.c_str());
     return ESP_OK;
 }
 
@@ -112,11 +132,31 @@ esp_err_t keepManuscriptBeforeRestore(const std::string& project_id) {
         return ESP_OK;
     }
 
-    const std::string snapshot_dir = std::string(SCRIBE_PROJECTS_DIR) + "/" + project_id +
-                                     "/snapshots";
-    scribe::ioMkdir(snapshot_dir.c_str(), 0755);
-    if (!moveFile(manuscript, snapshot_dir + "/manuscript.md.before_recovery")) {
+    std::string keep_path;
+    if (!makeSnapshotName(project_id, ".before_recovery", keep_path)) {
         return ESP_FAIL;
     }
+    if (!moveFile(manuscript, keep_path)) {
+        return ESP_FAIL;
+    }
+    ESP_LOGI(TAG, "The manuscript of %s is in %s until the restore ends", project_id.c_str(),
+             keep_path.c_str());
+    return ESP_OK;
+}
+
+esp_err_t restoreRecoveredContent(const std::string& project_id) {
+    const std::string new_path = getAutosaveNewPath(project_id);
+    const std::string manuscript = getManuscriptPath(project_id);
+    if (!scribe::pathExists(new_path)) {
+        return ESP_ERR_NOT_FOUND;
+    }
+    if (scribe::pathExists(manuscript)) {
+        // The manuscript on the card must go to the snapshots folder before it goes away.
+        return ESP_ERR_INVALID_STATE;
+    }
+    if (!moveFile(new_path, manuscript)) {
+        return ESP_FAIL;
+    }
+    ESP_LOGI(TAG, "The recovered text of %s is the manuscript now", project_id.c_str());
     return ESP_OK;
 }

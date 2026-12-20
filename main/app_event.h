@@ -26,6 +26,17 @@ enum class EventType : uint8_t {
     // `param2` is the generation of the document. `u64_param` is the revision of the text
     // that the save wrote.
     STORAGE_SAVE_DONE,
+    // A save did not start: a complete text of a save that did not end is on the card, and
+    // the user did not decide. `param2` is the generation of the save. The UI task shows the
+    // recovery screen for the open project.
+    STORAGE_RECOVERY_PENDING,
+    // The storage task put the recovered text in the place of the manuscript, or it could
+    // not. `int_param`: 1 = the recovered text is the manuscript now. On a failure, the
+    // candidates are still on the card and the user can repeat the restore.
+    STORAGE_RECOVERY_RESTORED,
+    // The storage task moved the recovered text to the snapshots folder, or it could not.
+    // `int_param`: 1 = the text is in the snapshots folder.
+    STORAGE_RECOVERY_DISCARDED,
     STORAGE_MOUNT_RESULT,   // A mount that the user requested ended. `int_param`: 1 = mounted
     STORAGE_FORMAT_STATUS,  // Format progress. `data` is a `StorageFormatStatus`
     EXPORT_DONE,            // The export to the SD card ended. `int_param`: 1 = success

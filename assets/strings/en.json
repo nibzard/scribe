@@ -287,6 +287,7 @@
     "recovery_done": "Recovered \u2713",
     "write_error": "Couldn't save to storage. Your draft is still in memory.",
     "read_error": "Couldn't read the file from the SD card. Nothing was changed.",
+    "repair_failed": "Couldn't put a project file back. Nothing was removed; the recovery screen has the text.",
     "project_missing": "This project is not on the SD card.",
     "manuscript_missing": "The manuscript is not on the SD card. The project is empty until the next save.",
     "no_project": "No project is open. Your text is in the memory only; it is not saved.",

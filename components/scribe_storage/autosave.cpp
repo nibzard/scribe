@@ -101,6 +101,17 @@ esp_err_t AutosaveManager::atomicSave(const std::string& project_path,
         }
     }
 
+    const std::string new_path = project_path + "/autosave.new";
+    const std::string final_path = project_path + "/manuscript.md";
+    if (scribe::pathExists(new_path)) {
+        // A complete text of a save that did not end is on the card, and the user did not
+        // decide about it. The save must not take that text away: `checkProjectRecovery`
+        // brings the recovery screen, and the next save starts after the decision.
+        ESP_LOGW(TAG, "The project %s has a complete text of a save that did not end. The save waits.",
+                 project_path.c_str());
+        return ESP_ERR_INVALID_STATE;
+    }
+
     // Step 1: write the new text to the temporary file
     const std::string tmp_path = project_path + "/autosave.tmp";
     FILE* f = scribe::ioOpen(tmp_path.c_str(), "wb");
@@ -133,9 +144,6 @@ esp_err_t AutosaveManager::atomicSave(const std::string& project_path,
 
     // Step 2: the complete file gets the name "autosave.new". A recovery then knows that
     // this file is complete. "autosave.tmp" is always a file that a failure cut off.
-    const std::string new_path = project_path + "/autosave.new";
-    const std::string final_path = project_path + "/manuscript.md";
-    scribe::ioUnlink(new_path.c_str());  // A complete file of a save that did not end
     if (scribe::ioRename(tmp_path.c_str(), new_path.c_str()) != 0) {
         ESP_LOGE(TAG, "Cannot rename %s to %s: errno %d (%s)", tmp_path.c_str(),
                  new_path.c_str(), errno, strerror(errno));

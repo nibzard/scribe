@@ -797,6 +797,11 @@ void UIApp::showEditor() {
     if (hud_visible_) {
         updateHUD();
     }
+    // A complete text of a save that did not end is on the card. The decision comes before
+    // the user writes on: at the start, at a switch of the project, when the card comes back.
+    if (isRecoveryPending() && recovered_project_id_ == current_project_id_) {
+        showRecovery();
+    }
 }
 
 void UIApp::showMenu() {
@@ -1888,8 +1893,21 @@ bool UIApp::openProjectInternal(const std::string& id) {
         return false;
     }
 
-    // Put the files of the project in a known state before the manuscript is read
-    repairManuscript(id);
+    // Put the files of the project in a known state and look for the complete text of a save
+    // that did not end. The check comes before the manuscript is read.
+    const RecoveryCheck recovery = checkProjectRecovery(id);
+    if (recovery.repair != ESP_OK) {
+        // A file could not move. The manuscript is missing, and the text is where it was.
+        ESP_LOGE(TAG, "The files of %s need a repair that did not end", id.c_str());
+        showToast(strings.get("storage.repair_failed"));
+    }
+    if (recovery.needed) {
+        // The recovery screen comes after the project is open (see `showEditor`). The text of
+        // the stopped save stays on the card until the user decides.
+        setRecoveredContent(id, recovery.content, recovery.content_valid);
+    } else {
+        recovered_project_id_.clear();
+    }
 
     // The folder is the folder of the id. `info.path` is what an older version wrote; the
     // device does not read or write through it.
@@ -1939,6 +1957,11 @@ bool UIApp::openProjectInternal(const std::string& id) {
         editor_->moveCursor(loose_text.size());
         session_start_words_ = editor_->getWordCount();
         unsaved_changes_ = true;
+        if (isRecoveryPending()) {
+            // The text that had no project stays in the editor: a restore cannot replace it.
+            // The recovery screen offers "Keep current".
+            recovery_select_restore_ = false;
+        }
         if (save_request_cb_) {
             save_request_cb_();
         }
@@ -2035,6 +2058,24 @@ bool UIApp::reloadCurrentProject() {
         detachCurrentProject();
         showToast(Strings::getInstance().get("storage.project_missing"));
         return true;
+    }
+
+    // The card comes back (USB drive mode, a new card): the files can be in the state of a
+    // stopped save. The recovery check comes before the manuscript is read.
+    const RecoveryCheck recovery = checkProjectRecovery(current_project_id_);
+    if (recovery.repair != ESP_OK) {
+        ESP_LOGE(TAG, "The files of %s need a repair that did not end", current_project_id_.c_str());
+        showToast(Strings::getInstance().get("storage.repair_failed"));
+    }
+    if (recovery.needed) {
+        setRecoveredContent(current_project_id_, recovery.content, recovery.content_valid);
+        if (unsaved_changes_) {
+            // The text on the card is older than the text in the editor. It goes to the
+            // snapshots folder without a question.
+            requestRecoveryAction(false);
+        }
+        // The app shows the recovery screen. The editor keeps its text until the decision.
+        return false;
     }
 
     if (unsaved_changes_) {
@@ -2247,37 +2288,100 @@ void UIApp::handleSendResult(uint32_t session, const SendResult& result) {
     export_screen_->showSendEnded(strings.get(key));
 }
 
+// Put the decision of the user in the queue of the storage task. The function returns false
+// and keeps the recovery screen when the request cannot start.
+bool UIApp::requestRecoveryAction(bool restore) {
+    if (!recovery_action_cb_ || !recovery_action_cb_(restore, recovered_project_id_)) {
+        ESP_LOGE(TAG, "The recovery request cannot start");
+        showToast(Strings::getInstance().get("storage.write_error"));
+        if (current_screen_ != ScreenType::Recovery) {
+            showRecovery();
+        }
+        return false;
+    }
+    return true;
+}
+
+void UIApp::checkCurrentProjectRecovery() {
+    // A save of the open project did not start: a complete text of a save that did not end is
+    // on the card.
+    if (current_project_id_.empty() || isRecoveryPending()) {
+        return;
+    }
+    const RecoveryCheck recovery = checkProjectRecovery(current_project_id_);
+    if (!recovery.needed) {
+        // The repair put the files in order. The next save starts.
+        return;
+    }
+    setRecoveredContent(current_project_id_, recovery.content, recovery.content_valid);
+    if (unsaved_changes_) {
+        // The text on the card is older than the text in the editor. It goes to the snapshots
+        // folder without a question. The save starts when the storage task is done.
+        requestRecoveryAction(false);
+        return;
+    }
+    showRecovery();
+}
+
 void UIApp::handleRecovery(bool restore) {
     ESP_LOGI(TAG, "Recovery: %s", restore ? "restore" : "keep current");
-    Strings& strings = Strings::getInstance();
 
     const std::string project_id = recovered_project_id_;
-    const bool can_restore = restore && editor_ && !recovered_content_.empty() &&
-                             project_id == current_project_id_;
-
-    if (can_restore) {
-        // The manuscript on the card is not lost. It goes to the snapshots folder.
-        if (keepManuscriptBeforeRestore(project_id) == ESP_OK) {
-            editor_->load(recovered_content_);
-            session_start_words_ = editor_->getWordCount();
-            updateEditor();
-            showToast(strings.get("storage.recovery_done"));
-            // The app writes the recovered text to the card
-            if (save_request_cb_) {
-                save_request_cb_();
-            }
-        } else {
-            showToast(strings.get("storage.write_error"));
-        }
-    } else if (!project_id.empty()) {
-        // Keep the manuscript that is on the card. The recovered text goes to the snapshots
-        // folder, thus the user can read it on a computer.
-        discardRecoveredContent(project_id);
+    if (project_id.empty()) {
+        showEditor();
+        return;
     }
+    // A restore replaces the text of the editor with the text on the card. The editor has
+    // text that is not on the card (text that had no project): that text must not go away,
+    // thus the user keeps the text of the editor.
+    const bool can_restore = restore && editor_ && !unsaved_changes_ &&
+                             project_id == current_project_id_;
+    // The storage task does the moves. The screen stays until the result comes.
+    (void)requestRecoveryAction(can_restore);
+}
 
+void UIApp::handleRecoveryRestored(bool ok) {
+    Strings& strings = Strings::getInstance();
+    if (!ok) {
+        // The candidates are still on the card. The screen stays; the user can repeat.
+        showToast(strings.get("storage.write_error"));
+        return;
+    }
+    // The recovered text is the manuscript on the card now. The editor shows that text.
+    std::string text = recovered_content_;
+    if (!recovered_valid_ && !current_project_id_.empty()) {
+        (void)scribe::readWholeFile(getProjectDir(current_project_id_) + "/manuscript.md", text);
+    }
+    if (editor_) {
+        editor_->load(text);
+        session_start_words_ = editor_->getWordCount();
+        unsaved_changes_ = false;
+    }
+    updateEditor();
+    showToast(strings.get("storage.recovery_done"));
     recovered_content_.clear();
     recovered_project_id_.clear();
+    recovered_valid_ = false;
     showEditor();
+}
+
+void UIApp::handleRecoveryDiscarded(bool ok) {
+    Strings& strings = Strings::getInstance();
+    if (!ok) {
+        // The text is still on the card. The screen stays when it is up; else it comes, and
+        // the user can repeat.
+        showToast(strings.get("storage.write_error"));
+        if (current_screen_ != ScreenType::Recovery) {
+            showRecovery();
+        }
+        return;
+    }
+    recovered_content_.clear();
+    recovered_project_id_.clear();
+    recovered_valid_ = false;
+    if (current_screen_ == ScreenType::Recovery) {
+        showEditor();
+    }
 }
 
 bool UIApp::handleKeyEvent(const KeyEvent& event) {
@@ -2707,9 +2811,11 @@ bool UIApp::isEditorActive() const {
     return current_screen_ == ScreenType::Editor;
 }
 
-void UIApp::setRecoveredContent(const std::string& project_id, const std::string& content) {
+void UIApp::setRecoveredContent(const std::string& project_id, const std::string& content,
+                                bool valid) {
     recovered_project_id_ = project_id;
     recovered_content_ = content;
+    recovered_valid_ = valid;
     recovery_select_restore_ = true;
 }
 

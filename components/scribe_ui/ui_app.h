@@ -282,7 +282,25 @@ public:
     // Applies the policy of the WiFi: starts or stops the WiFi for a request, the schedule,
     // or the end of the work. The periodic work of the UI task calls it.
     void tickWiFiPolicy();
-    void setRecoveredContent(const std::string& project_id, const std::string& content);
+    void setRecoveredContent(const std::string& project_id, const std::string& content, bool valid);
+    // True while a complete text of a save that did not end waits for the decision of the
+    // user. A save does not start then.
+    bool isRecoveryPending() const { return !recovered_project_id_.empty(); }
+    // A save of the open project did not start because that text is on the card. The function
+    // runs the recovery check. The editor has changes that are not on the card: the text on
+    // the card is older, and it goes to the snapshots folder without a question. Else the
+    // recovery screen comes.
+    void checkCurrentProjectRecovery();
+    // The storage task put the recovered text in the place of the manuscript, or it could
+    // not. On a failure, the recovery screen stays: the candidates are still on the card.
+    void handleRecoveryRestored(bool ok);
+    // The storage task moved the recovered text to the snapshots folder, or it could not.
+    void handleRecoveryDiscarded(bool ok);
+    // The app puts the decision of the user in the queue of the storage task. The callback
+    // returns false when the request cannot start.
+    void setRecoveryActionCallback(std::function<bool(bool restore, const std::string& project_id)> cb) {
+        recovery_action_cb_ = std::move(cb);
+    }
     void setSaving(bool saving) { saving_ = saving; }
     bool isSaving() const { return saving_; }
     bool isStorageFormatInProgress() const { return storage_format_in_progress_; }
@@ -327,6 +345,10 @@ private:
     size_t find_index_ = 0;
     std::string recovered_content_;
     std::string recovered_project_id_;
+    // True when `recovered_content_` is the complete text of the stopped save. An empty text
+    // is a complete text.
+    bool recovered_valid_ = false;
+    std::function<bool(bool restore, const std::string& project_id)> recovery_action_cb_;
     std::vector<EditorCore::Match> find_matches_;
 
     std::string current_project_id_;
@@ -472,6 +494,9 @@ private:
     // The send task reported how many characters it typed. Runs on the UI task.
     void updateSendProgress(uint32_t session, size_t sent, size_t total);
     void handleRecovery(bool restore);
+    // Put the decision of the user in the queue of the storage task. The function returns
+    // false when the request cannot start; the recovery screen stays then.
+    bool requestRecoveryAction(bool restore);
     // Set the changed settings for the card. The write comes 1 second after the last change.
     void markSettingsDirty();
     void showAIPrompt();

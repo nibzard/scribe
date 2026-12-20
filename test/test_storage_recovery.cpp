@@ -367,17 +367,22 @@ void test_discard_fails_and_keeps_the_recovered_text_when_the_move_fails() {
     TEST_ASSERT_TRUE(checkRecoveryNeeded(kProject));
 }
 
-// KNOWN GAP (docs/plans/remediation.md, step 4): the move removes a file with the name
-// "manuscript.md.recovered" before it moves the new file. When the move then fails, the
-// recovered text of an earlier recovery is gone.
-void test_known_gap_discard_takes_an_earlier_recovered_file_away_when_the_move_fails() {
+// The recovered text of an earlier recovery is in the snapshots folder. The move takes a
+// name that no file has, thus that text stays even when the move fails.
+void test_discard_keeps_an_earlier_recovered_file() {
     seed(kOldText);
     writeFile(inProject("autosave.new"), kNewText);
     writeFile(inProject("snapshots/manuscript.md.recovered"), "recovered last week\n");
-    failCall(Op::Rename, "manuscript.md.recovered", 1, EIO);
+
+    failCall(Op::Rename, "manuscript.md_2.recovered", 1, EIO);
     TEST_ASSERT_EQUAL(ESP_FAIL, discardRecoveredContent(kProject));
-    TEST_ASSERT_FALSE(fileExists(inProject("snapshots/manuscript.md.recovered")));
+    TEST_ASSERT_EQUAL_STRING("recovered last week\n", readFile(inProject("snapshots/manuscript.md.recovered")).c_str());
     TEST_ASSERT_EQUAL_STRING(kNewText.c_str(), readFile(inProject("autosave.new")).c_str());
+
+    TEST_ASSERT_EQUAL(ESP_OK, discardRecoveredContent(kProject));
+    TEST_ASSERT_EQUAL_STRING(kNewText.c_str(), readFile(inProject("snapshots/manuscript.md_2.recovered")).c_str());
+    TEST_ASSERT_EQUAL_STRING("recovered last week\n", readFile(inProject("snapshots/manuscript.md.recovered")).c_str());
+    TEST_ASSERT_FALSE(checkRecoveryNeeded(kProject));
 }
 
 // The repair cannot move the old manuscript back. The function reports ESP_FAIL and the log
@@ -428,19 +433,116 @@ void test_recovery_is_not_needed_when_the_new_file_has_the_text_of_the_manuscrip
     TEST_ASSERT_FALSE(checkRecoveryNeeded("p_none"));
 }
 
-// KNOWN GAP (docs/plans/remediation.md, step 4): a complete "autosave.new" of an interrupted
-// save is on the card and the user did not decide. A new save removes that file before it
-// writes its own. The text of the interrupted save is gone without a decision.
-void test_known_gap_a_save_takes_an_unresolved_recovery_away() {
+// A complete "autosave.new" of an interrupted save is on the card and the user did not
+// decide. A save does not start: it returns ESP_ERR_INVALID_STATE and writes nothing. The
+// text of the interrupted save is still there for the decision.
+void test_a_save_does_not_start_while_a_recovery_is_undecided() {
     seed(kOldText);
     writeFile(inProject("autosave.new"), kNewText);  // the user did not decide yet
     TEST_ASSERT_TRUE(checkRecoveryNeeded(kProject));
+    clearCalls();
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_STATE, save(kOtherText));
+    TEST_ASSERT_EQUAL_STRING(kOldText.c_str(), readFile(inProject("manuscript.md")).c_str());
+    TEST_ASSERT_EQUAL_STRING(kNewText.c_str(), readFile(inProject("autosave.new")).c_str());
+    TEST_ASSERT_FALSE(fileExists(inProject("autosave.tmp")));
+    TEST_ASSERT_FALSE(called(Op::Write, "autosave"));
+    TEST_ASSERT_TRUE(checkRecoveryNeeded(kProject));
+    TEST_ASSERT_TRUE(logged('W', "did not end"));
+
+    // After the decision, the save starts
+    TEST_ASSERT_EQUAL(ESP_OK, discardRecoveredContent(kProject));
     TEST_ASSERT_EQUAL(ESP_OK, save(kOtherText));
     TEST_ASSERT_EQUAL_STRING(kOtherText.c_str(), readFile(inProject("manuscript.md")).c_str());
+}
+
+// The user restores the recovered text. The manuscript on the card goes to the snapshots
+// folder under a name that no file has. The recovered text becomes the manuscript on the
+// card: the restore is complete before the editor shows it.
+void test_restore_puts_the_recovered_text_in_place_and_keeps_the_manuscript() {
+    seed(kOldText);
+    writeFile(inProject("autosave.new"), kNewText);
+    // The order is the order of the storage task: the manuscript goes first
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_STATE, restoreRecoveredContent(kProject));
+    TEST_ASSERT_EQUAL(ESP_OK, keepManuscriptBeforeRestore(kProject));
+    TEST_ASSERT_FALSE(fileExists(inProject("manuscript.md")));
+    TEST_ASSERT_EQUAL_STRING(kOldText.c_str(), readFile(inProject("snapshots/manuscript.md.before_recovery")).c_str());
+    TEST_ASSERT_EQUAL(ESP_OK, restoreRecoveredContent(kProject));
+    TEST_ASSERT_EQUAL_STRING(kNewText.c_str(), readFile(inProject("manuscript.md")).c_str());
     TEST_ASSERT_FALSE(fileExists(inProject("autosave.new")));
-    TEST_ASSERT_FALSE(fileExists(inProject("snapshots/manuscript.md.recovered")));
     TEST_ASSERT_FALSE(checkRecoveryNeeded(kProject));
-    TEST_ASSERT_TRUE(called(Op::Unlink, "autosave.new"));
+    TEST_ASSERT_EQUAL(ESP_ERR_NOT_FOUND, restoreRecoveredContent(kProject));  // nothing left to do
+
+    // The power fails between the two steps: the next start promotes the recovered text
+    TEST_ASSERT_EQUAL_STRING(kNewText.c_str(), readFile(inProject("manuscript.md")).c_str());
+    restart();
+    TEST_ASSERT_EQUAL_STRING(kNewText.c_str(), readFile(inProject("manuscript.md")).c_str());
+}
+
+// The power fails after the manuscript moved to the snapshots folder and before the
+// recovered text moved in place. The next start brings the recovered text as the manuscript:
+// "autosave.new" is the only text, thus the repair promotes it.
+void test_power_cut_between_keep_and_restore() {
+    seed(kOldText);
+    writeFile(inProject("autosave.new"), kNewText);
+    TEST_ASSERT_EQUAL(ESP_OK, keepManuscriptBeforeRestore(kProject));
+    restart();
+    TEST_ASSERT_EQUAL_STRING(kNewText.c_str(), readFile(inProject("manuscript.md")).c_str());
+    TEST_ASSERT_EQUAL_STRING(kOldText.c_str(), readFile(inProject("snapshots/manuscript.md.before_recovery")).c_str());
+    TEST_ASSERT_FALSE(checkRecoveryNeeded(kProject));
+}
+
+// The move of the recovered text fails: the text is still there, the manuscript is in the
+// snapshots folder, and the user can repeat the restore.
+void test_restore_fails_and_keeps_the_recovered_text() {
+    seed(kOldText);
+    writeFile(inProject("autosave.new"), kNewText);
+    TEST_ASSERT_EQUAL(ESP_OK, keepManuscriptBeforeRestore(kProject));
+    failCall(Op::Rename, "autosave.new", 1, EIO);
+    TEST_ASSERT_EQUAL(ESP_FAIL, restoreRecoveredContent(kProject));
+    TEST_ASSERT_EQUAL_STRING(kNewText.c_str(), readFile(inProject("autosave.new")).c_str());
+    TEST_ASSERT_TRUE(checkRecoveryNeeded(kProject));
+    TEST_ASSERT_EQUAL(ESP_OK, restoreRecoveredContent(kProject));  // the user repeats
+    TEST_ASSERT_EQUAL_STRING(kNewText.c_str(), readFile(inProject("manuscript.md")).c_str());
+}
+
+// An empty recovered text is a complete text: the user saved an empty document.
+void test_an_empty_recovered_text_is_valid() {
+    seed(kOldText);
+    writeFile(inProject("autosave.new"), "");
+    const RecoveryCheck check = checkProjectRecovery(kProject);
+    TEST_ASSERT_EQUAL(ESP_OK, check.repair);
+    TEST_ASSERT_TRUE(check.needed);
+    TEST_ASSERT_TRUE(check.content_valid);
+    TEST_ASSERT_TRUE(check.content.empty());
+}
+
+// The check puts the files in a known state and reads the recovered text in one call.
+void test_check_project_recovery_reads_the_text_after_the_repair() {
+    seed(kOldText, true);
+    // The state after a crash between the two renames of the save
+    removeFile(inProject("manuscript.md"));
+    writeFile(inProject("manuscript.md.old"), kOldText);
+    writeFile(inProject("autosave.new"), kNewText);
+    const RecoveryCheck check = checkProjectRecovery(kProject);
+    TEST_ASSERT_EQUAL(ESP_OK, check.repair);
+    TEST_ASSERT_TRUE(check.needed);
+    TEST_ASSERT_TRUE(check.content_valid);
+    TEST_ASSERT_EQUAL_STRING(kNewText.c_str(), check.content.c_str());
+    TEST_ASSERT_EQUAL_STRING(kOldText.c_str(), readFile(inProject("manuscript.md")).c_str());
+    // The text is still there until the user decides: the next check sees it again
+    TEST_ASSERT_TRUE(checkProjectRecovery(kProject).needed);
+}
+
+// The check reports a repair that could not move the old manuscript back, and the
+// recovered text is still a candidate.
+void test_check_project_recovery_reports_a_failed_repair() {
+    writeFile(inProject("manuscript.md.old"), kOldText);
+    writeFile(inProject("autosave.new"), kNewText);
+    failCall(Op::Rename, "manuscript.md.old", 1, EIO);
+    const RecoveryCheck check = checkProjectRecovery(kProject);
+    TEST_ASSERT_EQUAL(ESP_FAIL, check.repair);
+    TEST_ASSERT_TRUE(check.needed);
+    TEST_ASSERT_EQUAL_STRING(kNewText.c_str(), check.content.c_str());
 }
 
 // ============================================================================
@@ -555,12 +657,18 @@ int main() {
     RUN_TEST(test_discard_keeps_the_recovered_text_with_the_snapshots);
     RUN_TEST(test_keep_manuscript_before_restore_moves_the_manuscript);
     RUN_TEST(test_discard_fails_and_keeps_the_recovered_text_when_the_move_fails);
-    RUN_TEST(test_known_gap_discard_takes_an_earlier_recovered_file_away_when_the_move_fails);
+    RUN_TEST(test_discard_keeps_an_earlier_recovered_file);
     RUN_TEST(test_repair_reports_when_the_old_manuscript_cannot_come_back);
     RUN_TEST(test_repair_cleans_the_temporary_files_next_to_the_manuscript);
     RUN_TEST(test_repair_makes_the_complete_new_file_the_manuscript_when_nothing_else_is_there);
     RUN_TEST(test_recovery_is_not_needed_when_the_new_file_has_the_text_of_the_manuscript);
-    RUN_TEST(test_known_gap_a_save_takes_an_unresolved_recovery_away);
+    RUN_TEST(test_a_save_does_not_start_while_a_recovery_is_undecided);
+    RUN_TEST(test_restore_puts_the_recovered_text_in_place_and_keeps_the_manuscript);
+    RUN_TEST(test_power_cut_between_keep_and_restore);
+    RUN_TEST(test_restore_fails_and_keeps_the_recovered_text);
+    RUN_TEST(test_an_empty_recovered_text_is_valid);
+    RUN_TEST(test_check_project_recovery_reads_the_text_after_the_repair);
+    RUN_TEST(test_check_project_recovery_reports_a_failed_repair);
     RUN_TEST(test_save_now_rotates_the_snapshots);
     RUN_TEST(test_save_now_without_a_change_makes_no_snapshot);
     RUN_TEST(test_save_makes_a_snapshot_at_a_milestone);

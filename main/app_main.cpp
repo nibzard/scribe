@@ -130,6 +130,11 @@ enum class StorageRequestType : uint8_t {
     UsbExit,
     // Remove the ".env" file from the card. The user agreed in the dialog
     DeleteEnvFile,
+    // The user decided about the recovered text of a save that did not end. The manuscript
+    // goes to the snapshots folder, then the recovered text takes its place (Restore), or the
+    // recovered text goes to the snapshots folder (Discard). `project_id` names the project.
+    RestoreRecovered,
+    DiscardRecovered,
     PowerOff
 };
 
@@ -341,11 +346,13 @@ static bool isDocumentDirty() {
     return !hasOpenProject() && g_editor->getLength() > 0;
 }
 
-// True when a save can start now
+// True when a save can start now. A complete text of a save that did not end is on the card
+// and the user did not decide: the storage task refuses the save until the decision.
 static bool storageCanSave() {
     StorageManager& storage = StorageManager::getInstance();
     return hasOpenProject() && storage.isMounted() && !storage.isSuspended() &&
-           !g_ui->isStorageFormatInProgress() && !g_state.power_off_waiting;
+           !g_ui->isStorageFormatInProgress() && !g_ui->isRecoveryPending() &&
+           !g_state.power_off_waiting;
 }
 
 static void clearPending() {
@@ -645,6 +652,11 @@ static void handleCardMountedAgain() {
     } else {
         syncUnsavedFlag();
     }
+    // A complete text of a save that did not end is on the card. The decision comes before
+    // the user writes on.
+    if (g_ui->isRecoveryPending()) {
+        g_ui->showRecovery();
+    }
 }
 
 static void enterSleep() {
@@ -790,6 +802,24 @@ static void handleEvent(const Event& event) {
         case EventType::STORAGE_SAVE_DONE:
             handleStorageSaveResult(event);
             break;
+        case EventType::STORAGE_RECOVERY_PENDING:
+            if (event.param2 == g_state.save_generation) {
+                // The save of the open document did not start: the recovery screen comes first.
+                g_ui->checkCurrentProjectRecovery();
+            }
+            break;
+        case EventType::STORAGE_RECOVERY_RESTORED:
+            if (event.int_param == 1) {
+                // The recovered text is the manuscript on the card and the text of the editor
+                g_ui->handleRecoveryRestored(true);
+                resetSaveState();
+            } else {
+                g_ui->handleRecoveryRestored(false);
+            }
+            break;
+        case EventType::STORAGE_RECOVERY_DISCARDED:
+            g_ui->handleRecoveryDiscarded(event.int_param == 1);
+            break;
         case EventType::STORAGE_MOUNT_RESULT:
             g_ui->handleStorageMountResult(event.int_param == 1);
             break;
@@ -874,7 +904,10 @@ static void handleEvent(const Event& event) {
                 showEnvImportToast(env_outcome);
                 handleCardMountedAgain();
             }
-            g_ui->showAdvanced();
+            // The recovery screen stays up when the card brought a text that needs a decision.
+            if (!g_ui->isRecoveryPending()) {
+                g_ui->showAdvanced();
+            }
 
             // The file shows the keys in plain text. When each key of the file is on the
             // device, the user can delete the file with one command.
@@ -978,12 +1011,10 @@ static void ui_task(void* arg) {
     g_state.autosave_interval_minutes = ui.getAutosaveIntervalMinutes();
     g_state.autosave_delay = autosaveDelayFromMinutes(g_state.autosave_interval_minutes);
 
-    // Open the project of the last session. Read the text of a save that did not end before
-    // the project opens, because `repairManuscript` must come after that read.
+    // Open the project of the last session. The open runs the recovery check of the project:
+    // a complete text of a save that did not end brings the recovery screen before the user
+    // writes on.
     const std::string boot_id = storage.isMounted() ? UIApp::pickStartupProject() : std::string();
-    std::string recovered;
-    const bool has_recovery =
-        !boot_id.empty() && checkRecoveryNeeded(boot_id) && readRecoveredContent(boot_id, recovered);
 
     resetSaveState();
 
@@ -994,20 +1025,19 @@ static void ui_task(void* arg) {
         // The storage screen shows that there is no card. It mounts a card that comes later.
         ui.showStoragePrompt();
     } else {
+        // The editor shows the recovery screen when the project needs a decision
         ui.showEditor();
         if (ui.getCurrentProjectId().empty()) {
             if (boot_id.empty()) {
                 // The card has no project
                 ui.showFirstRun();
             }
-        } else if (has_recovery && ui.getCurrentProjectId() == boot_id) {
-            ui.setRecoveredContent(boot_id, recovered);
-            ui.showRecovery();
         }
     }
-    // A user who enabled Bluetooth but has no bond needs a way to pair without USB.
+    // A user who enabled Bluetooth but has no bond needs a way to pair without USB. The
+    // recovery screen of the project comes first.
     const auto bluetooth = BleKeyboard::status();
-    if (bluetooth.enabled && !bluetooth.paired && storage.isMounted() && !has_recovery)
+    if (bluetooth.enabled && !bluetooth.paired && storage.isMounted() && !ui.isRecoveryPending())
         ui.showBluetooth();
     if (use_lvgl_port) {
         lvgl_port_unlock();
@@ -1062,6 +1092,7 @@ static void handleSaveRequest(const StorageRequest& req) {
     StorageManager& storage = StorageManager::getInstance();
 
     bool success = false;
+    bool recovery_pending = false;
     if (storage.isMounted() && !storage.isSuspended()) {
         AutosaveManager& autosave = AutosaveManager::getInstance();
         DocSnapshot snap{
@@ -1075,7 +1106,11 @@ static void handleSaveRequest(const StorageRequest& req) {
 
         const esp_err_t ret =
             req.user_requested ? autosave.saveNow(snap) : autosave.save(snap);
-        if (ret == ESP_OK) {
+        if (ret == ESP_ERR_INVALID_STATE && checkRecoveryNeeded(snap.project_id)) {
+            // A complete text of a save that did not end is on the card. The UI task brings
+            // the recovery screen; the next save starts after the decision.
+            recovery_pending = true;
+        } else if (ret == ESP_OK) {
             ProjectLibrary::getInstance().updateProjectSavedState(
                 snap.project_id, snap.word_count, getUtcTimestamp());
 
@@ -1110,6 +1145,9 @@ static void handleSaveRequest(const StorageRequest& req) {
     // The save must report a failure. The UI task then knows that the text is not on the card.
     postResultEvent(EventType::STORAGE_SAVE_DONE, (success ? 1 : 0) | (req.user_requested ? 2 : 0),
                     req.generation, req.snapshot.revision);
+    if (recovery_pending) {
+        postResultEvent(EventType::STORAGE_RECOVERY_PENDING, 0, req.generation);
+    }
 }
 
 static void sendFormatStatus(bool done, bool success, const std::string& status,
@@ -1345,6 +1383,37 @@ static void storage_task(void* arg) {
                 break;
             }
 
+            case StorageRequestType::RestoreRecovered: {
+                // The manuscript on the card goes to the snapshots folder, then the recovered
+                // text takes its place. The moves run on this task, one at a time.
+                esp_err_t ret = ESP_ERR_INVALID_STATE;
+                if (storage.isMounted() && !storage.isSuspended()) {
+                    ret = keepManuscriptBeforeRestore(req->project_id);
+                    if (ret == ESP_OK) {
+                        ret = restoreRecoveredContent(req->project_id);
+                    }
+                }
+                if (ret != ESP_OK) {
+                    ESP_LOGW(TAG, "The restore of the recovered text of %s did not end: %s",
+                             req->project_id.c_str(), esp_err_to_name(ret));
+                }
+                postResultEvent(EventType::STORAGE_RECOVERY_RESTORED, ret == ESP_OK ? 1 : 0);
+                break;
+            }
+
+            case StorageRequestType::DiscardRecovered: {
+                esp_err_t ret = ESP_ERR_INVALID_STATE;
+                if (storage.isMounted() && !storage.isSuspended()) {
+                    ret = discardRecoveredContent(req->project_id);
+                }
+                if (ret != ESP_OK) {
+                    ESP_LOGW(TAG, "The recovered text of %s did not go to the snapshots folder: %s",
+                             req->project_id.c_str(), esp_err_to_name(ret));
+                }
+                postResultEvent(EventType::STORAGE_RECOVERY_DISCARDED, ret == ESP_OK ? 1 : 0);
+                break;
+            }
+
             case StorageRequestType::PowerOff: {
                 if (storage.isMounted()) {
                     if (!req->project_id.empty()) {
@@ -1488,6 +1557,18 @@ extern "C" void app_main(void)
     // the file. The callback returns false when the request cannot start.
     ui.setEnvDeleteRequestCallback([]() {
         return queueSimpleRequest(StorageRequestType::DeleteEnvFile);
+    });
+    // The user decided about the recovered text of a save that did not end. The moves run on
+    // the storage task. The callback returns false when the request cannot start.
+    ui.setRecoveryActionCallback([](bool restore, const std::string& project_id) {
+        StorageRequest* req = nullptr;
+        if (!makeRequest(restore ? StorageRequestType::RestoreRecovered
+                                  : StorageRequestType::DiscardRecovered,
+                         req)) {
+            return false;
+        }
+        req->project_id = project_id;
+        return queueStorageRequest(req);
     });
 
     // A project is open. The document in the editor is a different document now, and the
