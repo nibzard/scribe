@@ -473,7 +473,7 @@ static void handleStorageSaveResult(const Event& event) {
 
     const SaveResult result =
         g_saves.saveResult(event.param2, success, user_requested, event.u64_param,
-                           isDocumentDirty(), xTaskGetTickCount());
+                           g_editor->getRevision(), xTaskGetTickCount());
     if (result.ignored) {
         // The save wrote a document that the editor does not show anymore
         return;

@@ -143,7 +143,7 @@ SaveStep SaveCoordinator::saveNotQueued(bool user_requested, uint32_t now) {
 }
 
 SaveResult SaveCoordinator::saveResult(uint32_t generation, bool success, bool user_requested,
-                                       uint64_t revision, bool dirty, uint32_t now) {
+                                       uint64_t revision, uint64_t editor_revision, uint32_t now) {
     SaveResult result;
     if (generation != generation_) {
         // The save wrote a document that the editor does not show anymore
@@ -170,6 +170,9 @@ SaveResult SaveCoordinator::saveResult(uint32_t generation, bool success, bool u
         return result;
     }
 
+    // Compare after recording the completed snapshot. The pre-completion dirty
+    // flag also includes edits already present in this save.
+    const bool dirty = editor_revision != last_saved_revision_;
     if (user_requested && pending_ == SaveCommand::None && !dirty) {
         result.show_saved_toast = true;
     }

@@ -30,7 +30,7 @@ void test_a_user_save_starts_when_the_storage_is_ready() {
     TEST_ASSERT_FALSE(saves.isSaving());
     saves.saveQueued(true);
     TEST_ASSERT_TRUE(saves.isSaving());
-    const SaveResult result = saves.saveResult(saves.generation(), true, true, 2, false, 0);
+    const SaveResult result = saves.saveResult(saves.generation(), true, true, 2, 2, 0);
     TEST_ASSERT_FALSE(result.ignored);
     TEST_ASSERT_TRUE(result.show_saved_toast);
     TEST_ASSERT_FALSE(saves.isSaving());
@@ -51,7 +51,7 @@ void test_a_command_waits_for_its_save_and_runs_once() {
     TEST_ASSERT_EQUAL(SaveStep::QueueSave, saves.command(SaveCommand::ExportCommand, "sd_md", kReady, kDirty, kProject, 1, 0));
     TEST_ASSERT_TRUE(saves.hasPendingCommand());
     saves.saveQueued(true);
-    const SaveResult result = saves.saveResult(saves.generation(), true, true, 2, false, 0);
+    const SaveResult result = saves.saveResult(saves.generation(), true, true, 2, 2, 0);
     TEST_ASSERT_EQUAL(SaveStep::RunCommand, result.step);
     TEST_ASSERT_EQUAL(SaveCommand::ExportCommand, result.command);
     TEST_ASSERT_EQUAL_STRING("sd_md", result.param.c_str());
@@ -93,7 +93,7 @@ void test_a_stale_result_cannot_clear_a_newer_document() {
     TEST_ASSERT_TRUE(saves.generation() != old_generation);
     TEST_ASSERT_FALSE(saves.isSaving());
     TEST_ASSERT_TRUE(saves.isDirty(51, kProject, 0));
-    const SaveResult stale = saves.saveResult(old_generation, true, true, 99, false, 2);
+    const SaveResult stale = saves.saveResult(old_generation, true, true, 99, 99, 2);
     TEST_ASSERT_TRUE(stale.ignored);
     TEST_ASSERT_EQUAL(SaveStep::Nothing, stale.step);
     TEST_ASSERT_EQUAL(50, saves.savedRevision());
@@ -105,11 +105,11 @@ void test_edits_during_a_save_make_the_command_wait_for_a_second_save() {
     SaveCoordinator saves = ready();
     TEST_ASSERT_EQUAL(SaveStep::QueueSave, saves.command(SaveCommand::ArchiveProject, "p_b", kReady, kDirty, kProject, 1, 0));
     saves.saveQueued(true);
-    const SaveResult first = saves.saveResult(saves.generation(), true, true, 2, true, 0);
+    const SaveResult first = saves.saveResult(saves.generation(), true, true, 2, 3, 0);
     TEST_ASSERT_EQUAL(SaveStep::QueueSave, first.step);
     TEST_ASSERT_TRUE(saves.hasPendingCommand());
     saves.saveQueued(true);
-    const SaveResult second = saves.saveResult(saves.generation(), true, true, 3, false, 0);
+    const SaveResult second = saves.saveResult(saves.generation(), true, true, 3, 3, 0);
     TEST_ASSERT_EQUAL(SaveStep::RunCommand, second.step);
     TEST_ASSERT_EQUAL(SaveCommand::ArchiveProject, second.command);
     TEST_ASSERT_FALSE(saves.isSaving());
@@ -120,7 +120,7 @@ void test_a_command_fails_when_its_second_save_cannot_queue() {
     SaveCoordinator saves = ready();
     saves.command(SaveCommand::ExportCommand, "sd_md", kReady, kDirty, kProject, 1, 0);
     saves.saveQueued(true);
-    saves.saveResult(saves.generation(), true, true, 2, true, 0);  // typed during the save
+    saves.saveResult(saves.generation(), true, true, 2, 3, 0);  // typed during the save
     TEST_ASSERT_EQUAL(SaveStep::CommandFailed, saves.saveNotQueued(true, 0));
     TEST_ASSERT_FALSE(saves.hasPendingCommand());
     TEST_ASSERT_EQUAL(SaveCommand::ExportCommand, saves.takeCommandFailure(1, 0).command);
@@ -133,7 +133,7 @@ void test_a_command_waits_for_the_save_in_flight() {
     saves.saveQueued(true);
     TEST_ASSERT_EQUAL(SaveStep::Nothing, saves.command(SaveCommand::Sleep, "", kReady, kDirty, kProject, 1, 0));
     TEST_ASSERT_TRUE(saves.hasPendingCommand());
-    const SaveResult result = saves.saveResult(saves.generation(), true, true, 2, false, 0);
+    const SaveResult result = saves.saveResult(saves.generation(), true, true, 2, 2, 0);
     TEST_ASSERT_EQUAL(SaveStep::RunCommand, result.step);
     TEST_ASSERT_EQUAL(SaveCommand::Sleep, result.command);
     TEST_ASSERT_FALSE(result.show_saved_toast);
@@ -148,7 +148,7 @@ void test_a_newer_command_takes_the_place_of_the_waiting_one() {
     saves.saveQueued(true);
     saves.command(SaveCommand::ArchiveProject, "p_b", kReady, kDirty, kProject, 2, 0);
     TEST_ASSERT_EQUAL(SaveCommand::ArchiveProject, saves.pendingCommand());
-    const SaveResult result = saves.saveResult(saves.generation(), true, true, 2, false, 0);
+    const SaveResult result = saves.saveResult(saves.generation(), true, true, 2, 2, 0);
     TEST_ASSERT_EQUAL(SaveCommand::ArchiveProject, result.command);
 }
 
@@ -157,7 +157,7 @@ void test_sleep_runs_after_a_failed_save() {
     SaveCoordinator saves = ready();
     saves.command(SaveCommand::Sleep, "", kReady, kDirty, kProject, 1, 0);
     saves.saveQueued(true);
-    const SaveResult result = saves.saveResult(saves.generation(), false, true, 2, true, 0);
+    const SaveResult result = saves.saveResult(saves.generation(), false, true, 2, 3, 0);
     TEST_ASSERT_EQUAL(SaveStep::CommandFailed, result.step);
     const CommandFailure failure = saves.takeCommandFailure(1, 0);
     TEST_ASSERT_EQUAL(SaveCommand::Sleep, failure.command);
@@ -173,7 +173,7 @@ void test_usb_storage_does_not_run_after_a_failed_save() {
     SaveCoordinator saves = ready();
     saves.command(SaveCommand::EnterUsbStorage, "", kReady, kDirty, kProject, 1, 0);
     saves.saveQueued(true);
-    TEST_ASSERT_EQUAL(SaveStep::CommandFailed, saves.saveResult(saves.generation(), false, true, 2, true, 0).step);
+    TEST_ASSERT_EQUAL(SaveStep::CommandFailed, saves.saveResult(saves.generation(), false, true, 2, 3, 0).step);
     const CommandFailure failure = saves.takeCommandFailure(1, 0);
     TEST_ASSERT_FALSE(failure.run_now);
     TEST_ASSERT_TRUE(failure.write_error);
@@ -236,7 +236,7 @@ void test_a_failed_save_brings_the_autosave_back_soon() {
     saves.textChanged(2, 0);
     TEST_ASSERT_EQUAL(SaveStep::QueueSave, saves.autosave(kReady, kDirty, kDelay));
     saves.saveQueued(false);
-    const SaveResult result = saves.saveResult(saves.generation(), false, false, 2, true, kDelay);
+    const SaveResult result = saves.saveResult(saves.generation(), false, false, 2, 3, kDelay);
     TEST_ASSERT_EQUAL(SaveStep::Nothing, result.step);
     TEST_ASSERT_FALSE(result.show_saved_toast);
     TEST_ASSERT_TRUE(saves.isDirty(2, kProject, 0));
@@ -251,14 +251,14 @@ void test_the_saved_toast_comes_once() {
     saves.userSave(kReady);
     saves.saveQueued(true);
     // The user typed during the save: the text is not on the card, no toast
-    TEST_ASSERT_FALSE(saves.saveResult(saves.generation(), true, true, 2, true, 0).show_saved_toast);
+    TEST_ASSERT_FALSE(saves.saveResult(saves.generation(), true, true, 2, 3, 0).show_saved_toast);
     saves.userSave(kReady);
     saves.saveQueued(true);
     // An autosave does not bring the toast
-    TEST_ASSERT_FALSE(saves.saveResult(saves.generation(), true, false, 3, false, 0).show_saved_toast);
+    TEST_ASSERT_FALSE(saves.saveResult(saves.generation(), true, false, 3, 3, 0).show_saved_toast);
     saves.userSave(kReady);
     saves.saveQueued(true);
-    TEST_ASSERT_TRUE(saves.saveResult(saves.generation(), true, true, 4, false, 0).show_saved_toast);
+    TEST_ASSERT_TRUE(saves.saveResult(saves.generation(), true, true, 4, 4, 0).show_saved_toast);
 }
 
 // The tick counter wraps: a due time near the wrap is still due.

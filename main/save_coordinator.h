@@ -100,7 +100,7 @@ public:
 
     // The storage task reported a save.
     SaveResult saveResult(uint32_t generation, bool success, bool user_requested,
-                          uint64_t revision, bool dirty, uint32_t now);
+                          uint64_t revision, uint64_t editor_revision, uint32_t now);
 
     // The command failed after the save. The coordinator arms the repeat window when the
     // command needs it, and forgets the command.
