@@ -6,7 +6,6 @@
 #include <esp_err.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
-#include <freertos/semphr.h>
 #include <usb/usb_host.h>
 #if defined(__has_include)
 #if __has_include(<usb/hid_host.h>)
@@ -65,7 +64,6 @@ private:
     uint8_t device_subclass_{0};
     uint8_t device_proto_{0};
     bool report_len_warned_{false};
-    SemaphoreHandle_t task_semaphore_{nullptr};
 
     // USB HID driver callback (device discovery)
     static void hidDriverCallback(hid_host_device_handle_t hid_device_handle,
@@ -85,4 +83,7 @@ private:
 
     // Task entry point
     static void keyboardHostTask(void* arg);
+
+    // Entry point of the task that handles the events of the USB host library
+    static void usbLibTask(void* arg);
 };

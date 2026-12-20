@@ -343,6 +343,14 @@ esp_err_t UIApp::init() {
         }
 #endif
     } else {
+#if !defined(CONFIG_SCRIBE_WOKWI_SIM) || !CONFIG_SCRIBE_WOKWI_SIM
+        // The device has one display, so there is no fallback. lvgl_port_init() succeeded
+        // before the panel failed, thus the port task runs: stop it. app_main does not start
+        // the UI tasks after this error, so nothing uses LVGL from here on.
+        ESP_LOGE(TAG, "MIPI-DSI display init failed: %s", esp_err_to_name(ret));
+        MIPIDSI::deinitLvglPort();
+        return ESP_FAIL;
+#else
         ESP_LOGW(TAG, "MIPI-DSI display init failed: %s", esp_err_to_name(ret));
         ESP_LOGI(TAG, "Falling back to generic display driver");
         if (!lvgl_ready_) {
@@ -367,6 +375,7 @@ esp_err_t UIApp::init() {
         } else {
             ESP_LOGI(TAG, "Generic display driver initialized");
         }
+#endif
     }
 
     // Load settings and theme
@@ -1490,6 +1499,11 @@ void UIApp::runOnUi(std::function<void()> fn) {
     if (xQueueSend(ui_call_queue_, &item, 0) != pdTRUE) {
         delete item;
         ESP_LOGW(TAG, "The UI call queue is full. One call is not executed.");
+        return;
+    }
+    // The UI task blocks on its event queue, so the call needs a wake.
+    if (ui_call_pending_cb_) {
+        ui_call_pending_cb_();
     }
 }
 
@@ -1510,6 +1524,9 @@ bool UIApp::runOnUiWaiting(std::function<void()> fn, uint32_t timeout_ms) {
             return false;
         }
         vTaskDelay(1);
+    }
+    if (ui_call_pending_cb_) {
+        ui_call_pending_cb_();
     }
     return true;
 }

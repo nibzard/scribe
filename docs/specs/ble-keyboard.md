@@ -14,9 +14,10 @@ and its implementation notes move into `DOCS.MD` section 3.
 
 ## 0. Summary
 
-Scribe accepts a keyboard over Bluetooth LE (Low Energy). The first targets are the
-Logitech K380 and the Logitech MX Keys Mini. Both keyboards are BLE only: the K380 has no
-cable, and the MX Keys Mini needs a Logi Bolt receiver for USB.
+Scribe targets the Logitech MX Mechanical Mini and MX Keys Mini over Bluetooth LE.
+The MX Mechanical Mini passed the radio probe. The [original K380 Y-R0056](https://support.logi.com/hc/en-us/articles/360023464473-K380-Technical-Specifications)
+requires Bluetooth Classic, which the ESP32-C6 does not support. The flows below
+describe the planned product. The opt-in probe only tests input over serial.
 
 The ESP32-P4 has no radio. The BLE controller is the ESP32-C6 of the M5Tab5, the same chip
 that does Wi-Fi. The P4 talks to the C6 over the SDIO link of ESP-Hosted. The host stack on
@@ -34,7 +35,7 @@ The feature is off by default. The device remembers one keyboard.
 ## 1. Goal and non-goals
 
 ### Goal
-- The user types on a K380 or an MX Keys Mini with no cable and no receiver.
+- The user types on an MX Mechanical Mini or an MX Keys Mini with no cable and no receiver.
 - The device keeps the pairing after a restart and after sleep.
 - The keyboard connects again by itself when it is on.
 - Typing latency stays below the target of `SPECS.md` section 1 (20 ms on average).
@@ -76,9 +77,7 @@ screen does this in `screen_settings.cpp:465-478`; the Wi-Fi screen does not).
 ### 2.2 Pairing
 1. The user turns the switch on. The status line shows "Not connected" or
    "Searching for the paired keyboard..." when a keyboard is paired.
-2. The user puts the keyboard in pairing mode. On the K380, the user presses an
-   Easy-Switch key that has no pairing. On the MX Keys Mini, the user holds an Easy-Switch
-   key for 3 seconds.
+2. The user holds an Easy-Switch key for three seconds until its LED flashes rapidly.
 3. The user selects "Pair new keyboard". The device scans for 30 seconds. The list shows
    each keyboard with its name and its signal strength.
 4. The user selects a keyboard. The device connects and pairs. The pairing is "Just Works":
@@ -459,7 +458,7 @@ branch of `test/CMakeLists.txt` (`add_scribe_test`).
 
 ### On-device tests (Phase 0 and Phase 6 of the plan)
 1. The boot log shows "HCI over SDIO" and "BLE only".
-2. Pair a K380, type 10 minutes, restart the device, type again with no new pairing.
+2. Pair an MX Mechanical Mini, type 10 minutes, restart the device, type again with no new pairing.
 3. Pair an MX Keys Mini, same test.
 4. Sleep and wake 20 times. The keyboard connects again each time in 5 seconds or less.
 5. Wi-Fi on and Bluetooth keyboard on at the same time. A backup uploads while the user types.

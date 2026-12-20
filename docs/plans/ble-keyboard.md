@@ -8,7 +8,7 @@
 
 | Phase | State | Commit |
 |---|---|---|
-| 0 — Radio path spike | In progress. The gate passed. The keyboard tests wait for the heap of the P4; see the findings below. The probe is on the local branch `test/ble-probe`. | — |
+| 0 — Radio path spike | MX Mechanical Mini pairing and reports verified. See `sdkconfig.ble-probe` and the remaining tests below. | — |
 | 1 — `KeyPipeline` | Done. Host tests and the device build pass. The USB check on the device is open. | `refactor(input): extract KeyPipeline from KeyboardHost` |
 | 2 — Component and HOGP helpers | Not started. Waits for Phase 0. | — |
 | 3 — Service | Not started | — |
@@ -21,7 +21,7 @@
 ## Phase 0 findings (2026-12-20)
 
 Hardware: one M5Tab5, stock C6 firmware (`ESP32C6-WiFi-SDIO-Interface-V1.4.1`), Wi-Fi on
-and associated. Probe: local branch `test/ble-probe`, `main/ble_probe.cpp`.
+and associated. Probe: `main/ble_probe.cpp`.
 
 1. **The gate passed.** The boot log shows `transport: capabilities: 0xd`,
    `Features supported are: * WLAN, - HCI over SDIO, - BLE only`. The NimBLE host on the P4
@@ -50,19 +50,12 @@ and associated. Probe: local branch `test/ble-probe`, `main/ble_probe.cpp`.
    scans with the filter off and with a low duty cycle.
 6. **The host task of NimBLE needs a larger stack.** The low-water mark was 1300 bytes of
    4096 during a scan. Phase 2 sets `CONFIG_BT_NIMBLE_HOST_TASK_STACK_SIZE=5120`.
-7. **The K380 was not on the air.** In 6.5 minutes of scanning, no packet had the HID
-   service UUID (`12 18`) or the keyboard appearance (`19 c1 03`). The keyboard was
-   probably not in pairing mode. The test waits for a check of the LED and of a phone.
-
-What the keyboard tests need before they run: more internal heap (finding 3 and 4). The
-candidates are `CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP=y` and a lower
-`CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL`. Both change the Wi-Fi and belong to the power plan.
-
-Serial capture of this Mac: `/tmp/scribe_serial_reset.py PORT SECONDS OUTFILE [noreset]`
-resets the chip with the reset class of esptool, opens the port again when the USB device
-comes back, and writes the file as the bytes come. The opening of the port resets the
-device. `esptool.py --port PORT --chip esp32p4 --after no_reset read_mac` keeps the chip in
-the bootloader: no application, thus no boot chime, while a build runs.
+7. **MX Mechanical Mini passed.** The original K380 Y-R0056 requires Bluetooth Classic.
+   The MX advertised as `MX MCHNCL`. Cancel discovery before connecting, initiate security
+   on the NimBLE task, then discover services and characteristics sequentially. The
+   encrypted session delivered six eight-byte boot reports from handle 35. The probe
+   used a 10 KiB host stack and had 21,883 bytes of internal memory free after sync.
+   Bonding, reconnection, the MX Keys Mini and the sustained typing test remain open.
 
 ---
 
@@ -96,51 +89,20 @@ without Bluetooth and can merge on its own.
 
 ## Phase 0 — Radio path spike (gate)
 
-**Needs the device.** **Merges no code.** The output is a report in the pull request:
-the features of the C6, the GATT tables of the two keyboards, the heap numbers, and the
-SDIO errors, if any.
+Use the separate hardware build in `DOCS.MD` section 3.6.5. The probe in
+`main/ble_probe.cpp` is disabled in normal firmware. Its serial output contains
+key reports, so use only test input.
 
 ### Steps
-1. Add the block of spec section 4.2 to `sdkconfig.defaults`. Add
-   `# CONFIG_BT_ENABLED is not set` to `sdkconfig.wokwi`. Delete `sdkconfig`. Build for
-   the device. The link succeeds only when `CONFIG_BT_NIMBLE_TRANSPORT_UART=n` is set.
-2. Add a temporary probe to `main/app_main.cpp` after `nvs_flash_init()`
-   (`app_main.cpp:1348-1354`). The probe is a local change and is not committed.
-   - Start: `nimble_port_init()`, `ble_hs_cfg` with the values of spec section 4.5,
-     `ble_store_config_init()`, `nimble_port_freertos_init(probe_task)`.
-   - `probe_task`: `ble_hs_util_ensure_addr(0)`, `ble_hs_id_infer_auto(0, &own_addr_type)`,
-     log the address of the device, then `ble_gap_disc(own_addr_type, 10000, ...)` with an
-     active scan.
-   - The `BLE_GAP_EVENT_DISC` callback logs the name, the address, the address type, the
-     RSSI, and a flag from `advertisementIsKeyboard` (Phase 2 has the function; a copy in
-     the probe is fine).
-   - After `BLE_GAP_EVENT_DISC_COMPLETE`: log `esp_get_free_heap_size()`,
-     `esp_get_minimum_free_heap_size()`, and the high-water mark of the `nimble_host` task.
-     Then `nimble_port_stop()`, `nimble_port_deinit()`, `nimble_port_freertos_deinit()`.
-3. Flash and read the boot log. Find `transport: Features supported are:`. The next lines
-   must have `- HCI over SDIO` and `- BLE only`
-   (`esp_hosted/host/drivers/transport/transport_drv.c:361-373`).
-   - Present: go to step 4.
-   - Absent: the C6 firmware has no BLE controller (R1). Build the slave firmware of
-     ESP-Hosted 1.4.x for the ESP32-C6 (`managed_components/espressif__esp_hosted/slave/`
-     with its `sdkconfig.defaults.esp32c6`, which has `CONFIG_BT_ENABLED=y` and
-     `CONFIG_BT_CONTROLLER_ONLY=y`). Flash it over serial: hold GPIO 9 low during the
-     reset (the C6 has no boot button). Then repeat step 3. This is decision 4 of the
-     spec: flash the development unit and continue. Write in the report of the pull
-     request that each stock unit needs this update.
-4. Put the K380 in pairing mode. Run the probe. Confirm: the keyboard is in the log, the
-   flag is true, the address type is public or random. Power the keyboard off and on. Run
-   the probe again. The address is the same (else R7).
-5. Repeat step 4 with the MX Keys Mini.
-6. Extend the probe: connect to the keyboard, `ble_gattc_disc_all_svcs` and
-   `ble_gattc_disc_all_chrs` for each service. Log the full table. Confirm that the HID
-   service `0x1812` has Protocol Mode `0x2A4E` and Boot Keyboard Input Report `0x2A22`
-   (else R3). Try a write to Protocol Mode and a subscription to `0x2A22` before and after
-   `ble_gap_security_initiate`. Record when the keyboard refuses a request.
-7. Read the whole log. `SDIO read/write error` or `CMD53 timeout` means R2: set
-   `CONFIG_ESP_HOSTED_SDIO_CLOCK_FREQ_KHZ=20000`, delete `sdkconfig`, and repeat.
-8. Record: free heap and minimum free heap before and after the stack, the stack
-   high-water mark of `nimble_host`, the flash size delta of the binary.
+1. Build with `sdkconfig.ble-probe` and flash the resulting application. Check the
+   boot log for HCI over SDIO, BLE support and a successful HCI sync.
+2. Hold an Easy-Switch key for three seconds. Confirm that the MX Mechanical Mini
+   advertises as `MX MCHNCL`, pairs and establishes an encrypted link.
+3. Check HID service 0x1812 for Protocol Mode 0x2A4E and Boot Keyboard Input 0x2A22.
+   Type three letters. Confirm six eight-byte reports. Check the log for SDIO errors
+   and record internal heap and NimBLE task stack headroom.
+4. Repeat with the MX Keys Mini after identifying its advertised name and updating
+   the test filter. Compare addresses across power cycles on the same channel.
 
 ### Acceptance
 - The log shows "HCI over SDIO" and "BLE only".
@@ -151,7 +113,7 @@ SDIO errors, if any.
 - The report is in the pull request.
 
 ### After the phase
-Remove the probe. Keep the lines of `sdkconfig.defaults` for Phase 2.
+Keep the probe in its separate build until the BLE service replaces it.
 
 ---
 
@@ -346,7 +308,7 @@ at the end, or with Phase 3.
 11. `app_main.cpp`: the lambda that posts `KEY_EVENT` (`app_main.cpp:1629-1639`) becomes a
     named function. The USB pipeline and the BLE service get the same function.
 12. On the device, with the log at level debug:
-    - Enable, pair the K380, type in the editor: letters, Shift, Ctrl, AltGr on the HR
+    - Enable, pair the MX Mechanical Mini, type in the editor: letters, Shift, Ctrl, AltGr on the HR
       layout, Caps Lock, the arrows, Esc, a held key.
     - Restart the device. Press a key on the keyboard. The status is `Ready` in 5 s.
     - Disable and enable 10 times. The free heap is the same at each cycle.
@@ -354,7 +316,7 @@ at the end, or with Phase 3.
     - Repeat the pairing with the MX Keys Mini.
 
 ### Acceptance
-- The K380 and the MX Keys Mini type in the editor. A 10-minute session has no lost key and
+- The MX Mechanical Mini and the MX Keys Mini type in the editor. A 10-minute session has no lost key and
   no stuck key.
 - After a restart, the keyboard connects again with no new pairing.
 - 10 cycles of enable and disable: the free heap changes by less than 1 KB.
@@ -420,7 +382,7 @@ at the end, or with Phase 3.
    `bluetooth.unavailable` when the switch goes on.
 
 ### Acceptance
-- The flows of spec sections 2.1 to 2.3 work on the device with the K380.
+- The flows of spec sections 2.1 to 2.3 work on the device with the MX Mechanical Mini.
 - The strings are the strings of spec section 3. `Strings::get` returns no key name on
   the screen.
 - `test_fonts` passes (the new strings are ASCII).
@@ -483,7 +445,7 @@ at the end, or with Phase 3.
    interval of 15 ms or less.
 3. Memory. Record the free heap and the minimum free heap: feature off, feature on and
    `Idle`, on and `Ready`, during a pairing scan.
-4. 30-minute typing session on the K380 with the HR layout. 100k word document open.
+4. 30-minute typing session on the MX Mechanical Mini with the HR layout. 100k word document open.
 5. Documentation:
    - `SPECS.md`: 2.6 (the Advanced row), 3.8 (the row), a section for the `bluetooth.*`
      copy after 3.13, 6.2 (the tasks `nimble_host` and `ble_kbd`), 6.3 (the queue of the
@@ -516,7 +478,7 @@ at the end, or with Phase 3.
 - [ ] `make -C test run` and `ctest` pass with pristine output.
 - [ ] `test_key_pipeline` and `test_hogp` are in both test files.
 - [ ] The device build and the Wokwi build link in a new build directory.
-- [ ] The K380 and the MX Keys Mini pair, type, and connect again after a restart.
+- [ ] The MX Mechanical Mini and the MX Keys Mini pair, type, and connect again after a restart.
 - [ ] The keyboard connects again after sleep and wake in 5 s or less.
 - [ ] Wi-Fi on and the keyboard on at the same time: a backup uploads while the user types.
 - [ ] Esc on the Bluetooth keyboard stops "Send to Computer".

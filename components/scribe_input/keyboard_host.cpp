@@ -6,6 +6,8 @@
 
 static const char* TAG = "SCRIBE_KBD_HOST";
 
+static constexpr uint32_t kRepeatPollMs = 10;
+
 KeyboardHost& KeyboardHost::getInstance() {
     static KeyboardHost instance;
     return instance;
@@ -18,13 +20,6 @@ esp_err_t KeyboardHost::init() {
 #else
     ESP_LOGI(TAG, "Initializing USB HID host keyboard...");
 
-    // Create semaphore for task synchronization
-    task_semaphore_ = xSemaphoreCreateBinary();
-    if (!task_semaphore_) {
-        ESP_LOGE(TAG, "Failed to create semaphore");
-        return ESP_ERR_NO_MEM;
-    }
-
     // Initialize USB host library
     usb_host_config_t host_config = {};
     host_config.intr_flags = ESP_INTR_FLAG_LEVEL1;
@@ -32,7 +27,6 @@ esp_err_t KeyboardHost::init() {
     esp_err_t ret = usb_host_install(&host_config);
     if (ret != ESP_OK) {
         ESP_LOGE(TAG, "Failed to install USB host: %s", esp_err_to_name(ret));
-        vSemaphoreDelete(task_semaphore_);
         return ret;
     }
 
@@ -48,7 +42,6 @@ esp_err_t KeyboardHost::init() {
     if (ret != ESP_OK) {
         ESP_LOGE(TAG, "Failed to install HID host: %s", esp_err_to_name(ret));
         usb_host_uninstall();
-        vSemaphoreDelete(task_semaphore_);
         return ret;
     }
 
@@ -65,8 +58,16 @@ esp_err_t KeyboardHost::start() {
     if (running_.load()) return ESP_OK;
     running_.store(true);
 
+    // The lib task comes first: without it, no device connects.
+    BaseType_t ret = xTaskCreate(usbLibTask, "usb_lib", 3072, this, 4, nullptr);
+    if (ret != pdPASS) {
+        ESP_LOGE(TAG, "Failed to create USB lib task");
+        running_.store(false);
+        return ESP_ERR_NO_MEM;
+    }
+
     // Create keyboard host task
-    BaseType_t ret = xTaskCreate(keyboardHostTask, "kbd_host", 4096, this, 5, nullptr);
+    ret = xTaskCreate(keyboardHostTask, "kbd_host", 4096, this, 5, nullptr);
     if (ret != pdPASS) {
         ESP_LOGE(TAG, "Failed to create keyboard host task");
         running_.store(false);
@@ -84,13 +85,9 @@ esp_err_t KeyboardHost::stop() {
 #else
     running_.store(false);
 
-    // Close device if open
+    // Close device if open. The close wakes the keyboard task, which then sees that it
+    // must stop. Without an open device, the task stops at its next report.
     closeKeyboardDevice();
-
-    // Signal task to wake up
-    if (task_semaphore_) {
-        xSemaphoreGive(task_semaphore_);
-    }
 
     ESP_LOGI(TAG, "Keyboard host stopped");
     return ESP_OK;
@@ -238,6 +235,25 @@ void KeyboardHost::hidDriverCallback(hid_host_device_handle_t hid_device_handle,
 #endif
 }
 
+void KeyboardHost::usbLibTask(void* arg) {
+    (void)arg;
+
+    ESP_LOGI(TAG, "USB lib task running");
+
+    while (true) {
+        // The function returns when a port event comes: a device that connects or
+        // disconnects. Without an event, the task does not wake.
+        uint32_t event_flags = 0;
+        usb_host_lib_handle_events(portMAX_DELAY, &event_flags);
+        if (event_flags & USB_HOST_LIB_EVENT_FLAGS_NO_CLIENTS) {
+            usb_host_device_free_all();
+        }
+        if (event_flags & USB_HOST_LIB_EVENT_FLAGS_ALL_FREE) {
+            ESP_LOGI(TAG, "USB host: all devices freed");
+        }
+    }
+}
+
 void KeyboardHost::keyboardHostTask(void* arg) {
     KeyboardHost* host = static_cast<KeyboardHost*>(arg);
 
@@ -246,19 +262,15 @@ void KeyboardHost::keyboardHostTask(void* arg) {
     while (host->running_.load()) {
         host->pipeline_.pollRepeat(esp_timer_get_time());
 
-        uint32_t event_flags = 0;
-        usb_host_lib_handle_events(pdMS_TO_TICKS(10), &event_flags);
-        if (event_flags & USB_HOST_LIB_EVENT_FLAGS_NO_CLIENTS) {
-            usb_host_device_free_all();
+        // The function returns when a report of the device arrives or when the time is over.
+        // While the user holds a key, a repeat comes due, so the task looks again after
+        // kRepeatPollMs. Without a held key, no repeat is due: the task waits for a report
+        // only.
+        const TickType_t wait =
+            host->pipeline_.repeatActive() ? pdMS_TO_TICKS(kRepeatPollMs) : portMAX_DELAY;
+        if (hid_host_handle_events(wait) != ESP_OK) {
+            break;
         }
-        if (event_flags & USB_HOST_LIB_EVENT_FLAGS_ALL_FREE) {
-            ESP_LOGI(TAG, "USB host: all devices freed");
-        }
-        hid_host_handle_events(pdMS_TO_TICKS(10));
-
-        // Wait for semaphore with timeout
-        xSemaphoreTake(host->task_semaphore_, pdMS_TO_TICKS(10));
-        xSemaphoreGive(host->task_semaphore_);
     }
 
     vTaskDelete(nullptr);

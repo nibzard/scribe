@@ -396,9 +396,14 @@ responsibilities and the core files to start with.
 - `components/scribe_ui/Kconfig`: UI-related build-time settings.
 
 #### 3.6.5 Input + Keyboard
-- On the test branch, `main/ble_probe.cpp` scans for `MX MCHNCL`, cancels discovery
+- The optional hardware probe in `main/ble_probe.cpp` scans for `MX MCHNCL`, cancels discovery
   before connecting, and requests boot keyboard notifications. The probe logs reports
-  over serial for two minutes and does not save a bond.
+  over serial for two minutes and does not save a bond. Use test keystrokes only.
+  It does not send keys to the editor. The default firmware excludes the probe.
+  Build it separately with
+  `idf.py -B build-probe -D SDKCONFIG=build-probe/sdkconfig -D "SDKCONFIG_DEFAULTS=sdkconfig.defaults;sdkconfig.ble-probe" build`.
+- `components/scribe_input/key_pipeline.*` maps boot reports to key events and tracks
+  repeat state. The USB host waits indefinitely when no key can repeat.
 - `components/scribe_input/key_event.*`: Normalized key event model + HID mapping.
 - `components/scribe_input/keymap.*`: Layout mapping (US, UK, DE, FR, HR) with UTF-8 characters.
 - `components/scribe_input/keybinding.*`: High-level shortcut mapping to app actions.

@@ -2,6 +2,7 @@
 #include "../../scribe_services/battery.h"
 #include "../../scribe_services/audio_manager.h"
 #include "../../scribe_services/imu_manager.h"
+#include "../../scribe_services/soc_temperature.h"
 #include "../../scribe_storage/storage_manager.h"
 #include "../../scribe_utils/localization.h"
 #include "../theme/theme.h"
@@ -199,14 +200,29 @@ void ScreenDiagnostics::updateSystemInfo() {
 
     // Audio + IMU status
     AudioManager& audio = AudioManager::getInstance();
-    snprintf(buf, sizeof(buf), "Audio: %s/%s",
-             audio.hasSpeaker() ? "Speaker" : "No speaker",
-             audio.hasMicrophones() ? "Mics" : "No mics");
+    snprintf(buf, sizeof(buf), "Audio: %s",
+             audio.isAvailable() ? "open (speaker, mics)" : "opens on demand");
     addInfoRow(LV_SYMBOL_VOLUME_MAX, buf);
 
     ImuManager& imu = ImuManager::getInstance();
     snprintf(buf, sizeof(buf), "IMU: %s", imu.isAvailable() ? "Ready" : "Not detected");
     addInfoRow(LV_SYMBOL_GPS, buf);
+
+    // Temperature of the chip
+    float die_c = 0.0f;
+    if (soc_temperature::readCelsius(die_c)) {
+        snprintf(buf, sizeof(buf), "SoC: %.1f C", die_c);
+    } else {
+        snprintf(buf, sizeof(buf), "SoC: no value");
+    }
+    addInfoRow(LV_SYMBOL_CHARGE, buf);
+
+    // Internal memory that DMA can reach. The LVGL buffers and the Wi-Fi driver use it.
+    const uint32_t dma_caps = MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL;
+    snprintf(buf, sizeof(buf), "DMA heap: %u KB free, %u KB block",
+             static_cast<unsigned>(heap_caps_get_free_size(dma_caps) / 1024),
+             static_cast<unsigned>(heap_caps_get_largest_free_block(dma_caps) / 1024));
+    addInfoRow(LV_SYMBOL_DRIVE, buf);
 
     // SDK version
     snprintf(buf, sizeof(buf), "ESP-IDF: %s", esp_get_idf_version());

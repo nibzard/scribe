@@ -88,6 +88,7 @@ void test_pipeline_repeats_a_held_key(void) {
     const int64_t press = 1000000;
     TEST_ASSERT_TRUE(p.feed(Report({kA}), press));
 
+    TEST_ASSERT_TRUE(p.pipeline.repeatActive());
     // No repeat before the delay
     TEST_ASSERT_FALSE(p.poll(press + KeyRepeater::kDelayUs - 1));
 
@@ -106,6 +107,7 @@ void test_pipeline_repeats_a_held_key(void) {
     TEST_ASSERT_TRUE(p.feed(Report({}), first + 3 * KeyRepeater::kPeriodUs));
     TEST_ASSERT_EQUAL(1, p.events.size());
     TEST_ASSERT_FALSE(p.events[0].pressed);
+    TEST_ASSERT_FALSE(p.pipeline.repeatActive());
     TEST_ASSERT_FALSE(p.poll(first + 100 * KeyRepeater::kPeriodUs));
 }
 
@@ -134,6 +136,7 @@ void test_pipeline_reset_forgets_the_keys_and_the_repeat(void) {
     Pipeline p;
     TEST_ASSERT_TRUE(p.feed(Report({kA}), 0));
     p.pipeline.reset();
+    TEST_ASSERT_FALSE(p.pipeline.repeatActive());
 
     // The pipeline sends no repeat and no release for the old key
     TEST_ASSERT_FALSE(p.poll(KeyRepeater::kDelayUs + 1000));
@@ -156,6 +159,7 @@ void test_pipeline_reset_clears_caps_lock(void) {
 
     // A reset is a new keyboard: Caps Lock is off
     p.pipeline.reset();
+    TEST_ASSERT_FALSE(p.pipeline.repeatActive());
     p.feed(Report({}), 3000);
     TEST_ASSERT_TRUE(p.feed(Report({kA}), 4000));
     TEST_ASSERT_EQUAL_STRING("a", p.events[0].textString().c_str());

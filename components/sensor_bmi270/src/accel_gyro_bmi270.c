@@ -86,9 +86,9 @@ void accel_gyro_bmi270_enable_sensor(void)
 
     if (rslt == BMI2_OK) {
         ESP_LOGI(TAG, "Set sensors odr and range");
-        config[ACCEL].cfg.acc.odr = BMI2_ACC_ODR_200HZ;  // Accel ODR 200 Hz
+        config[ACCEL].cfg.acc.odr = BMI2_ACC_ODR_100HZ;  // Accel ODR 100 Hz
         config[ACCEL].cfg.acc.range = BMI2_ACC_RANGE_4G;  // Accel range +/-4g
-        config[GYRO].cfg.gyr.odr    = BMI2_GYR_ODR_200HZ;  // Gyro ODR 200 Hz
+        config[GYRO].cfg.gyr.odr    = BMI2_GYR_ODR_100HZ;  // Gyro ODR 100 Hz
         config[GYRO].cfg.gyr.range = BMI2_GYR_RANGE_1000;  // Gyro range +/-1000 dps
         rslt                       = bmi270_set_sensor_config(config, 2, &bmi270);
         bmi2_error_codes_print_result(rslt);

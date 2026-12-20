@@ -35,7 +35,6 @@
 #include "ai_assist.h"
 #include "github_backup.h"
 #include "rtc_time.h"
-#include "audio_manager.h"
 #include "imu_manager.h"
 #include "tab5_i2c.h"
 #include "env_importer.h"
@@ -46,6 +45,7 @@
 #include <m5stack-tab5.hpp>
 #include <esp_err.h>
 #include <esp_log.h>
+#include <esp_timer.h>
 #include <lvgl.h>
 #include "esp_lvgl_port.h"
 #include <cerrno>
@@ -75,6 +75,10 @@ static UIApp* g_ui = nullptr;
 
 // Wait time for a send to a queue from a callback that must not block
 static constexpr uint32_t kQueueWaitMs = 50;
+
+// Period of the timer that wakes the UI task for its periodic work. The events of the
+// queue wake the task at once; this timer is for the work that has no event.
+static constexpr uint32_t kUiTickMs = 250;
 
 // Time in which the user can repeat a command without the save that failed
 static constexpr uint32_t kForceWindowMs = 10000;
@@ -227,6 +231,22 @@ static void postEvent(EventType type, int int_param = 0, uint32_t param2 = 0, ui
     if (xQueueSend(g_event_queue, &ev, 0) != pdTRUE) {
         ESP_LOGW(TAG, "The UI event queue is full. Event %d is dropped.", static_cast<int>(type));
     }
+}
+
+// Put an event in the queue that only wakes the UI task. The UI task runs its periodic
+// work and the calls of `runOnUi` after each event, so the event needs no data. A full
+// queue drops the event without a log line: the next tick comes at once, and a queued
+// call runs at the next event.
+static void postWakeEvent(EventType type) {
+    Event ev{};
+    ev.type = type;
+    (void)xQueueSend(g_event_queue, &ev, 0);
+}
+
+// The timer task calls this function
+static void uiTickCallback(void* arg) {
+    (void)arg;
+    postWakeEvent(EventType::UI_TICK);
 }
 
 // Like `postEvent`, but the function waits for a free place. The UI task must receive the
@@ -873,6 +893,10 @@ static void handleEvent(const Event& event) {
         case EventType::BATTERY_LOW:
             toastKey("power.low_battery");
             break;
+        case EventType::UI_TICK:
+        case EventType::UI_CALL:
+            // The UI task does the work after this function returns.
+            break;
     }
 }
 
@@ -980,7 +1004,10 @@ static void ui_task(void* arg) {
 
     while (true) {
         Event event;
-        if (xQueueReceive(g_event_queue, &event, pdMS_TO_TICKS(5)) == pdTRUE) {
+        // The queue wakes this task: a key, a touch, the result of another task, the tick
+        // of the timer, or a call that `runOnUi` queued. The periodic work runs after each
+        // event.
+        if (xQueueReceive(g_event_queue, &event, portMAX_DELAY) == pdTRUE) {
             if (use_lvgl_port) {
                 lvgl_port_lock(0);
             }
@@ -1354,8 +1381,9 @@ extern "C" void app_main(void)
     }
     ESP_ERROR_CHECK(ret);
 
-    // TEST ONLY: BLE keyboard spike (docs/plans/ble-keyboard.md, Phase 0). Not for a release.
+#if CONFIG_SCRIBE_BLE_PROBE
     ble_probe_start();
+#endif
 
     // Initialize the queues
     g_event_queue = xQueueCreate(32, sizeof(Event));
@@ -1390,13 +1418,7 @@ extern "C" void app_main(void)
     PowerManager& power = PowerManager::getInstance();
     power.init();
 
-    // Initialize audio codec (speaker + mic)
-    AudioManager& audio = AudioManager::getInstance();
-    ret = audio.init();
-    if (ret != ESP_OK) {
-        ESP_LOGW(TAG, "Audio init failed: %s", esp_err_to_name(ret));
-    }
-
+    // The audio path stays closed at boot. AudioManager opens it for a sound.
     // Initialize IMU (BMI270)
     ImuManager& imu = ImuManager::getInstance();
     ret = imu.init();
@@ -1428,6 +1450,12 @@ extern "C" void app_main(void)
     // Create editor instance
     g_editor = new EditorCore();
     ui.setEditor(g_editor);
+
+    // runOnUi() puts a call in a queue of the UI. This event wakes the UI task, which runs
+    // the calls after each event.
+    ui.setUiCallPendingCallback([]() {
+        postWakeEvent(EventType::UI_CALL);
+    });
 
     // The app saves the open document first, then it opens or archives a project
     ui.setProjectOpenRequestCallback([](const std::string& id) {
@@ -1655,6 +1683,18 @@ extern "C" void app_main(void)
     g_space_hold.setTapCallback([]() {
         g_state.space_tap = true;
     });
+
+    // The UI task blocks on its queue. This timer wakes it for the periodic work.
+    const esp_timer_create_args_t ui_tick_args = {
+        .callback = &uiTickCallback,
+        .arg = nullptr,
+        .dispatch_method = ESP_TIMER_TASK,
+        .name = "ui_tick",
+        .skip_unhandled_events = false,
+    };
+    esp_timer_handle_t ui_tick_timer = nullptr;
+    ESP_ERROR_CHECK(esp_timer_create(&ui_tick_args, &ui_tick_timer));
+    ESP_ERROR_CHECK(esp_timer_start_periodic(ui_tick_timer, kUiTickMs * 1000ULL));
 
     // Start tasks
     xTaskCreate(ui_task, "ui_task", 16384, nullptr, 5, nullptr);

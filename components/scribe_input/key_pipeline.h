@@ -35,6 +35,7 @@ public:
 
     // Sends the next repeat event when the repeat time is over. Call the function every
     // 10 ms. `now_us` is a monotonic time, for example the result of `esp_timer_get_time()`.
+    bool repeatActive() const { return repeater_.activeUsage() != 0; }
     void pollRepeat(int64_t now_us);
 
     // A new keyboard starts without held keys, without Caps Lock, and without a dead key.
