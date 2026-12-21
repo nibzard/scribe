@@ -7,40 +7,13 @@
 
 #include <atomic>
 #include <cstddef>
-#include <cstdint>
 #include <functional>
 #include <memory>
 #include <mutex>
 #include <string>
 #include <time.h>
-#include <vector>
 
-// Where the backup goes
-enum class BackupProvider {
-    GITHUB_REPO,   // A file in a repository of GitHub
-    GITHUB_GIST    // A secret Gist of GitHub
-};
-
-enum class BackupStatus {
-    IDLE,     // Off, or on with nothing to upload
-    QUEUED,   // Text changed. The upload waits for a quiet period or for a network.
-    SYNCING,  // An upload runs
-    SUCCESS,  // The last upload was a success
-    FAILED,   // The last upload failed. The device tries again later.
-    CONFLICT  // The file changed on GitHub. The device saved its copy as a second file.
-};
-
-// Why the last upload failed
-enum class BackupError {
-    NONE,
-    NETWORK,       // No connection, a timeout, or the secure connection failed
-    AUTH,          // GitHub does not accept the token, or the token has no permission
-    NOT_FOUND,     // GitHub cannot find the repository or the branch
-    RATE_LIMITED,  // GitHub limits the number of requests
-    TOO_LARGE,     // The document is above the size limit
-    SERVER,        // GitHub reported an error on its side
-    OTHER          // GitHub refused the request for another reason
-};
+#include "backup_queue.h"
 
 // The function runs on the task of the backup when the status changes. It must not call the
 // functions of this class. The interface marshals the call to the UI task.
@@ -48,24 +21,23 @@ using BackupStatusCallback = std::function<void(BackupStatus status)>;
 
 // Cloud backup to GitHub. See SPECS.md section 6.8.
 //
-// A save of a project puts the text of that project in a queue. The task of the backup uploads
-// the text after a quiet period of 15 seconds, and at the latest 5 minutes after the first
-// change. The upload runs on the task of the backup only: a slow network never delays the
-// interface or a save. The device is offline most of the time: the task waits for a network.
-// A failed upload starts again after a wait that doubles each time.
+// A save of a project puts the text of that project in a queue (`BackupQueue`), which also has
+// the rules for the time of each upload. The task of the backup does the uploads: the upload
+// runs on that task only, thus a slow network never delays the interface or a save. The device
+// is offline most of the time: the task waits for a network.
 class GitHubBackup {
 public:
     // Length of a GitHub token in bytes
     static constexpr size_t kMinTokenLength = 20;
     static constexpr size_t kMaxTokenLength = 256;
     // The limit of the text of one project, in bytes
-    static constexpr size_t kMaxContentBytes = 1024 * 1024;
+    static constexpr size_t kMaxContentBytes = BackupQueue::kMaxContentBytes;
     static constexpr size_t kMaxOwnerLength = 39;
     static constexpr size_t kMaxRepoLength = 100;
     static constexpr size_t kMaxBranchLength = 255;
-    static constexpr size_t kMaxProjectIdLength = 128;
+    static constexpr size_t kMaxProjectIdLength = BackupQueue::kMaxProjectIdLength;
     // The largest number of projects with text that waits for an upload
-    static constexpr size_t kMaxQueuedProjects = 16;
+    static constexpr size_t kMaxQueuedProjects = BackupQueue::kMaxQueuedProjects;
 
     static GitHubBackup& getInstance();
 
@@ -140,21 +112,8 @@ private:
     GitHubBackup() = default;
     ~GitHubBackup() = default;
 
-    // The text of one project that waits for an upload
-    struct Item {
-        std::string project_id;
-        // The pointer changes when new text comes. The task of the backup holds its own
-        // pointer during an upload, thus the text that it reads does not change.
-        std::shared_ptr<const std::string> content;
-        uint32_t hash = 0;
-        int64_t first_change_ms = 0;  // When the text became different from the upload
-        int64_t last_change_ms = 0;   // When the last new text came
-        int64_t retry_at_ms = 0;      // The next attempt starts not before this time
-        int failures = 0;
-        // GitHub refused to replace the file, and the second file did not get the text yet.
-        // The next attempt writes the second file only.
-        bool conflicted = false;
-    };
+    using Item = BackupQueue::Item;
+    using UploadResult = BackupQueue::UploadResult;
 
     // The settings that one upload uses
     struct Target {
@@ -165,16 +124,6 @@ private:
         std::string branch;
     };
 
-    // What one upload did
-    struct UploadResult {
-        BackupError error = BackupError::NONE;
-        // True when the file changed on GitHub, and a second file got the text of the device
-        bool conflict_copy_saved = false;
-        // True when the file changed on GitHub, and the second file did not get the text
-        bool conflict_detected = false;
-        bool retry = true;  // False when a new attempt with the same text cannot succeed
-    };
-
     mutable std::mutex mutex_;
     std::atomic<bool> enabled_{false};
     BackupProvider provider_ = BackupProvider::GITHUB_REPO;
@@ -183,19 +132,12 @@ private:
     std::string repo_name_;
     std::string branch_ = "main";
 
-    std::vector<std::shared_ptr<Item>> items_;
-    bool syncing_ = false;   // True while an upload runs
-    // `syncNow()` sets the flag. The task of the backup ignores the quiet period and the wait
-    // after a failure until no text waits.
-    bool force_ = false;
+    // The text that waits for an upload, and the last upload. The task of the backup is the
+    // only caller of `nextDue` and of `applyResult`.
+    BackupQueue backup_queue_;
     BackupStatus last_result_ = BackupStatus::IDLE;
     BackupError last_error_ = BackupError::NONE;
     time_t last_sync_ = 0;
-
-    // The last upload. A new text with the same hash and length does not start an upload.
-    std::string uploaded_id_;
-    uint32_t uploaded_hash_ = 0;
-    size_t uploaded_length_ = 0;
 
     // The other functions set this member under the mutex. The task of the backup copies it
     // under the mutex before a call.
@@ -216,18 +158,8 @@ private:
     BackupStatus statusLocked() const;
     // True when the target is still the target of the settings
     bool targetIsCurrentLocked(const Target& target) const;
-    void removeItemLocked(const std::shared_ptr<Item>& item);
-    // Call with the mutex. Remove the wait after a failure for all text: the user changed the
-    // target or the token, and that can be the cause of the failure.
-    void clearRetriesLocked();
     // Put a message in the queue. A message that is there is sufficient.
     void wake();
-    // Call with the mutex, after an upload
-    void applyResultLocked(const std::shared_ptr<Item>& item,
-                           const std::shared_ptr<const std::string>& uploaded,
-                           const UploadResult& result, const Target& target);
-
-    static bool isDue(const Item& item, int64_t now);
 
     static void workerTask(void* arg);
     void workerLoop();

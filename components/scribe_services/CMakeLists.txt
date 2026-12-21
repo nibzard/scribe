@@ -4,6 +4,7 @@ idf_component_register(SRCS
     "rtc_time.cpp"
     "wifi_manager.cpp"
     "wifi_policy.cpp"
+    "backup_queue.cpp"
     "github_backup.cpp"
     "ai_assist.cpp"
     "audio_manager.cpp"

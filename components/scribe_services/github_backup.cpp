@@ -27,18 +27,6 @@ constexpr const char* kGitHubApiBase = "https://api.github.com";
 constexpr const char* kGistNvsNamespace = "scribe_backup";
 constexpr const char* kDefaultBranch = "main";
 
-// The quiet period after the last change of a project, in milliseconds. The upload starts
-// when no new text comes in this period.
-constexpr int64_t kQuietPeriodMs = 15000;
-// The longest time from the first change of the text to its upload, in milliseconds
-constexpr int64_t kForceAfterMs = 5 * 60 * 1000;
-// The first wait after a failure of the network or of GitHub. The wait doubles each time.
-constexpr int64_t kRetryNetworkMs = 30000;
-// The wait after a failure that a new attempt cannot correct soon: GitHub does not accept
-// the token, or GitHub cannot find the repository.
-constexpr int64_t kRetryConfigMs = 15 * 60 * 1000;
-constexpr int64_t kRetryMaxMs = 30 * 60 * 1000;
-
 // The longest wait of the task of the backup while text waits for an upload
 constexpr TickType_t kPollTicks = pdMS_TO_TICKS(2000);
 // The same, when the device has no network. A new network wakes the task also.
@@ -87,17 +75,6 @@ bool hasOnly(const std::string& text, const char* allowed) {
         }
     }
     return true;
-}
-
-// FNV-1a hash of the bytes of the text. The length is in the hash also.
-uint32_t hashBytes(const char* data, size_t length) {
-    uint32_t hash = 2166136261u;
-    for (size_t i = 0; i < length; ++i) {
-        hash ^= static_cast<unsigned char>(data[i]);
-        hash *= 16777619u;
-    }
-    hash ^= static_cast<uint32_t>(length) * 2654435761u;
-    return hash;
 }
 
 // Encode one part of the path of a URL, or the value of the query. Letters, digits, and
@@ -348,22 +325,12 @@ BackupError classifyResponse(const Response& response) {
     return response.status >= 500 ? BackupError::SERVER : BackupError::OTHER;
 }
 
-// The wait before the next attempt
-int64_t retryDelayMs(BackupError error, int failures) {
-    const bool transient = error == BackupError::NETWORK || error == BackupError::SERVER ||
-                           error == BackupError::RATE_LIMITED;
-    int64_t delay = transient ? kRetryNetworkMs : kRetryConfigMs;
-    for (int i = 1; i < failures && delay < kRetryMaxMs; ++i) {
-        delay *= 2;
-    }
-    return std::min(delay, kRetryMaxMs);
-}
-
 // The key of NVS for the number of the Gist of a project: "gist_" and 8 hex digits. A key of
 // NVS has at most 15 characters.
 std::string gistNvsKey(const std::string& project_id) {
     char key[16];
-    snprintf(key, sizeof(key), "gist_%08" PRIx32, hashBytes(project_id.data(), project_id.size()));
+    snprintf(key, sizeof(key), "gist_%08" PRIx32,
+             BackupQueue::hashBytes(project_id.data(), project_id.size()));
     return key;
 }
 
@@ -486,16 +453,7 @@ bool GitHubBackup::isValidBranch(const std::string& branch) {
 }
 
 bool GitHubBackup::isValidProjectId(const std::string& project_id) {
-    if (project_id.empty() || project_id.size() > kMaxProjectIdLength) {
-        return false;
-    }
-    for (unsigned char c : project_id) {
-        // The id is one part of a path: no slash, and no control character.
-        if (c < 0x20 || c == 0x7F || c == '/') {
-            return false;
-        }
-    }
-    return true;
+    return BackupQueue::isValidProjectId(project_id);
 }
 
 esp_err_t GitHubBackup::start() {
@@ -551,9 +509,8 @@ void GitHubBackup::setEnabled(bool enabled) {
         }
         enabled_.store(enabled);
         if (!enabled) {
-            items_.clear();
+            backup_queue_.clear();
         }
-        force_ = false;
         last_result_ = BackupStatus::IDLE;
         last_error_ = BackupError::NONE;
     }
@@ -583,7 +540,7 @@ esp_err_t GitHubBackup::setToken(const std::string& token) {
         std::lock_guard<std::mutex> lock(mutex_);
         token_ = token;
         // A new token can be the correction of the cause of a failure.
-        clearRetriesLocked();
+        backup_queue_.clearRetries();
     }
     // The log does not show the token.
     ESP_LOGI(TAG, "GitHub token stored");
@@ -626,19 +583,14 @@ esp_err_t GitHubBackup::configure(BackupProvider provider, const std::string& re
         repo_name_ = name;
         branch_ = branch_name;
         if (changed) {
-            // The other target does not have the text of the last upload.
-            uploaded_id_.clear();
-            uploaded_hash_ = 0;
-            uploaded_length_ = 0;
+            // The other target does not have the text of the last upload, and on a new file no
+            // conflict is possible.
+            backup_queue_.targetChanged();
             last_result_ = BackupStatus::IDLE;
             last_error_ = BackupError::NONE;
-            for (const auto& item : items_) {
-                // A new file on GitHub: no conflict is possible.
-                item->conflicted = false;
-            }
         }
         // A new target can be the correction of the cause of a failure.
-        clearRetriesLocked();
+        backup_queue_.clearRetries();
     }
     ESP_LOGI(TAG, "Backup target: %s", provider == BackupProvider::GITHUB_GIST
                                            ? "a secret Gist"
@@ -720,56 +672,16 @@ esp_err_t GitHubBackup::queueLocked(const std::string& project_id,
                  static_cast<unsigned>(content->size()));
         return ESP_ERR_INVALID_SIZE;
     }
-    // An empty document does not change the backup. GitHub keeps the last text.
-    if (content->empty()) {
-        return ESP_OK;
+    switch (backup_queue_.queue(project_id, std::move(content), nowMs())) {
+        case BackupQueue::Result::OK: return ESP_OK;
+        case BackupQueue::Result::INVALID_ARG: return ESP_ERR_INVALID_ARG;
+        case BackupQueue::Result::INVALID_SIZE: return ESP_ERR_INVALID_SIZE;
+        case BackupQueue::Result::NOT_FOUND: return ESP_ERR_NOT_FOUND;
+        case BackupQueue::Result::NO_MEM:
+            ESP_LOGW(TAG, "The backup queue is full, or the device has no memory for the text "
+                          "that waits");
+            return ESP_ERR_NO_MEM;
     }
-
-    const uint32_t hash = hashBytes(content->data(), content->size());
-    if (project_id == uploaded_id_ && hash == uploaded_hash_ &&
-        content->size() == uploaded_length_) {
-        // GitHub has this text from the last upload. Text that was different does not need an
-        // upload now.
-        for (auto it = items_.begin(); it != items_.end(); ++it) {
-            if ((*it)->project_id == project_id) {
-                items_.erase(it);
-                break;
-            }
-        }
-        return ESP_OK;
-    }
-
-    const int64_t now = nowMs();
-    for (const auto& item : items_) {
-        if (item->project_id != project_id) {
-            continue;
-        }
-        if (item->hash == hash && item->content->size() == content->size()) {
-            return ESP_OK;  // The same text waits already.
-        }
-        // The new text replaces the text that waits. The new text was not in a conflict.
-        item->content = std::move(content);
-        item->hash = hash;
-        item->last_change_ms = now;
-        item->conflicted = false;
-        return ESP_OK;
-    }
-
-    if (items_.size() >= kMaxQueuedProjects) {
-        ESP_LOGW(TAG, "The backup queue is full");
-        return ESP_ERR_NO_MEM;
-    }
-    auto* created = new (std::nothrow) Item();
-    if (!created) {
-        return ESP_ERR_NO_MEM;
-    }
-    std::shared_ptr<Item> item(created);
-    item->project_id = project_id;
-    item->content = std::move(content);
-    item->hash = hash;
-    item->first_change_ms = now;
-    item->last_change_ms = now;
-    items_.push_back(std::move(item));
     return ESP_OK;
 }
 
@@ -783,10 +695,9 @@ esp_err_t GitHubBackup::syncNow() {
         if (!enabled_.load() || !configuredLocked()) {
             return ESP_ERR_INVALID_STATE;
         }
-        if (items_.empty()) {
+        if (backup_queue_.requestSyncNow() == BackupQueue::Result::NOT_FOUND) {
             return ESP_ERR_NOT_FOUND;
         }
-        force_ = true;
     }
     wake();
     return ESP_OK;
@@ -804,7 +715,7 @@ BackupError GitHubBackup::getLastError() const {
 
 bool GitHubBackup::isPending() const {
     std::lock_guard<std::mutex> lock(mutex_);
-    return syncing_ || !items_.empty();
+    return backup_queue_.pending();
 }
 
 time_t GitHubBackup::getLastSyncTime() const {
@@ -831,40 +742,12 @@ BackupStatus GitHubBackup::statusLocked() const {
     if (!enabled_.load()) {
         return BackupStatus::IDLE;
     }
-    if (syncing_) {
-        return BackupStatus::SYNCING;
-    }
-    if (items_.empty()) {
-        return last_result_;
-    }
-    // Text waits. A failure shows until the next attempt ends.
-    for (const auto& item : items_) {
-        if (item->failures > 0) {
-            return last_result_;
-        }
-    }
-    return BackupStatus::QUEUED;
+    return backup_queue_.status(last_result_);
 }
 
 bool GitHubBackup::targetIsCurrentLocked(const Target& target) const {
     return provider_ == target.provider && repo_owner_ == target.owner &&
            repo_name_ == target.name && branch_ == target.branch && token_ == target.token;
-}
-
-void GitHubBackup::removeItemLocked(const std::shared_ptr<Item>& item) {
-    for (auto it = items_.begin(); it != items_.end(); ++it) {
-        if (it->get() == item.get()) {
-            items_.erase(it);
-            return;
-        }
-    }
-}
-
-void GitHubBackup::clearRetriesLocked() {
-    for (const auto& item : items_) {
-        item->failures = 0;
-        item->retry_at_ms = 0;
-    }
 }
 
 void GitHubBackup::wake() {
@@ -874,16 +757,6 @@ void GitHubBackup::wake() {
     // A message that is in the queue is sufficient.
     uint8_t message = kMsgWake;
     (void)xQueueSend(queue_, &message, 0);
-}
-
-bool GitHubBackup::isDue(const Item& item, int64_t now) {
-    if (now < item.retry_at_ms) {
-        return false;
-    }
-    if (now - item.first_change_ms >= kForceAfterMs) {
-        return true;
-    }
-    return now - item.last_change_ms >= kQuietPeriodMs;
 }
 
 void GitHubBackup::workerTask(void* arg) {
@@ -897,7 +770,7 @@ void GitHubBackup::workerLoop() {
         TickType_t wait = portMAX_DELAY;
         {
             std::lock_guard<std::mutex> lock(mutex_);
-            if (!items_.empty()) {
+            if (!backup_queue_.empty()) {
                 wait = WiFiManager::getInstance().isConnected() ? kPollTicks : kOfflinePollTicks;
             }
         }
@@ -918,26 +791,15 @@ void GitHubBackup::processDueWork() {
         std::lock_guard<std::mutex> lock(mutex_);
         if (!enabled_.load()) {
             // Off removes the text that waits. An upload that runs ends without a result.
-            items_.clear();
-            force_ = false;
+            backup_queue_.clear();
             return;
         }
-        if (!configuredLocked() || items_.empty()) {
+        if (!configuredLocked()) {
             return;
         }
         // The device is offline most of the time. The text waits for a network.
-        if (!WiFiManager::getInstance().isConnected()) {
-            return;
-        }
-        const int64_t now = nowMs();
-        for (const auto& candidate : items_) {
-            if (force_ || isDue(*candidate, now)) {
-                item = candidate;
-                break;
-            }
-        }
+        item = backup_queue_.nextDue(nowMs(), WiFiManager::getInstance().isConnected());
         if (!item) {
-            force_ = false;
             return;
         }
         target.provider = provider_;
@@ -948,63 +810,23 @@ void GitHubBackup::processDueWork() {
         // The pointer keeps the text the same during the upload, also when new text comes.
         content = item->content;
         conflicted = item->conflicted;
-        syncing_ = true;
     }
 
     const UploadResult result = upload(target, item->project_id, *content, conflicted);
 
     {
         std::lock_guard<std::mutex> lock(mutex_);
-        syncing_ = false;
-        applyResultLocked(item, content, result, target);
-    }
-}
-
-void GitHubBackup::applyResultLocked(const std::shared_ptr<Item>& item,
-                                     const std::shared_ptr<const std::string>& uploaded,
-                                     const UploadResult& result, const Target& target) {
-    const bool same_text = item->content == uploaded;
-    const int64_t now = nowMs();
-
-    if (!enabled_.load()) {
-        removeItemLocked(item);
-        return;
-    }
-
-    if (result.error == BackupError::NONE) {
-        last_error_ = BackupError::NONE;
-        last_result_ = result.conflict_copy_saved ? BackupStatus::CONFLICT : BackupStatus::SUCCESS;
-        item->conflicted = false;
-        if (targetIsCurrentLocked(target)) {
-            // The text is on GitHub at the current target.
-            uploaded_id_ = item->project_id;
-            uploaded_hash_ = item->hash;
-            uploaded_length_ = uploaded->size();
-            if (clockIsSet()) {
-                last_sync_ = time(nullptr);
-            }
+        const BackupQueue::Outcome outcome =
+            backup_queue_.applyResult(item, content, result, targetIsCurrentLocked(target),
+                                      enabled_.load(), nowMs());
+        if (!outcome.recorded) {
+            return;
         }
-        if (same_text) {
-            removeItemLocked(item);
-        } else {
-            // Newer text came during the upload. It goes to GitHub after a quiet period.
-            item->failures = 0;
-            item->retry_at_ms = 0;
-            item->first_change_ms = now;
+        last_error_ = outcome.error;
+        last_result_ = outcome.status;
+        if (outcome.at_target && clockIsSet()) {
+            last_sync_ = time(nullptr);
         }
-        return;
-    }
-
-    ++item->failures;
-    item->retry_at_ms = now + retryDelayMs(result.error, item->failures);
-    if (result.conflict_detected) {
-        item->conflicted = true;
-    }
-    last_error_ = result.error;
-    last_result_ = BackupStatus::FAILED;
-    if (!result.retry && same_text) {
-        // A new attempt with the same text cannot succeed.
-        removeItemLocked(item);
     }
 }
 

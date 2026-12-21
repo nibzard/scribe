@@ -48,7 +48,8 @@ STORAGE_FLAGS = -I$(STORAGE_DIR) -I$(HOST_DIR) -I$(IDF_PATH)/components/json/cJS
 
 TESTS = test_piece_table test_undo_stack test_editor_core test_line_layout test_editor_agreement \
         test_keymap test_key_report_tracker test_ble_hid test_key_pipeline test_keybinding \
-        test_send_text test_fonts test_wifi_policy test_ai_context test_save_coordinator \
+        test_send_text test_fonts test_wifi_policy test_backup_queue test_ai_context \
+        test_save_coordinator \
         test_file_utils test_storage_recovery test_storage_metadata
 
 .PHONY: all run clean benchmark $(TESTS)
@@ -105,6 +106,11 @@ test_fonts: test_fonts.cpp
 
 # test_wifi_policy builds the policy of the WiFi connection, which has no I/O.
 test_wifi_policy: test_wifi_policy.cpp $(SERVICES_DIR)/wifi_policy.cpp
+	$(CXX) $(CXXFLAGS) -o $@ $^ $(UNITY_OBJ)
+
+# test_backup_queue builds the queue of the cloud backup, which has no I/O. The tests play the
+# task of the backup and GitHub: they give the time and the result of each upload.
+test_backup_queue: test_backup_queue.cpp $(SERVICES_DIR)/backup_queue.cpp
 	$(CXX) $(CXXFLAGS) -o $@ $^ $(UNITY_OBJ)
 
 # test_save_coordinator builds the decisions of the save logic of the app, which has no I/O.
