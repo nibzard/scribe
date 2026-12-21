@@ -459,16 +459,6 @@ size_t EditorCore::findPrev(const std::string& query, size_t from) const {
     return (pos != std::string::npos) ? pos : from;
 }
 
-std::string EditorCore::getTextAroundCursor(size_t chars_before, size_t chars_after) const {
-    size_t start = cursor_.pos;
-    size_t end = cursor_.pos;
-    for (size_t i = 0; i < chars_before && start > 0; ++i)
-        start = utf8::prevCharStart(text_cache_, start);
-    for (size_t i = 0; i < chars_after && end < text_cache_.size(); ++i)
-        end = utf8::nextCharStart(text_cache_, end);
-    return text_cache_.substr(start, end - start);
-}
-
 // ============================================================================
 // Counts and cursor line
 // ============================================================================

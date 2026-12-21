@@ -31,9 +31,10 @@ wokwi-cli .
 
 **Tests:**
 ```bash
-make -C test run                # host tests: editor, input, fonts, storage, and the save logic. No device necessary.
+make -C test run                # host tests: editor, input, fonts, storage, Send to Computer, the backup, and the save logic. No device necessary.
 cmake -S test -B build-host-tests && cmake --build build-host-tests   # the same tests with CMake. Needs IDF_PATH.
 ctest --test-dir build-host-tests --output-on-failure
+make -C test benchmark          # the benchmark of the editor. `run` and the CI do not build it: run it after a change to `EditorCore`.
 ```
 Add a new host test to `test/Makefile` and to the host branch of `test/CMakeLists.txt`. The CI workflow builds the tests with CMake. A test that reads files of the repository gets the root path from `SCRIBE_ROOT`; the working directory of a test changes.
 

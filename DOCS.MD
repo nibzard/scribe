@@ -20,6 +20,7 @@ For local agent workflow rules, see `AGENTS.md`.
    2.10 Advanced
 3. Developer Guide
    3.1 Build + Flash (PowerShell)
+   3.1.1 Host Tests and Host Benchmark
    3.2 AI Prompt + Magic Bar Flow (Jan 2026)
    3.3 Warnings + LVGL API Fixes
    3.4 UI and Settings Fixes (Jan 2026)
@@ -141,10 +142,12 @@ Key files:
   instructions ask the user to set the US layout on the computer.
 - Curly quotation marks, long dashes, and the ellipsis go out as ASCII characters.
 - A character without a key on a USB keyboard is not sent. The last message gives the count.
+  A byte of a broken UTF-8 sequence is also a character without a key.
 - Esc or the Stop button stops the typing. The last message gives how many characters went out.
 
 Key files:
 - HID typing flow: `components/scribe_export/send_to_computer.cpp`
+- The loop that types the text, with no I/O: `components/scribe_export/send_text.cpp`
 - HID device setup: `components/scribe_export/usb_hid_device.cpp`
 - Export screen entry point: `components/scribe_ui/ui_screens/screen_export.cpp`
 
@@ -156,6 +159,12 @@ Key files:
   backup is on.
 - A save gives the text to the backup. The upload starts 15 seconds after the last change of
   the document, and 5 minutes after the first change at the latest.
+- The device is offline: the text waits. The device counts no failure.
+- An upload that fails gets a wait: 30 seconds for a problem of the network, of GitHub, or of
+  the rate limit; 15 minutes for a problem of the token or of the target. Each new failure
+  makes the wait twice as long, up to 30 minutes. A new token or a new target ends the wait.
+- “Sync now” gives one upload without a wait to each text that waits. A text that changes after
+  the request waits for its 15 seconds. The rules after a failure apply also to that upload.
 - `SPECS.md` section 6.8 has the limits and the name of the conflict file.
 
 Key files:
@@ -206,7 +215,15 @@ idf.py -p COM5 build flash
 
 If COM5 is busy, stop any `idf.py monitor` sessions and retry.
 
-Host tests need no device. Fifteen test programs run in a few seconds.
+The simulator has its own configuration file. `README.md` has the rules of the configuration.
+
+```bash
+idf.py -B build-wokwi -D SDKCONFIG=build-wokwi/sdkconfig -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.wokwi" build
+```
+
+### 3.1.1 Host Tests and Host Benchmark
+
+Host tests need no device. Nineteen test programs with 444 tests run in about one minute.
 
 ```bash
 make -C test run
@@ -237,16 +254,118 @@ of `docs/plans/remediation.md` until its step lands; no test has that name today
 document, a queue that is full, the retry after a failed save. The logic has no FreeRTOS
 and no I/O; `app_main.cpp` reports what happened and does what the decision says.
 
+`test_editor_agreement` makes 80,000 random edits (16 seeds, ASCII and UTF-8) in `EditorCore`.
+After each operation, it compares the text, the counts, the cursor, the selection, the undo
+history and the snapshots with a plain-string reference. After each edit that the view gets,
+it compares the rows of the view with a new wrap of the text. A second test makes the text of
+the snapshots on another thread during the edits. Set `SCRIBE_AGREEMENT_SEED` to the number of
+a seed to run that seed only. The message of a failure has the seed and the step.
+
+`test_send_text` runs the loop of "Send to Computer" (`components/scribe_export/send_text.h`)
+on a fake of the device that types. The fake can stop the send and can make one key fail.
+
+`test_backup_queue` runs the rules of the cloud backup
+(`components/scribe_services/backup_queue.h`). The test gives the time, the state of the
+network, and the result of each upload: when a text is due, the wait after a failure, "Sync
+now", a conflict, a new target or token during an upload, and the text that went up.
+
 `test/test_ai_context.cpp` checks the transmitted text using synthetic manuscripts.
 `test/test_file_utils.cpp` exercises the SD exporter, including a failed copy.
-Run `make -C test benchmark` for seven samples of 500 edits per workload. The
-median excludes initial load and cursor placement. Display timing is separate.
 
-The simulator has its own configuration file. `README.md` has the rules of the configuration.
+Run ThreadSanitizer on the agreement test with `setarch x86_64 -R`. Without it, the sanitizer
+stops on this machine with "unexpected memory mapping".
 
-```bash
-idf.py -B build-wokwi -D SDKCONFIG=build-wokwi/sdkconfig -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.wokwi" build
-```
+#### Host benchmark
+
+Run `make -C test benchmark` for seven samples of 500 edits per workload. The program builds
+with `-O2`. The median excludes the setup of a run: the load, the placement of the cursor, one
+edit with its undo, and the first wrap. Pin the program to one core of an idle machine
+(`taskset -c 2 make -C test benchmark`). Display timing is separate: the rows "with the view"
+include the wrap of the screen after each edit, but no paint.
+
+Compare runs of one session only, with the variants one after another. The first run of a new
+program is slower. The placement of the code in a program moves the time of the rows with the
+view by more than 10 %. The editor sources of `main` give 2,722–2,734 µs for "view, append,
+1,000-character paragraph" in one build of the program and 2,389–2,395 µs in a second build.
+The second build has one counter more in `LineLayout::rebuild()`, a function that the timed
+region does not call. Thus count the instructions when two builds differ by less than 15 %
+(`valgrind --tool=callgrind`).
+
+The plan asks for a long word that is at least two times faster, and for a median regression
+of at most 5 % on the other workloads. Five matched runs with the first program of the
+benchmark (`test/bench_editor.cpp` at `48875c3`: five workloads), on one core, with the four
+source trees one after another. The numbers are in µs (microseconds) for 500 inserts of one
+character: the range of the medians of the five runs. Each run takes the median of seven runs.
+Each of the seven runs loads the document and then times the 500 inserts, thus the first
+insert is in the time:
+
+| Workload | `91c921b` | `505b6c8` | `905d6c3` (`main` then) | `23297f4` (step 8) |
+|---|---|---|---|---|
+| End of a 1,000-character word | 5,460–5,522 | 5,318–5,332 | 27–28 | 27–28 |
+| End of a 100,000-character word | 427,252–428,585 | 418,584–419,155 | 49–50 | 49–53 |
+| End of 2,000 paragraphs | 1,283–1,297 | 1,293–1,299 | 150–161 | 149–151 |
+| Near the start of 2,000 paragraphs | 2,129–2,142 | 2,122–2,140 | 1,026–1,039 | 1,023–1,032 |
+| End of 2,000 paragraphs, a save holds a snapshot | 1,152–1,158 | 1,124–1,125 | 30–31 | 30–31 |
+
+The long word is about 8,500 times faster, and no workload is slower than at `91c921b`. The
+commit `48875c3` made the long words and the count of lines fast. The editor sources did not
+change from that commit to `main` at `905d6c3`. Step 8 keeps the speed. The editor sources of
+`23297f4` and of `905d6c3` run the same instructions on six workloads of the current program
+(4,682,444,051 and 4,682,446,381). In one comparison with the same program, each of the 32
+rows differs by at most 9 %.
+
+The current program has more workloads. Rows of the host with the editor sources of
+`23297f4`, in µs for 500 operations (the range of the medians of 3 runs):
+
+| Workload | Without the view | With the view |
+|---|---|---|
+| Append, 1,000-character word | 27 | 2,546–2,553 |
+| Append, 100,000-character word | 29–30 | 192,196–192,636 |
+| Append at the end of 2,000 lines | 125–139 | 792–797 |
+| Append near the start of 2,000 lines | 1,002–1,014 | 4,693–4,702 |
+| Append near the start of 65,536 lines | | 307,547–310,310 |
+| Backspace, 1,000-character line | 370–372 | |
+| Backspace, 100,000-character line | 43,172–43,220 | 235,007–235,251 |
+| Enter and Backspace, 100,000-character line | 43,327–43,475 | |
+| Word right, 100,000-character word | 205,458–206,775 | |
+| Word right, ordinary paragraph | 20–22 | |
+| Line down, 2,000 lines | 49–50 | |
+| Line down, 65,536 lines | 49 | |
+
+Each edit wraps the paragraph that holds the edit again. An edit in a paragraph of 100,000
+characters costs about 385 µs with the view. A removal counts the characters from the start of
+the line, thus a Backspace at the end of that paragraph costs about 86 µs without the view.
+
+The copy on write has a cost only when a save holds a snapshot. 500 appends at the end of an
+add buffer, in µs:
+
+| Add buffer | Without a save | A save holds a snapshot |
+|---|---|---|
+| 64 KB | 28 | 46–47 |
+| 1 MB | 23–24 | 500–536 |
+| 4,000,000 bytes | 23–24 | 4,616–4,719 |
+
+The row with a save holds a new snapshot after each 100 edits. Thus 5 of the 500 appends copy
+the add buffer. One copy costs about 3.6 µs for 64 KB, 100 µs for 1 MB, and 930 µs for
+4,000,000 bytes.
+
+The first append after a load or after one large edit makes the text cache of the editor grow,
+and that edit copies the text. The undo stack discards its oldest half at 5,000 commands or at
+512 KB of text; that discard costs about 40 µs and is not in these rows. One insert of one
+character, in µs (the range of the medians of 3 runs):
+
+| The edit before the append | Time |
+|---|---|
+| The load of the document of 2,000 paragraphs (104,000 bytes) | 2 |
+| One edit of 64 KB | 1 |
+| One edit of 1 MB | 98–103 |
+| One edit of 4,000,000 bytes | 1,762–1,902 |
+| 3,900,000 bytes in edits of 100 bytes | 0 |
+| 3,900,000 bytes in edits of 1,000 bytes | 0 |
+
+After many small edits the cache grew with the edits, thus the append copies nothing. These
+numbers come from the host. The Tab5 is slower. Measure the latency of typing on the device
+(UX12) before a change of the design of the snapshots.
 
 ### 3.2 AI Prompt + Magic Bar Flow (Jan 2026)
 Refactor summary:
@@ -400,6 +519,10 @@ responsibilities and the core files to start with.
   advance the column by code points. Loads and edits allow up to 4 MiB and 131,072
   hard lines. Soft wrapping also uses memory, so capacity depends on the layout.
 - `components/scribe_editor/piece_table.*`: Piece-table backing store and snapshots.
+  A snapshot holds a share of each buffer of the table (`SnapshotShare`). The table appends to
+  its add buffer in place only when no snapshot holds a share. The share count has a
+  release/acquire order, because the storage task releases a snapshot on its own task. Do not
+  use `use_count()` to synchronize: it is an approximate count without an order.
 - `components/scribe_editor/undo_stack.*`: Undo/redo stack with text ops.
 - `components/scribe_editor/selection.*`: Selection range utilities.
 - Tests: `test/test_editor_core.cpp`, `test/test_piece_table.cpp`, `test/test_undo_stack.cpp`,
@@ -479,7 +602,10 @@ responsibilities and the core files to start with.
 - `components/scribe_services/ai_assist.*`: OpenAI Responses API streaming, prompt building, cancelation.
 - `components/scribe_services/env_importer.*`: `.env` parsing for AI + GitHub tokens.
 - `components/scribe_services/wifi_manager.*`: Wi-Fi scan/connect (local or remote ESP-WiFi-Remote).
-- `components/scribe_services/github_backup.*`: GitHub/Gist backup queueing + conflict handling.
+- `components/scribe_services/github_backup.*`: GitHub/Gist requests and the task of the backup.
+- `components/scribe_services/backup_queue.*`: the rules of the backup (when a text is due, the
+  wait after a failure, "Sync now", conflicts). `BackupQueue` has no I/O. `GitHubBackup` owns
+  one queue and calls it under its mutex.
 - `components/scribe_services/power_manager.*`: Sleep/awake, auto-sleep, battery callbacks.
 - `components/scribe_services/battery.*`: Battery percent/charging status via INA226.
 - `components/scribe_services/rtc_time.*`: SNTP + RTC time sync utilities.
@@ -489,6 +615,8 @@ responsibilities and the core files to start with.
 #### 3.6.7 Export + USB Device Modes
 - `components/scribe_export/export_sd.*`: Save document exports to SD and list/delete exports.
 - `components/scribe_export/send_to_computer.*`: USB HID "type out document" mode.
+- `components/scribe_export/send_text.*`: the loop that types a text (`sendText`). It has no
+  I/O: `SendToComputer` is the `SendSink` that gives it the keys through USB.
 - `components/scribe_export/usb_hid_device.*`: USB HID device descriptors + init/deinit.
 - `components/scribe_export/usb_msc_device.*`: USB mass storage device mode and callbacks.
 
@@ -529,9 +657,11 @@ responsibilities and the core files to start with.
 
 #### 3.6.12 Tests + CI + Meta
 - Unit tests live in `test/` (CMake + Makefile included). Run them with `make -C test run`.
-  Fifteen test programs cover the editor, the piece table, undo/redo, line layout, the
-  keybindings, the key maps, the key report tracker, the generated fonts, the Bluetooth
-  keyboard, the key pipeline, the Wi-Fi policy, and the storage code on a host card.
+  Nineteen test programs cover the editor, the piece table, undo/redo, line layout, the
+  editor against a plain-string reference, the keybindings, the key maps, the key report
+  tracker, the generated fonts, the Bluetooth keyboard, the key pipeline, the loop of "Send to
+  Computer", the Wi-Fi policy, the queue of the cloud backup, the AI context, the save logic
+  of the app, and the storage code on a host card.
 - Repo meta: `README.md`, `SPECS.md`, `DEVICE-SPECS.md`, `TODO.md`,
   `CONTRIBUTING.md`, `SECURITY.md`, `CODE_OF_CONDUCT.md`, `LICENSE`.
 - Logs and local build output: `build/`, `idf_*_*.log` (local artifacts).
@@ -620,6 +750,42 @@ Fonts:
 
 Build:
 - The device and the simulator each have a configuration file. See 3.1 and `README.md`.
+
+Snapshots (step 8 of the plan):
+- `PieceTable::ensureUniqueAddBuffer()` reads the count of the shares of the add buffer with
+  `std::memory_order_acquire`. A `SnapshotShare` decrements the count with
+  `std::memory_order_release`. A read of 0 means that no snapshot reads the buffer.
+- `EditorCore::createSnapshot()` copies the list of pieces, not the buffers. The text for
+  Send to Computer and for an AI request moves into its task with `std::move`. Give a buffer
+  that nobody else needs.
+
+Send to Computer (step 9 of the plan):
+- `sendText()` in `components/scribe_export/send_text.cpp` makes one `SendResult` for a text.
+  It returns the error: `None`, `Stopped`, `NoHost`, or `UsbError`. `result.complete` is true
+  only when the loop typed each character.
+- The loop checks `sink.stopped()` before each character. A key that does not go out ends the
+  send. A Windows line break (`\r\n`) is one Enter.
+
+GitHub backup (step 9 of the plan):
+- The task of the backup is the only caller of `BackupQueue::nextDue()` and of
+  `BackupQueue::applyResult()`. The UI task changes the queue through `queue()`,
+  `requestSyncNow()`, `clear()`, `clearRetries()`, and `targetChanged()`, under the mutex of
+  `GitHubBackup`.
+- `applyResult()` gets the text that went up, not the text of the item: the item can hold
+  newer text that came during the upload. The queue remembers the hash and the length of the
+  text that went up.
+- "Sync now" sets the mark `Item::sync_now` on each text that waits. `nextDue()` removes the
+  mark when the upload starts. The mark gives one upload without a wait. Do not use one flag
+  for the queue: a flag stays set after the queue is empty, and the next text loses its quiet
+  period.
+
+AI requests (step 9 of the plan):
+- `AIAssist::requestSuggestion()` takes the text with a move. The caller selects the number of
+  the request. The callbacks report that number, and `UIApp` discards the events of an old
+  number. `UIApp::cancelAIRequest()` stops the request and makes the number higher.
+- `components/scribe_services/ai_context.h` builds the text of the request from a scope:
+  selection, paragraph, manuscript, or prompt only. A range that does not fit gives no text:
+  the device sends no part of it.
 
 Forms and dialogs:
 - `KeyInput` (`components/scribe_ui/key_input.h`) moves the focus in a form with the arrow keys.

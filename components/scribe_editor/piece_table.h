@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -43,7 +44,29 @@ struct Piece {
         : type(t), buffer_index(buf_idx), start(s), length(l) {}
 };
 
+// A snapshot holds one `SnapshotShare` in each of its copies. The table counts the shares to
+// know whether a snapshot holds its add buffer. See the threading model of PieceTable.
+class SnapshotShare {
+public:
+    SnapshotShare() = default;
+    SnapshotShare(const SnapshotShare& other);
+    SnapshotShare& operator=(const SnapshotShare& other);
+    SnapshotShare(SnapshotShare&& other) noexcept;
+    SnapshotShare& operator=(SnapshotShare&& other) noexcept;
+    ~SnapshotShare();
+
+private:
+    friend class PieceTable;
+    explicit SnapshotShare(std::shared_ptr<std::atomic<int>> count);
+
+    // The count of the table. A snapshot that does not come from a table has no share.
+    std::shared_ptr<std::atomic<int>> count_;
+};
+
 struct PieceTableSnapshot {
+    // Keep the share with the buffers. The table appends to the add buffer in place only when
+    // no snapshot holds a share. Do not keep a copy of a buffer after the snapshot is gone.
+    SnapshotShare share;
     std::shared_ptr<const std::string> original_buffer;
     std::shared_ptr<const std::string> add_buffer;
     std::vector<Piece> pieces;
@@ -57,6 +80,12 @@ struct PieceTableSnapshot {
 // never change: before the table appends to the add buffer, it makes a private copy when a
 // snapshot holds that buffer. The original buffer is never changed, only replaced. The
 // storage task reads only the buffers of a snapshot that the UI task gave it.
+//
+// The storage task also puts the snapshot away. The table sees that in the count of the
+// shares, and not in `use_count()`: that read gives no order, and without an order the
+// append can come before the reads of the storage task, and it can free the block that the
+// task reads. The destructor of a share decrements the count with release, and the table
+// reads the count with acquire before an append.
 class PieceTable {
 public:
     // The piece list is rebuilt when it grows past this count. See maybeCompact().
@@ -68,6 +97,9 @@ public:
 
     PieceTable();
     ~PieceTable() = default;
+    // One task owns the table. A copy would share the count of the shares with the original.
+    PieceTable(const PieceTable&) = delete;
+    PieceTable& operator=(const PieceTable&) = delete;
 
     // Load initial document (sets original buffer)
     void load(const std::string& content);
@@ -120,6 +152,10 @@ private:
 
     // Add buffer for all insertions (append-only)
     std::shared_ptr<std::string> add_buffer_;
+
+    // The number of the shares that the snapshots of `add_buffer_` hold. The count changes
+    // with the buffer.
+    std::shared_ptr<std::atomic<int>> add_shares_;
 
     // Piece list describing document structure
     std::vector<Piece> pieces_;

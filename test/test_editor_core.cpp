@@ -279,15 +279,6 @@ void test_find_helpers(void) {
     TEST_ASSERT_EQUAL(4, editor.findPrev("aba", 6));
 }
 
-void test_text_around_cursor(void) {
-    EditorCore editor;
-    editor.load("hello world");
-
-    editor.moveCursor(5);
-    std::string around = editor.getTextAroundCursor(2, 3);
-    TEST_ASSERT_EQUAL_STRING("lo wo", around.c_str());
-}
-
 // ============================================================================
 // UTF-8 tests
 // ============================================================================
@@ -924,8 +915,10 @@ void test_an_edit_past_the_document_limit_is_refused(void) {
 void test_multilingual_context_and_local_word_counts() {
     EditorCore editor;
     editor.load("Ač世🙂 Z");
-    editor.moveCursor(std::string("Ač").size());
-    TEST_ASSERT_EQUAL_STRING("č世🙂", editor.getTextAroundCursor(1, 2).c_str());
+    // A selection starts and ends at the boundaries of a character: here after "A" and at the end.
+    editor.selectRange(1, editor.getLength());
+    TEST_ASSERT_EQUAL_STRING("č世🙂 Z", editor.getSelectedText().c_str());
+    editor.selectRange(std::string("Ač").size(), std::string("Ač").size());
     editor.insert("　");
     TEST_ASSERT_EQUAL(3, editor.getWordCount());
     TEST_ASSERT_EQUAL(3, editor.getCursor().col);
@@ -977,7 +970,6 @@ int main(void) {
     RUN_TEST(test_undo_redo_insert_sequence);
     RUN_TEST(test_undo_redo_delete_char);
     RUN_TEST(test_find_helpers);
-    RUN_TEST(test_text_around_cursor);
     RUN_TEST(test_utf8_backspace_removes_one_character);
     RUN_TEST(test_utf8_forward_delete_removes_one_character);
     RUN_TEST(test_utf8_cursor_moves_by_character);

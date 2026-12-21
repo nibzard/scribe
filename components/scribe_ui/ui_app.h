@@ -509,7 +509,8 @@ private:
     void submitAIPrompt();
     ai_context::Scope ai_scope_ = ai_context::Scope::Prompt;
     void changeAIScope(bool first);
-    void startAIPromptRequest(const std::string& input);
+    // `input` goes to the request without a copy.
+    void startAIPromptRequest(std::string input);
     void invalidateAISuggestion();
     // Put an event of an AI request in the queue of the UI task. Any task can call the
     // function. It deletes the event when the request is not valid anymore.

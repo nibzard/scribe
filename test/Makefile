@@ -13,6 +13,7 @@ INPUT_DIR = $(COMPONENTS)/scribe_input
 UTILS_DIR = $(COMPONENTS)/scribe_utils
 SERVICES_DIR = $(COMPONENTS)/scribe_services
 STORAGE_DIR = $(COMPONENTS)/scribe_storage
+EXPORT_DIR = $(COMPONENTS)/scribe_export
 MAIN_DIR = ../main
 UNITY_DIR = $(IDF_PATH)/components/unity/unity/src
 UNITY_SRC = $(UNITY_DIR)/unity.c
@@ -45,9 +46,10 @@ HOST_STORAGE_SRCS = $(STORAGE_DIR)/file_utils.cpp $(STORAGE_DIR)/autosave.cpp \
 STORAGE_FLAGS = -I$(STORAGE_DIR) -I$(HOST_DIR) -I$(IDF_PATH)/components/json/cJSON \
                 -DSCRIBE_BASE_PATH='"/tmp/scribe-host-test/Scribe"'
 
-TESTS = test_piece_table test_undo_stack test_editor_core test_line_layout \
+TESTS = test_piece_table test_undo_stack test_editor_core test_line_layout test_editor_agreement \
         test_keymap test_key_report_tracker test_ble_hid test_key_pipeline test_keybinding \
-        test_fonts test_wifi_policy test_ai_context test_save_coordinator \
+        test_send_text test_fonts test_wifi_policy test_backup_queue test_ai_context \
+        test_save_coordinator \
         test_file_utils test_storage_recovery test_storage_metadata
 
 .PHONY: all run clean benchmark $(TESTS)
@@ -70,6 +72,12 @@ test_editor_core: test_editor_core.cpp $(EDITOR_CORE_SRCS)
 test_line_layout: test_line_layout.cpp $(EDITOR_DIR)/line_layout.cpp
 	$(CXX) $(CXXFLAGS) -DTEST_LINE_LAYOUT -o $@ $^ $(UNITY_OBJ)
 
+# test_editor_agreement makes random edits. A thread of the test makes the text of snapshots,
+# thus the program needs the thread library of the host. Set SCRIBE_AGREEMENT_SEED to the
+# number of a seed to run that seed only.
+test_editor_agreement: test_editor_agreement.cpp $(EDITOR_CORE_SRCS)
+	$(CXX) $(CXXFLAGS) -pthread -o $@ $^ $(UNITY_OBJ)
+
 test_keymap: test_keymap.cpp $(INPUT_SRCS)
 	$(CXX) $(CXXFLAGS) -o $@ $^ $(UNITY_OBJ)
 
@@ -86,6 +94,11 @@ test_key_pipeline: test_key_pipeline.cpp $(INPUT_SRCS)
 test_keybinding: test_keybinding.cpp $(INPUT_DIR)/keybinding.cpp $(INPUT_DIR)/key_event.cpp
 	$(CXX) $(CXXFLAGS) -o $@ $^ $(UNITY_OBJ)
 
+# test_send_text runs the loop of "Send to Computer" on a fake of the device that types. The
+# loop has no I/O: `SendToComputer` gives it the keys through USB.
+test_send_text: test_send_text.cpp $(EXPORT_DIR)/send_text.cpp
+	$(CXX) $(CXXFLAGS) -I$(EXPORT_DIR) -o $@ $^ $(UNITY_OBJ)
+
 # test_fonts reads files of the repository when it runs: the sources of the keyboard layouts and
 # the generated fonts. SCRIBE_ROOT is the root of the repository.
 test_fonts: test_fonts.cpp
@@ -93,6 +106,11 @@ test_fonts: test_fonts.cpp
 
 # test_wifi_policy builds the policy of the WiFi connection, which has no I/O.
 test_wifi_policy: test_wifi_policy.cpp $(SERVICES_DIR)/wifi_policy.cpp
+	$(CXX) $(CXXFLAGS) -o $@ $^ $(UNITY_OBJ)
+
+# test_backup_queue builds the queue of the cloud backup, which has no I/O. The tests play the
+# task of the backup and GitHub: they give the time and the result of each upload.
+test_backup_queue: test_backup_queue.cpp $(SERVICES_DIR)/backup_queue.cpp
 	$(CXX) $(CXXFLAGS) -o $@ $^ $(UNITY_OBJ)
 
 # test_save_coordinator builds the decisions of the save logic of the app, which has no I/O.

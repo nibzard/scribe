@@ -122,6 +122,9 @@ void LineLayout::wrapRange(const std::string& text, size_t start, size_t end,
                            isBreakSpace(utf8::decodeAt(text, next_start))) {
                         next_start = utf8::nextCharStart(text, next_start);
                     }
+                    // Spaces at the end of the paragraph: this is the last row of the paragraph,
+                    // and `next` has the line break.
+                    if (next_start >= content_end) next_start = para_end;
                 } else {
                     // A word does not fit. The row ends before the word when an earlier word is
                     // on the row. Else the row ends inside the word.

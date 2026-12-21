@@ -1464,10 +1464,10 @@ void UIApp::submitAIPrompt() {
         return;
     }
     hideAIPrompt();
-    startAIPromptRequest(input);
+    startAIPromptRequest(std::move(input));
 }
 
-void UIApp::startAIPromptRequest(const std::string& input) {
+void UIApp::startAIPromptRequest(std::string input) {
     if (!magic_bar_ || !editor_) {
         return;
     }
@@ -1481,7 +1481,7 @@ void UIApp::startAIPromptRequest(const std::string& input) {
     // is in each event, so that the UI task can discard the events of an old request.
     AIError error = AIError::NONE;
     esp_err_t ret = ai.requestSuggestion(
-        AIStyle::CUSTOM, input, request_id, error,
+        AIStyle::CUSTOM, std::move(input), request_id, error,
         [this](uint32_t request_id, const char* delta) {
             AIEvent* event = new (std::nothrow)
                 AIEvent{AIEvent::Type::Delta, request_id, delta ? delta : "", AIError::NONE};
@@ -2260,7 +2260,7 @@ void UIApp::startSendToComputer() {
         return;
     }
 
-    const std::string content = editor_->getText();
+    std::string content = editor_->getText();
     if (content.empty()) {
         export_screen_->show();
         export_screen_->showComplete(Strings::getInstance().get("export.send_empty"));
@@ -2277,7 +2277,7 @@ void UIApp::startSendToComputer() {
     // The sender reports from its own task. LVGL calls must run on the UI task. The result
     // must arrive, thus the sender waits for a free place in the queue.
     esp_err_t ret = sender.start(
-        content,
+        std::move(content),
         [this, session](const SendResult& result) {
             runOnUiWaiting([this, session, result]() { handleSendResult(session, result); }, 2000);
         },

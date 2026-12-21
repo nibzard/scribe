@@ -188,7 +188,7 @@ std::string AIAssist::getAPIKey() const {
     return api_key_;
 }
 
-esp_err_t AIAssist::requestSuggestion(AIStyle style, const std::string& text, uint32_t request_id,
+esp_err_t AIAssist::requestSuggestion(AIStyle style, std::string text, uint32_t request_id,
                                       AIError& out_error, StreamCallback stream_cb,
                                       CompleteCallback complete_cb) {
     out_error = AIError::NONE;
@@ -222,7 +222,7 @@ esp_err_t AIAssist::requestSuggestion(AIStyle style, const std::string& text, ui
     }
     req->id = request_id;
     req->style = style;
-    req->text = text;
+    req->text = std::move(text);
     req->api_key = std::move(key);
     req->stream_cb = std::move(stream_cb);
     req->complete_cb = std::move(complete_cb);

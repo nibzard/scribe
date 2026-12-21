@@ -2,7 +2,6 @@
 #include "usb_hid_device.h"
 #include "sdkconfig.h"
 #include "../scribe_input/keyboard_host_control.h"
-#include "../scribe_utils/utf8.h"
 #include <esp_log.h>
 #include <esp_timer.h>
 #include <freertos/FreeRTOS.h>
@@ -40,129 +39,6 @@ constexpr int64_t kProgressIntervalUs = 500 * 1000;
 constexpr TickType_t kStopWaitTicks = pdMS_TO_TICKS(500);
 
 constexpr uint8_t kHidInstance = 0;
-constexpr uint8_t kLeftShift = 0x02;
-
-// One USB HID usage with its modifiers
-struct HidKey {
-    uint8_t keycode = 0;     // 0 when the keyboard has no key
-    uint8_t modifiers = 0;
-};
-
-// The key for an ASCII character on a USB keyboard (US layout)
-HidKey asciiToHid(unsigned char c) {
-    HidKey key;
-    if (c >= 'a' && c <= 'z') {
-        key.keycode = static_cast<uint8_t>(0x04 + (c - 'a'));
-        return key;
-    }
-    if (c >= 'A' && c <= 'Z') {
-        key.keycode = static_cast<uint8_t>(0x04 + (c - 'A'));
-        key.modifiers = kLeftShift;
-        return key;
-    }
-    if (c >= '1' && c <= '9') {
-        key.keycode = static_cast<uint8_t>(0x1E + (c - '1'));
-        return key;
-    }
-
-    struct Pair {
-        char ch;
-        uint8_t keycode;
-        bool shift;
-    };
-    static const Pair kPairs[] = {
-        {'0', 0x27, false}, {'\n', 0x28, false}, {'\t', 0x2B, false}, {' ', 0x2C, false},
-        {'-', 0x2D, false}, {'_', 0x2D, true},   {'=', 0x2E, false}, {'+', 0x2E, true},
-        {'[', 0x2F, false}, {'{', 0x2F, true},   {']', 0x30, false}, {'}', 0x30, true},
-        {'\\', 0x31, false}, {'|', 0x31, true},  {';', 0x33, false}, {':', 0x33, true},
-        {'\'', 0x34, false}, {'"', 0x34, true},  {'`', 0x35, false}, {'~', 0x35, true},
-        {',', 0x36, false}, {'<', 0x36, true},   {'.', 0x37, false}, {'>', 0x37, true},
-        {'/', 0x38, false}, {'?', 0x38, true},   {'!', 0x1E, true},  {'@', 0x1F, true},
-        {'#', 0x20, true},  {'$', 0x21, true},   {'%', 0x22, true},  {'^', 0x23, true},
-        {'&', 0x24, true},  {'*', 0x25, true},   {'(', 0x26, true},  {')', 0x27, true},
-    };
-    for (const Pair& pair : kPairs) {
-        if (pair.ch == c) {
-            key.keycode = pair.keycode;
-            key.modifiers = pair.shift ? kLeftShift : 0;
-            return key;
-        }
-    }
-    return key;
-}
-
-// Characters that a document can have from other sources, with the ASCII text that the device
-// types instead. The result has at most three characters. The return value is the length of the
-// text, or 0 when there is no replacement.
-size_t asciiForCodePoint(uint32_t cp, char out[4]) {
-    switch (cp) {
-        // Spaces that look like a normal space
-        case 0x00A0:  // No-break space
-        case 0x2007:  // Figure space
-        case 0x202F:  // Narrow no-break space
-            out[0] = ' ';
-            return 1;
-        // Quotation marks
-        case 0x2018:
-        case 0x2019:
-        case 0x201B:
-        case 0x2032:
-            out[0] = '\'';
-            return 1;
-        case 0x201C:
-        case 0x201D:
-        case 0x201F:
-        case 0x2033:
-        case 0x00AB:  // Left-pointing double angle quotation mark
-        case 0x00BB:  // Right-pointing double angle quotation mark
-            out[0] = '"';
-            return 1;
-        // Dashes
-        case 0x2010:
-        case 0x2011:
-        case 0x2012:
-        case 0x2013:
-        case 0x2014:
-        case 0x2015:
-        case 0x2212:  // Minus sign
-            out[0] = '-';
-            return 1;
-        case 0x2026:  // Ellipsis
-            out[0] = '.';
-            out[1] = '.';
-            out[2] = '.';
-            return 3;
-        case 0x2022:  // Bullet
-            out[0] = '*';
-            return 1;
-        case 0x2039:  // Single left angle quotation mark
-            out[0] = '<';
-            return 1;
-        case 0x203A:  // Single right angle quotation mark
-            out[0] = '>';
-            return 1;
-        // Ligatures
-        case 0x00C6:
-            out[0] = 'A';
-            out[1] = 'E';
-            return 2;
-        case 0x00E6:
-            out[0] = 'a';
-            out[1] = 'e';
-            return 2;
-        case 0x0152:
-            out[0] = 'O';
-            out[1] = 'E';
-            return 2;
-        case 0x0153:
-            out[0] = 'o';
-            out[1] = 'e';
-            return 2;
-        default:
-            break;
-    }
-    return 0;
-}
 
 } // namespace
 
@@ -206,7 +82,7 @@ void SendToComputer::switchToHostMode() {
     }
 }
 
-esp_err_t SendToComputer::start(const std::string& text, SendCompleteCallback callback,
+esp_err_t SendToComputer::start(std::string text, SendCompleteCallback callback,
                                 SendProgressCallback progress) {
 #if !SCRIBE_TINYUSB_HID
     (void)text;
@@ -231,10 +107,10 @@ esp_err_t SendToComputer::start(const std::string& text, SendCompleteCallback ca
         return ESP_ERR_NO_MEM;
     }
     session->id = ++session_counter_;
-    session->text = text;
+    session->text = std::move(text);
     session->on_complete = std::move(callback);
     session->on_progress = std::move(progress);
-    session->result.total = utf8::countChars(text, 0, text.size());
+    session->result.total = countSendCharacters(session->text);
 
     esp_err_t ret = switchToDeviceMode();
     if (ret != ESP_OK) {
@@ -378,96 +254,63 @@ SendToComputer::Step SendToComputer::releaseKeys(Session& session) {
     return postReport(0, 0) ? Step::Ok : Step::UsbError;
 }
 
+SendError SendToComputer::errorOf(Step step) {
+    switch (step) {
+        case Step::Ok:
+            return SendError::None;
+        case Step::Stopped:
+            return SendError::Stopped;
+        case Step::NoHost:
+            return SendError::NoHost;
+        case Step::UsbError:
+            return SendError::UsbError;
+    }
+    return SendError::UsbError;
+}
+
+// The three functions below are the sink of `sendText`.
+
+SendError SendToComputer::typeKey(uint8_t keycode, uint8_t modifiers) {
+    return errorOf(typeKey(*typing_session_, keycode, modifiers));
+}
+
+bool SendToComputer::stopped() const {
+    return stop_session_.load() == typing_session_->id;
+}
+
+void SendToComputer::progress(size_t sent, size_t total) {
+    const int64_t now = esp_timer_get_time();
+    if (typing_session_->on_progress && now >= next_progress_us_) {
+        next_progress_us_ = now + kProgressIntervalUs;
+        typing_session_->on_progress(sent, total);
+    }
+}
+
 void SendToComputer::runSession(Session& session) {
     SendResult& result = session.result;
-    const std::string& text = session.text;
+    typing_session_ = &session;
 
     // The computer sets up the device after the cable is connected. The wait also ends when
     // the user stops the send.
-    Step step = waitForEndpoint(session, kHostWaitUs);
-    int64_t next_progress_us = esp_timer_get_time() + kProgressIntervalUs;
+    const Step first = waitForEndpoint(session, kHostWaitUs);
+    next_progress_us_ = esp_timer_get_time() + kProgressIntervalUs;
+    const SendError error =
+        first == Step::Ok ? sendText(session.text, result, *this) : errorOf(first);
 
-    size_t pos = 0;
-    while (step == Step::Ok && pos < text.size()) {
-        if (stop_session_.load() == session.id) {
-            step = Step::Stopped;
-            break;
-        }
-
-        size_t length = 1;
-        uint32_t cp = utf8::decodeAt(text, pos, &length);
-        pos += length;
-
-        // A Windows line break is one Enter. A line break alone is also one Enter.
-        if (cp == '\r') {
-            if (pos < text.size() && text[pos] == '\n') {
-                ++result.sent;
-                continue;  // The line feed types the Enter
-            }
-            cp = '\n';
-        }
-
-        char ascii[4] = {};
-        size_t count = asciiForCodePoint(cp, ascii);
-        if (count == 0 && cp < 0x80) {
-            ascii[0] = static_cast<char>(cp);
-            count = 1;
-        }
-
-        HidKey keys[4];
-        size_t key_count = 0;
-        bool has_keys = (count > 0);
-        for (size_t i = 0; i < count; ++i) {
-            keys[key_count] = asciiToHid(static_cast<unsigned char>(ascii[i]));
-            if (keys[key_count].keycode == 0) {
-                has_keys = false;
-                break;
-            }
-            ++key_count;
-        }
-
-        if (has_keys) {
-            for (size_t i = 0; i < key_count && step == Step::Ok; ++i) {
-                step = typeKey(session, keys[i].keycode, keys[i].modifiers);
-            }
-        } else {
-            // A control character, or a character of a language that the device cannot type
-            ++result.unsupported;
-        }
-        ++result.sent;
-
-        if (session.on_progress && esp_timer_get_time() >= next_progress_us) {
-            next_progress_us = esp_timer_get_time() + kProgressIntervalUs;
-            session.on_progress(result.sent, result.total);
-        }
-    }
+    result.complete = (error == SendError::None);
+    result.error = error;
 
     // A stopped or failed send can leave a key down. Release the keys when the computer still
     // takes reports.
-    if (step != Step::Ok) {
+    if (error != SendError::None) {
         releaseKeys(session);
-    }
-
-    result.complete = (step == Step::Ok);
-    switch (step) {
-        case Step::Ok:
-            result.error = SendError::None;
-            break;
-        case Step::Stopped:
-            result.error = SendError::Stopped;
-            break;
-        case Step::NoHost:
-            result.error = SendError::NoHost;
-            break;
-        case Step::UsbError:
-            result.error = SendError::UsbError;
-            break;
     }
 
     ESP_LOGI(TAG, "Send ended: %s, %zu of %zu characters, %zu without a key",
              result.complete ? "complete" : "not complete", result.sent, result.total,
              result.unsupported);
 
+    typing_session_ = nullptr;
     running_.store(false);
     switchToHostMode();
 }

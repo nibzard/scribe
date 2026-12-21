@@ -1,36 +1,20 @@
 #pragma once
 
+#include "send_text.h"
+
 #include <esp_err.h>
 #include <atomic>
 #include <functional>
 #include <string>
 
-// Why a send did not type the full text
-enum class SendError {
-    None,     // The device typed the text
-    Stopped,  // The user stopped the send
-    NoHost,   // The computer did not set up the device in time, or it disconnected the device
-    UsbError  // The computer stopped taking the key reports
-};
-
-// The outcome of one send
-struct SendResult {
-    bool complete = false;
-    SendError error = SendError::None;
-    size_t sent = 0;         // characters that the device handled before the send ended
-    size_t total = 0;        // characters in the text
-    size_t unsupported = 0;  // characters without a key on a USB keyboard; the device did not type them
-};
-
 // "Send to Computer": the device acts as a USB keyboard and types the text into the computer.
 //
-// The device sends a USB HID usage for each character. The computer changes the usage to a
-// character with its own keyboard layout. The table of this file is correct for the US layout.
-// Letters, digits, space, Enter, and Tab are the same in most other layouts.
+// The loop that changes each character to keys is `sendText` in `send_text.h`. The computer
+// must use the US keyboard layout.
 //
 // Known limit: section 6.7 of SPECS.md. When the Tab5 has one USB controller for the keyboard
 // and for the computer, the computer sees the device only after the keyboard is unplugged.
-class SendToComputer {
+class SendToComputer : private SendSink {
 public:
     // The send task calls this function one time when the send ends. The function runs in the
     // send task. It must not call LVGL: send an event to the UI task.
@@ -40,12 +24,14 @@ public:
 
     static SendToComputer& getInstance();
 
-    // Type the text. The function returns at once. A background task types.
+    // Type the text. The function returns at once. A background task types. The task takes
+    // `text`: give a buffer that nobody else needs with `std::move`, and the task makes no
+    // copy of it.
     // The USB keyboard host stops while the device types. It starts again when the send ends.
     //   ESP_ERR_NOT_SUPPORTED  The build has no USB HID device.
     //   ESP_ERR_INVALID_STATE  A stopped send did not end yet.
     //   ESP_ERR_NO_MEM         No memory for the task or the text.
-    esp_err_t start(const std::string& text, SendCompleteCallback callback,
+    esp_err_t start(std::string text, SendCompleteCallback callback,
                     SendProgressCallback progress = nullptr);
 
     // Stop the send. The function returns at once. The complete callback follows with
@@ -83,6 +69,8 @@ private:
     std::atomic<uint32_t> stop_session_{0};
     uint32_t session_counter_ = 0;        // The UI task changes it
     Session* pending_session_ = nullptr;  // `start` gives the object to the send task
+    Session* typing_session_ = nullptr;   // The session of the send task while it types
+    int64_t next_progress_us_ = 0;        // The send task gives the next progress from this time
 
     // Stop the keyboard host, and make sure that the USB device stack is installed
     esp_err_t switchToDeviceMode();
@@ -91,6 +79,13 @@ private:
 
     static void sendTask(void* arg);
     void runSession(Session& session);
+    static SendError errorOf(Step step);
+
+    // The loop of `sendText` calls the three functions below. Only the send task runs that
+    // loop, and `typing_session_` is the session of that task in that time.
+    SendError typeKey(uint8_t keycode, uint8_t modifiers) override;
+    bool stopped() const override;
+    void progress(size_t sent, size_t total) override;
     // Type one key: press it in one report, release it in the next report
     Step typeKey(Session& session, uint8_t keycode, uint8_t modifiers);
     // Send one report without keys
