@@ -330,3 +330,102 @@ Branch `feat/storage-fault-injection`, steps 1 to 7 and the UX1 slice of `docs/p
 ### Tab5 manuscript and recovery checks, 2026-12-20
 
 A 4 MiB save could trip the watchdog. Yielding every 128 KiB allowed a save with a live snapshot in 12.29 s and a read in 4.05 s with 10,419,060 bytes minimum free PSRAM. LVGL EXPAND measured through the terminating NUL. Use text_local for individual lines and refresh the view at startup. A first-character replacement including layout fell from 212,688 to 1,189 µs in a single debug probe, excluding paint. Synthetic recovery and reboot checks passed on a disposable card. Repeat with physical input and power cuts before release. Restore production firmware after using the temporary benchmark.
+
+## Session Notes (2026-12-21) - Steps 8 and 9: snapshots, Send to Computer, cloud backup
+
+Step 8 is the commit `23297f4` on `fix/remediation-steps-8-9`. Step 9 is in the commits after
+it on the same branch. The numbers are in `DOCS.MD` section 3.1.1 and in
+`/notes/2026-12-21-scribe-remediation-steps-8-9.md`.
+
+- **`use_count()` is not a synchronization point.** The storage task put a snapshot away on
+  its own thread. The UI task read the count and appended to the add buffer. The count of
+  `shared_ptr` is atomic, but its read does not bring the reads of the buffer of one task
+  before the append of the other task. ThreadSanitizer reported the race in 10 of 10 runs. The
+  fix is a count for each buffer: release on each decrement, acquire on the read.
+- **Put the order on the atomic operations, not on a fence.** An `atomic_thread_fence` gave a
+  warning from GCC under `-fsanitize=thread`, and ThreadSanitizer still reported the race.
+  ThreadSanitizer does not model the fence. The sanitizer needs `setarch x86_64 -R` on this
+  machine.
+- **A wrong memory order is invisible without a race detector.** `test_piece_table` kills 8 of
+  the 14 mutants of the share count. The three mutants of the memory order stay alive under
+  it, and only the agreement test under ThreadSanitizer kills them. Run the mutants of a
+  synchronization change under the sanitizer too.
+- **A mutation check needs a test for each special member.** The mutants of the move
+  constructor and of an assignment stayed alive at first, because no test moved a snapshot or
+  put one away with an assignment. Add a test for each constructor, each assignment and the
+  destructor before you count the mutants.
+- **A loop with no I/O gets a host test.** `sendText()` gets its keys through `SendSink`.
+  `BackupQueue` gets the time, the state of the network, and the result of each upload from
+  outside. The two classes have 22 tests and 50 tests. A mutation check kills 25 of 27 mutants
+  of the loop and 102 of 103 mutants of the queue. The mutants that live change no behavior
+  that a test can show.
+- **A fake must be able to fail exactly one call.** The loop of Send to Computer stops at the
+  first key that fails. With a fake that failed each key, the mutant that goes on after the
+  failure stayed alive. `fail_at_call` on the fake made the test find it.
+- **A hex escape takes the hex digits that follow it.** `"c\x01d\x7F"` holds the byte 0x1D,
+  because `d` is a hex digit. Split the literal: `"c\x01" "d\x7F"`. The symptom was a wrong
+  text and a wrong count of keys.
+- **A flag that means "until nothing is due" outlives its purpose.** One flag of the backup
+  queue for "Sync now" stayed set after the queue was empty. The next text then went up
+  without its quiet period. Put the mark on the item (`Item::sync_now`) and remove it when
+  the upload starts.
+- **The hash and the length must come from the text that went up.** The queue compared the
+  hash of the item with the hash of the last upload, and the item can hold newer text. An
+  edit of the same length during an upload, then a failure, made the newer text count as "on
+  GitHub". Remember the hash and the length of the text that went up. Compare the length
+  with the hash: `"sqmcqq"` (6 bytes) and `"jkbgq"` (5 bytes) give the same hash.
+- **An agreement test needs the steps of the product.** A sweep with more seeds and more steps
+  than the committed test found two errors in the test and none in the editor. Undo-all and
+  then redo-all replays the undone commands too, thus the final text is the text after the
+  last redoable command. A move by rows on a stale view (the test skipped the update of the
+  view) stopped inside a UTF-8 character. A reference also needs a direct comparison of its
+  state, such as `goal_x_`.
+- **A test must not pin a defect.** A test that expects the defective result makes the defect
+  a feature. Only a test with `test_known_gap_` in its name may hold a defect until its step
+  of the plan lands.
+- **Code that no build of the CI holds stops building.** `23297f4` deleted the copy operations
+  of `PieceTable`. `make -C test benchmark` did not build after that commit, and nobody saw
+  it: `run` and the CI do not build the benchmark. Build each program of `test/` in the CI,
+  or run the benchmark after each change to `EditorCore`.
+- **A move assignment of a `std::string` from a short string keeps the buffer of the target.**
+  The old benchmark wrote `editor = EditorCore()` and then `load()`. libstdc++ kept the text
+  cache and its capacity. The "fresh" editor had room, and the first edit did not grow the
+  cache. A real fresh editor has no room, because `load()` gives the cache the exact size of
+  the text. The difference was 51 µs against 28 µs for the long word. Make the setup of a
+  benchmark do the work of the product path, and measure a one-time cost in a section of its
+  own.
+- **The first run of a new program is slower.** One row gave 57 µs, 114 µs and 334 µs on a
+  cold core. After one warm-up run it gave 27 µs, 29 µs and 126 µs. Warm up, pin the program
+  to one core, put the variants one after another, and repeat each variant.
+- **The placement of the code moves the time of a tight loop by more than 10 %.** The editor
+  sources of `main` gave 2,722–2,734 µs for "view, append, 1,000-character paragraph" in one
+  build of the program and 2,389–2,395 µs in a second build. The second build had one counter
+  more in a function that the timed region does not call. `valgrind --tool=callgrind`
+  counted the same instructions for `main` and for `23297f4` on six workloads (4,682,446,381
+  and 4,682,444,051). Count the instructions before you read a difference under 15 % as a
+  change of speed.
+- **A number needs its method and its commit.** The first table in `DOCS.MD` mixed five runs
+  on one core with one run on a free core, said "range of 5 runs", and had a cell with the
+  minimum of a run and not its median. The column "After step 8" held numbers of the tree of
+  `main`. Then `48875c3` gave the speed of the long words, not step 8. Write the program, the
+  commits, the core, the count of runs, and median or minimum with each table. Compare the
+  blob hashes of the sources before you give a speed to a commit.
+- **A size of a workload can hit the limit of another structure.** "The first append after
+  4,000,000 bytes in edits of 100 bytes" cost 42 µs. The same with edits of 1,000 bytes cost
+  0 µs. Push 40,001 was the edit at which the undo stack discards its oldest half. Replay the
+  count with the real class before you choose a size, and write in the program why a size is
+  what it is.
+- **One script, one output path.** A loop of 100 runs used the binary of the last mutant that
+  a script built, because both wrote `agree-tsan`. The result was "100 of 100 runs report a
+  race" for the fixed code. Give each build of a script its own file.
+- **Another session can commit the tree under you.** Another session committed step 8 as
+  `23297f4` while this session held the next units in the same tree. Read `git log` and `git
+  status` again before a patch plan, and leave no red phase in the tree.
+- **Extraction before the fix makes the fix small.** The rules of the backup moved into
+  `BackupQueue` without a change of behavior first. Then each of the five fixes changed a few
+  lines, and each one came with a red test.
+- **Read the lines with a minus sign of a diff of the documentation.** An edit of
+  `CHANGELOG.md` put a new block in the place of two entries of step 7. The added lines read
+  well, and the loss was visible only in the lines that the diff against `HEAD` removes. Run
+  `git diff -U0 HEAD -- <file> | grep '^-'` before the end of a session, and add blocks to a
+  changelog without a removal.

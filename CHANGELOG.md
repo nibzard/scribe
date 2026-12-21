@@ -120,6 +120,43 @@ the accented letters in the editor and in the screens.
   with host tests. The behavior is the behavior of before.
 - The storage code calls the C library file functions through `components/scribe_storage/file_io.h`.
 
+### Fixed: the reliability plan (docs/plans/remediation.md, steps 8 and 9)
+- The piece table appends to its add buffer in place only when no snapshot holds a share.
+  Before, an append during a save could free a block that the save read. The text for Send to
+  Computer and for AI requests moves into its task. These two changes are in the commit
+  `23297f4`.
+- Send to Computer: a byte of a broken UTF-8 sequence typed a replacement. A lone 0xC6 typed
+  "AE", and a lone 0xA0 typed a space. Now the byte counts as a character without a key, and
+  the device does not type it.
+- GitHub backup: after "Sync now" and a failed upload, the task asked GitHub at each poll, with
+  no wait. Now each text that waits gets one upload without a wait. Then the normal rules apply.
+- GitHub backup: text that came after "Sync now" went to GitHub without its quiet period. Now
+  that text waits for the quiet period.
+- GitHub backup: an edit of the same length during an upload, then a failure, made the newer
+  text count as "on GitHub". Now the queue remembers the hash and the length of the text that
+  went up.
+- GitHub backup: a new repository or a new token during an upload removed the text from the
+  queue. The new target did not get that text. Now the text stays for the new target.
+- GitHub backup: a revert to the last uploaded text, during the upload of other text, removed
+  the revert from the queue. The revert did not reach GitHub. Now it goes up after that upload.
+- `make -C test benchmark` builds again. The program did not build after `23297f4`, because
+  `EditorCore` has no copy and no move. The program makes the editor in place now.
+
+### Changed: the reliability plan (docs/plans/remediation.md, steps 8 and 9)
+- `components/scribe_services/backup_queue.*`: the rules of the GitHub backup are in
+  `BackupQueue`, a class with no I/O: the quiet period, the force after five minutes, the waits
+  after a failure, "Sync now", and the conflicts. `GitHubBackup` makes the requests. The
+  behavior is the behavior of before, with the five fixes above.
+- `components/scribe_export/send_text.*`: the loop of "Send to Computer" is a function with no
+  I/O. `SendToComputer` gives it the keys through USB.
+- Host tests: `test_editor_agreement` compares the editor with a plain-string reference,
+  `test_send_text` runs the loop of "Send to Computer", and `test_backup_queue` runs the rules
+  of the backup. `make -C test run` runs 19 test programs with 444 tests.
+- `make -C test benchmark` measures the editor and the view. The time of a row excludes the
+  setup of the run. The section "First append" measures the first edit after a load or after
+  one large edit: that edit makes the text cache of the editor grow and copies the text.
+  `DOCS.MD` section 3.1.1 has the workloads, the numbers, and the rules to compare two runs.
+
 ### Fixed: the audit
 Text and state:
 - Each boot made an empty project. The device now opens the last project first.
