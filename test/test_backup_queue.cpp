@@ -129,6 +129,10 @@ void test_the_hash(void) {
     TEST_ASSERT_NOT_EQUAL(BackupQueue::hashBytes("ab", 2), BackupQueue::hashBytes("ba", 2));
     // The length is in the hash.
     TEST_ASSERT_NOT_EQUAL(BackupQueue::hashBytes("a", 1), BackupQueue::hashBytes("a\n", 2));
+    // A byte above 127 counts as that byte, not as a negative number: the bytes of "é" in
+    // UTF-8, then a byte that is in no sequence.
+    TEST_ASSERT_EQUAL_HEX32(0x22F31BA3u, BackupQueue::hashBytes("\xC3\xA9", 2));
+    TEST_ASSERT_EQUAL_HEX32(0xE43CFBFFu, BackupQueue::hashBytes("\xFF", 1));
 }
 
 void test_the_wait_after_a_failure(void) {
@@ -181,11 +185,15 @@ void test_the_project_id(void) {
     TEST_ASSERT_TRUE(BackupQueue::isValidProjectId("book"));
     TEST_ASSERT_TRUE(BackupQueue::isValidProjectId("2026-12-20-a1b2"));
     TEST_ASSERT_TRUE(BackupQueue::isValidProjectId(longest));
+    // The queue refuses the characters that a path cannot hold. The library has the stricter
+    // rule for the ids of projects (letters, digits, "_" and "-").
+    TEST_ASSERT_TRUE(BackupQueue::isValidProjectId("a b"));
     TEST_ASSERT_FALSE(BackupQueue::isValidProjectId(""));
     TEST_ASSERT_FALSE(BackupQueue::isValidProjectId(longest + "a"));
     TEST_ASSERT_FALSE(BackupQueue::isValidProjectId("a/b"));
     TEST_ASSERT_FALSE(BackupQueue::isValidProjectId("a\nb"));
     TEST_ASSERT_FALSE(BackupQueue::isValidProjectId(std::string("a\0b", 3)));
+    TEST_ASSERT_FALSE(BackupQueue::isValidProjectId("a\x1F"));
     TEST_ASSERT_FALSE(BackupQueue::isValidProjectId("a\x7F"));
 }
 
@@ -233,6 +241,21 @@ void test_new_text_starts_the_quiet_period_again(void) {
     TEST_ASSERT_TRUE(g.attempt());
 }
 
+// A save of the text that waits does not start the quiet period again.
+void test_the_same_waiting_text_does_not_start_the_quiet_period_again(void) {
+    Fake f;
+    f.save("book", "one");
+    f.now = kStart + 10 * kSecond;
+    f.save("book", "two");
+    f.now = kStart + 12 * kSecond;
+    TEST_ASSERT_EQUAL(Result::OK, f.save("book", "two"));
+    f.now = kStart + 10 * kSecond + kQuiet - 1;
+    TEST_ASSERT_TRUE(f.waits());
+    f.now = kStart + 10 * kSecond + kQuiet;
+    TEST_ASSERT_TRUE(f.attempt());
+    TEST_ASSERT_EQUAL_STRING("two", f.uploads.back().c_str());
+}
+
 // Text that changes all the time goes to GitHub after five minutes.
 void test_text_that_changes_goes_after_five_minutes(void) {
     Fake f;
@@ -247,6 +270,29 @@ void test_text_that_changes_goes_after_five_minutes(void) {
     TEST_ASSERT_TRUE(f.attempt());
     // The latest text goes.
     TEST_ASSERT_EQUAL_STRING("v29", f.uploads.back().c_str());
+}
+
+// New text that comes during the upload after five minutes waits for its own quiet period.
+void test_new_text_during_the_upload_after_five_minutes_waits(void) {
+    Fake f;
+    f.save("book", "v0");
+    for (int i = 1; i <= 30; ++i) {
+        f.now = kStart + i * 10 * kSecond;
+        f.save("book", ("v" + std::to_string(i)).c_str());
+    }
+    // Five minutes after the first change: "v30" goes up.
+    TEST_ASSERT_TRUE(f.attempt());
+    f.now = kStart + 301 * kSecond;
+    f.save("book", "v31");
+    f.now = kStart + 302 * kSecond;
+    TEST_ASSERT_TRUE(f.end().at_target);
+    TEST_ASSERT_EQUAL_STRING("v31", f.only().content->c_str());
+    // The quiet period of "v31" started at 301 seconds.
+    f.now = kStart + 301 * kSecond + kQuiet - 1;
+    TEST_ASSERT_TRUE(f.waits());
+    f.now = kStart + 301 * kSecond + kQuiet;
+    TEST_ASSERT_TRUE(f.attempt());
+    TEST_ASSERT_EQUAL_STRING("v31", f.uploads.back().c_str());
 }
 
 // ============================================================================
@@ -336,6 +382,33 @@ void test_a_new_token_or_target_removes_the_wait_after_a_failure(void) {
     TEST_ASSERT_TRUE(f.waits());
     f.queue.clearRetries();
     TEST_ASSERT_EQUAL(0, f.only().failures);
+    TEST_ASSERT_TRUE(f.attempt());
+}
+
+// New text that comes during a successful attempt after a failure starts with no failure: the
+// next failure has the first wait again, and the status shows that text waits.
+void test_new_text_during_a_successful_retry_starts_without_a_failure(void) {
+    Fake f;
+    f.save("book", "one");
+    f.now = kStart + kQuiet;
+    f.upload(failure(Error::NETWORK));
+    f.now = kStart + kQuiet + 30 * kSecond;
+    TEST_ASSERT_TRUE(f.attempt());
+    f.now = kStart + kQuiet + 30 * kSecond + kSecond;
+    f.save("book", "two");
+    f.now = kStart + kQuiet + 30 * kSecond + 2 * kSecond;
+    TEST_ASSERT_EQUAL(Status::SUCCESS, f.end().status);
+    TEST_ASSERT_EQUAL(0, f.only().failures);
+    TEST_ASSERT_EQUAL(Status::QUEUED, f.status());
+    // The upload of the new text fails: the first wait, 30 seconds.
+    const int64_t due = kStart + kQuiet + 30 * kSecond + kSecond + kQuiet;
+    f.now = due;
+    TEST_ASSERT_TRUE(f.attempt());
+    TEST_ASSERT_EQUAL(Status::FAILED, f.end(failure(Error::NETWORK)).status);
+    TEST_ASSERT_EQUAL(1, f.only().failures);
+    f.now = due + 30 * kSecond - 1;
+    TEST_ASSERT_TRUE(f.waits());
+    f.now = due + 30 * kSecond;
     TEST_ASSERT_TRUE(f.attempt());
 }
 
@@ -464,6 +537,27 @@ void test_a_success_ends_the_conflict_of_the_text_that_waits(void) {
     TEST_ASSERT_FALSE(f.only().conflicted);
 }
 
+// A success ends the conflict also when the token changed during the upload: the text waits
+// for the new token, and its next attempt tries to replace the file again.
+void test_a_success_ends_the_conflict_when_the_token_changes_during_the_upload(void) {
+    Fake f;
+    f.save("book", "one");
+    f.now = kStart + kQuiet;
+    f.upload(refusedConflict());
+    f.now = kStart + kQuiet + BackupQueue::retryDelayMs(Error::OTHER, 1);
+    TEST_ASSERT_TRUE(f.attempt());
+    TEST_ASSERT_TRUE(f.item->conflicted);
+    // The user sets a new token during the upload. A new token removes the wait after a
+    // failure, and the token of the upload is not current at the end.
+    f.queue.clearRetries();
+    TEST_ASSERT_TRUE(f.only().conflicted);
+    const Outcome out = f.end(UploadResult{}, false);
+    TEST_ASSERT_EQUAL(Status::SUCCESS, out.status);
+    TEST_ASSERT_FALSE(out.at_target);
+    TEST_ASSERT_EQUAL(1, f.queue.items().size());
+    TEST_ASSERT_FALSE(f.only().conflicted);
+}
+
 // A new target has no file to conflict with.
 void test_a_new_target_ends_the_conflict(void) {
     Fake f;
@@ -490,6 +584,31 @@ void test_a_failure_without_a_chance_removes_the_text(void) {
     TEST_ASSERT_TRUE(f.queue.empty());
     TEST_ASSERT_FALSE(f.queue.pending());
     TEST_ASSERT_TRUE(f.queue.uploaded().project_id.empty());
+}
+
+// The upload fails, and a new attempt with the same text cannot succeed. New text that came
+// during the upload can succeed: it stays, with the wait after the failure.
+void test_new_text_during_an_upload_without_a_chance_stays(void) {
+    Fake f;
+    f.save("book", "one");
+    f.now = kStart + kQuiet;
+    TEST_ASSERT_TRUE(f.attempt());
+    f.now = kStart + kQuiet + kSecond;
+    f.save("book", "two");
+    f.now = kStart + kQuiet + 2 * kSecond;
+    UploadResult too_large = failure(Error::TOO_LARGE);
+    too_large.retry = false;
+    TEST_ASSERT_EQUAL(Status::FAILED, f.end(too_large).status);
+    TEST_ASSERT_EQUAL_STRING("two", f.only().content->c_str());
+    // TOO_LARGE is a failure of the configuration: the wait is 15 minutes.
+    const int64_t waits_until = kStart + kQuiet + 2 * kSecond + 15 * kMinute;
+    f.now = waits_until - 1;
+    TEST_ASSERT_TRUE(f.waits());
+    f.now = waits_until;
+    TEST_ASSERT_TRUE(f.attempt());
+    TEST_ASSERT_EQUAL_STRING("two", f.uploads.back().c_str());
+    f.end();
+    TEST_ASSERT_TRUE(f.queue.empty());
 }
 
 // ============================================================================
@@ -576,6 +695,41 @@ void test_each_project_has_its_own_text(void) {
     TEST_ASSERT_EQUAL_STRING("notes", f.queue.uploaded().project_id.c_str());
 }
 
+// Two projects with the same text: each project needs its own upload.
+void test_two_projects_with_the_same_text_each_go_up(void) {
+    Fake f;
+    f.save("book", "one");
+    f.now = kStart + kSecond;
+    f.save("notes", "one");
+    f.now = kStart + kQuiet;
+    f.upload();
+    f.now = kStart + kSecond + kQuiet;
+    TEST_ASSERT_TRUE(f.attempt());
+    TEST_ASSERT_EQUAL_STRING("notes", f.item->project_id.c_str());
+    f.end();
+    TEST_ASSERT_TRUE(f.queue.empty());
+    TEST_ASSERT_EQUAL(2, f.uploads.size());
+}
+
+// The text of another project is on GitHub. A new save of that text during the upload of the
+// first project does not put it in the queue.
+void test_the_uploaded_text_of_another_project_does_not_wait_during_an_upload(void) {
+    Fake f;
+    f.save("notes", "a note");
+    f.now = kStart + kQuiet;
+    f.upload();  // GitHub has the note
+    f.now = kStart + kMinute;
+    f.save("book", "one");
+    f.now = kStart + kMinute + kQuiet;
+    TEST_ASSERT_TRUE(f.attempt());  // "one" goes up
+    f.now = kStart + kMinute + kQuiet + kSecond;
+    TEST_ASSERT_EQUAL(Result::OK, f.save("notes", "a note"));
+    TEST_ASSERT_EQUAL(1, f.queue.items().size());
+    TEST_ASSERT_EQUAL_STRING("book", f.only().project_id.c_str());
+    f.end();
+    TEST_ASSERT_TRUE(f.queue.empty());
+}
+
 // The queue remembers one upload. The same text of the first project goes to GitHub again
 // after a change of the project. That is one upload more, and no text is lost.
 void test_the_queue_remembers_one_upload(void) {
@@ -639,7 +793,8 @@ void test_sync_now_uploads_each_project(void) {
     TEST_ASSERT_TRUE(f.queue.empty());
 }
 
-// Off removes the text that waits. An upload that runs ends without a result.
+// Off removes the text that waits. An upload that runs ends without a result, and its text
+// does not stay.
 void test_off_removes_the_text_and_the_result_of_a_running_upload(void) {
     Fake f;
     f.save("book", "one");
@@ -650,7 +805,8 @@ void test_off_removes_the_text_and_the_result_of_a_running_upload(void) {
     TEST_ASSERT_FALSE(f.queue.pending());
     TEST_ASSERT_EQUAL(Result::NOT_FOUND, f.queue.requestSyncNow());
 
-    // The user turns the backup off during an upload.
+    // The user turns the backup off during an upload. Off clears the text, and the queue
+    // counts the upload until its result comes.
     f.save("book", "one");
     f.now = kStart + kSecond + kQuiet;
     TEST_ASSERT_TRUE(f.attempt());
@@ -658,9 +814,20 @@ void test_off_removes_the_text_and_the_result_of_a_running_upload(void) {
     TEST_ASSERT_TRUE(f.queue.empty());
     TEST_ASSERT_TRUE(f.queue.pending());  // The upload runs
     TEST_ASSERT_EQUAL(Status::SYNCING, f.status());
+    f.end(UploadResult{}, true, false);
+    TEST_ASSERT_FALSE(f.queue.pending());
+
+    // The result of an upload that ends while the queue is off gives no result to the UI.
+    // The text of that upload does not stay.
+    f.now = kStart + 2 * kQuiet;
+    f.save("book", "one");
+    f.now = kStart + 3 * kQuiet;
+    TEST_ASSERT_TRUE(f.attempt());
+    TEST_ASSERT_EQUAL(1, f.queue.items().size());
     const Outcome out = f.end(UploadResult{}, true, false);
     TEST_ASSERT_FALSE(out.recorded);
     TEST_ASSERT_FALSE(out.at_target);
+    TEST_ASSERT_TRUE(f.queue.empty());
     TEST_ASSERT_FALSE(f.queue.pending());
     TEST_ASSERT_FALSE(f.queue.syncing());
     // The device does not count the upload.
@@ -866,6 +1033,50 @@ void test_the_queue_remembers_the_text_that_went_up(void) {
     TEST_ASSERT_EQUAL_HEX32(hashOf("baaa"), f.queue.uploaded().hash);
 }
 
+// The queue remembers the length of the text that went up also when the new text that waits
+// has another length.
+void test_the_queue_remembers_the_length_of_the_text_that_went_up(void) {
+    Fake f;
+    f.save("book", "aaaa");
+    f.now = kStart + kQuiet;
+    TEST_ASSERT_TRUE(f.attempt());
+    f.now = kStart + kQuiet + kSecond;
+    f.save("book", "b");
+    f.now = kStart + kQuiet + 2 * kSecond;
+    f.end();
+    TEST_ASSERT_EQUAL_HEX32(hashOf("aaaa"), f.queue.uploaded().hash);
+    TEST_ASSERT_EQUAL(4, f.queue.uploaded().length);
+    // The user goes back to the text that GitHub has: it needs no upload.
+    f.now = kStart + kMinute;
+    TEST_ASSERT_EQUAL(Result::OK, f.save("book", "aaaa"));
+    TEST_ASSERT_TRUE(f.queue.empty());
+}
+
+// The hash has 32 bits: two texts can have the same hash. "sqmcqq" and "jkbgq" have the same
+// hash (a search of the host found them). The queue compares the length of the text also,
+// thus the two texts stay two texts.
+void test_two_texts_with_the_same_hash_and_other_lengths_stay_two_texts(void) {
+    const char* a = "sqmcqq";
+    const char* b = "jkbgq";
+    TEST_ASSERT_EQUAL_HEX32(0x02B8B409u, BackupQueue::hashBytes(a, 6));
+    TEST_ASSERT_EQUAL(BackupQueue::hashBytes(a, 6), BackupQueue::hashBytes(b, 5));
+
+    // The same hash, another length: this is other text. It replaces the text that waits.
+    Fake f;
+    f.save("book", a);
+    f.now = kStart + kSecond;
+    TEST_ASSERT_EQUAL(Result::OK, f.save("book", b));
+    TEST_ASSERT_EQUAL_STRING(b, f.only().content->c_str());
+    f.now = kStart + kSecond + kQuiet;
+    TEST_ASSERT_TRUE(f.attempt());
+    TEST_ASSERT_EQUAL_STRING(b, f.uploads.back().c_str());
+    f.end();
+    // GitHub has "b". The text "a" has the same hash: it is other text, thus it waits.
+    f.now = kStart + kMinute;
+    TEST_ASSERT_EQUAL(Result::OK, f.save("book", a));
+    TEST_ASSERT_EQUAL_STRING(a, f.only().content->c_str());
+}
+
 // GitHub has an older text than the device. The queue must not count the text of the device as
 // on GitHub: a new save of that text would remove it from the queue.
 void test_a_text_that_did_not_go_up_does_not_count_as_uploaded(void) {
@@ -955,6 +1166,11 @@ int main(void) {
     RUN_TEST(test_the_wait_after_a_failure);
     RUN_TEST(test_when_a_text_is_due);
     RUN_TEST(test_the_project_id);
+    RUN_TEST(test_the_same_waiting_text_does_not_start_the_quiet_period_again);
+    RUN_TEST(test_new_text_during_the_upload_after_five_minutes_waits);
+    RUN_TEST(test_new_text_during_a_successful_retry_starts_without_a_failure);
+    RUN_TEST(test_two_projects_with_the_same_text_each_go_up);
+    RUN_TEST(test_the_uploaded_text_of_another_project_does_not_wait_during_an_upload);
     RUN_TEST(test_a_new_text_waits_for_the_quiet_period);
     RUN_TEST(test_new_text_starts_the_quiet_period_again);
     RUN_TEST(test_text_that_changes_goes_after_five_minutes);
@@ -970,8 +1186,10 @@ int main(void) {
     RUN_TEST(test_a_failure_without_a_conflict_keeps_the_flag);
     RUN_TEST(test_new_text_after_a_conflict_clears_the_flag);
     RUN_TEST(test_a_success_ends_the_conflict_of_the_text_that_waits);
+    RUN_TEST(test_a_success_ends_the_conflict_when_the_token_changes_during_the_upload);
     RUN_TEST(test_a_new_target_ends_the_conflict);
     RUN_TEST(test_a_failure_without_a_chance_removes_the_text);
+    RUN_TEST(test_new_text_during_an_upload_without_a_chance_stays);
     RUN_TEST(test_new_text_during_an_upload_goes_after_a_quiet_period);
     RUN_TEST(test_an_upload_to_the_old_target_does_not_count_for_the_new_target);
     RUN_TEST(test_each_project_has_its_own_text);
@@ -988,6 +1206,8 @@ int main(void) {
     RUN_TEST(test_a_new_target_gets_the_same_text_again);
     RUN_TEST(test_a_new_target_during_an_upload_gets_the_text);
     RUN_TEST(test_the_queue_remembers_the_text_that_went_up);
+    RUN_TEST(test_the_queue_remembers_the_length_of_the_text_that_went_up);
+    RUN_TEST(test_two_texts_with_the_same_hash_and_other_lengths_stay_two_texts);
     RUN_TEST(test_a_text_that_did_not_go_up_does_not_count_as_uploaded);
     RUN_TEST(test_the_arguments_of_a_new_text);
     RUN_TEST(test_the_queue_holds_16_projects);
