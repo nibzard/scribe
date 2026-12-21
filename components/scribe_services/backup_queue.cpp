@@ -78,7 +78,10 @@ BackupQueue::Result BackupQueue::queue(const std::string& project_id,
     }
 
     const uint32_t hash = hashBytes(content->data(), content->size());
-    if (remembers(project_id, hash, content->size())) {
+    // An upload of this project runs with other text. GitHub gets that text, thus this text
+    // must go after it, although GitHub has it from the last upload.
+    const bool other_text_goes_up = in_flight_ && in_flight_->project_id == project_id;
+    if (!other_text_goes_up && remembers(project_id, hash, content->size())) {
         // GitHub has this text from the last upload. Text that was different does not need an
         // upload now.
         for (const auto& item : items_) {

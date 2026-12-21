@@ -778,6 +778,40 @@ void test_a_new_target_gets_the_same_text_again(void) {
     TEST_ASSERT_FALSE(f.queue.empty());
 }
 
+// The user goes back to the text of the last upload during the upload of other text. GitHub
+// gets the other text, thus the device must send the old text again.
+void test_the_last_uploaded_text_during_an_upload_of_other_text_stays(void) {
+    Fake f;
+    f.save("book", "one");
+    f.now = kStart + kQuiet;
+    f.upload();  // GitHub has "one"
+    f.now = kStart + kMinute;
+    f.save("book", "two");
+    f.now = kStart + kMinute + kQuiet;
+    TEST_ASSERT_TRUE(f.attempt());  // "two" goes up
+    // The user undoes the change during the upload. The save puts "one" in the queue.
+    f.now = kStart + kMinute + kQuiet + kSecond;
+    TEST_ASSERT_EQUAL(Result::OK, f.save("book", "one"));
+    TEST_ASSERT_EQUAL(1, f.queue.items().size());
+    TEST_ASSERT_EQUAL_STRING("one", f.only().content->c_str());
+    TEST_ASSERT_TRUE(f.queue.pending());
+    f.now = kStart + kMinute + kQuiet + 2 * kSecond;
+    // GitHub has "two" now. The device has "one".
+    TEST_ASSERT_TRUE(f.end().at_target);
+    TEST_ASSERT_EQUAL_HEX32(hashOf("two"), f.queue.uploaded().hash);
+    TEST_ASSERT_EQUAL(1, f.queue.items().size());
+    // "one" goes after its quiet period.
+    const int64_t due = kStart + kMinute + kQuiet + kSecond + kQuiet;
+    f.now = due - 1;
+    TEST_ASSERT_TRUE(f.waits());
+    f.now = due;
+    TEST_ASSERT_TRUE(f.attempt());
+    TEST_ASSERT_EQUAL_STRING("one", f.uploads.back().c_str());
+    TEST_ASSERT_TRUE(f.end().at_target);
+    TEST_ASSERT_TRUE(f.queue.empty());
+    TEST_ASSERT_EQUAL_HEX32(hashOf("one"), f.queue.uploaded().hash);
+}
+
 // ============================================================================
 // A new target during an upload
 // ============================================================================
@@ -930,6 +964,7 @@ int main(void) {
     RUN_TEST(test_a_new_token_or_target_removes_the_wait_after_a_failure);
     RUN_TEST(test_a_success_removes_the_text_and_remembers_the_upload);
     RUN_TEST(test_the_last_uploaded_text_does_not_wait_again);
+    RUN_TEST(test_the_last_uploaded_text_during_an_upload_of_other_text_stays);
     RUN_TEST(test_a_conflict_copy_gives_the_status_conflict);
     RUN_TEST(test_a_conflict_without_a_copy_makes_the_next_attempt_write_the_second_file);
     RUN_TEST(test_a_failure_without_a_conflict_keeps_the_flag);
