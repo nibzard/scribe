@@ -55,6 +55,7 @@ else()
     set(SCRIBE_INPUT_DIR "${SCRIBE_COMPONENTS_DIR}/scribe_input")
     set(SCRIBE_SERVICES_DIR "${SCRIBE_COMPONENTS_DIR}/scribe_services")
     set(SCRIBE_STORAGE_DIR "${SCRIBE_COMPONENTS_DIR}/scribe_storage")
+    set(SCRIBE_EXPORT_DIR "${SCRIBE_COMPONENTS_DIR}/scribe_export")
 
     # The storage tests run the storage code of the device on a card that is a folder under
     # /tmp (SCRIBE_BASE_PATH). The headers in host/ stand in for the ESP-IDF headers, and
@@ -125,6 +126,11 @@ else()
                     "${CMAKE_CURRENT_LIST_DIR}/test_key_report_tracker.cpp"
                     "${SCRIBE_INPUT_DIR}/key_report_tracker.cpp"
                     "${SCRIBE_INPUT_DIR}/key_repeater.cpp")
+    # test_send_text runs the loop of "Send to Computer" on a fake of the device that types. The
+    # loop has no I/O.
+    add_scribe_test(test_send_text "${CMAKE_CURRENT_LIST_DIR}/test_send_text.cpp"
+                    "${SCRIBE_EXPORT_DIR}/send_text.cpp")
+    target_include_directories(test_send_text PRIVATE "${SCRIBE_EXPORT_DIR}")
     add_scribe_test(test_ble_hid "${CMAKE_CURRENT_LIST_DIR}/test_ble_hid.cpp" ${INPUT_SRCS})
     add_scribe_test(test_key_pipeline "${CMAKE_CURRENT_LIST_DIR}/test_key_pipeline.cpp" ${INPUT_SRCS})
     add_scribe_test(test_keybinding "${CMAKE_CURRENT_LIST_DIR}/test_keybinding.cpp"

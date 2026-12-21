@@ -13,6 +13,7 @@ INPUT_DIR = $(COMPONENTS)/scribe_input
 UTILS_DIR = $(COMPONENTS)/scribe_utils
 SERVICES_DIR = $(COMPONENTS)/scribe_services
 STORAGE_DIR = $(COMPONENTS)/scribe_storage
+EXPORT_DIR = $(COMPONENTS)/scribe_export
 MAIN_DIR = ../main
 UNITY_DIR = $(IDF_PATH)/components/unity/unity/src
 UNITY_SRC = $(UNITY_DIR)/unity.c
@@ -47,7 +48,7 @@ STORAGE_FLAGS = -I$(STORAGE_DIR) -I$(HOST_DIR) -I$(IDF_PATH)/components/json/cJS
 
 TESTS = test_piece_table test_undo_stack test_editor_core test_line_layout test_editor_agreement \
         test_keymap test_key_report_tracker test_ble_hid test_key_pipeline test_keybinding \
-        test_fonts test_wifi_policy test_ai_context test_save_coordinator \
+        test_send_text test_fonts test_wifi_policy test_ai_context test_save_coordinator \
         test_file_utils test_storage_recovery test_storage_metadata
 
 .PHONY: all run clean benchmark $(TESTS)
@@ -91,6 +92,11 @@ test_key_pipeline: test_key_pipeline.cpp $(INPUT_SRCS)
 
 test_keybinding: test_keybinding.cpp $(INPUT_DIR)/keybinding.cpp $(INPUT_DIR)/key_event.cpp
 	$(CXX) $(CXXFLAGS) -o $@ $^ $(UNITY_OBJ)
+
+# test_send_text runs the loop of "Send to Computer" on a fake of the device that types. The
+# loop has no I/O: `SendToComputer` gives it the keys through USB.
+test_send_text: test_send_text.cpp $(EXPORT_DIR)/send_text.cpp
+	$(CXX) $(CXXFLAGS) -I$(EXPORT_DIR) -o $@ $^ $(UNITY_OBJ)
 
 # test_fonts reads files of the repository when it runs: the sources of the keyboard layouts and
 # the generated fonts. SCRIBE_ROOT is the root of the repository.
