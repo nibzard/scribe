@@ -272,6 +272,21 @@ void test_a_text_types_one_key_report_for_each_letter(void) {
     TEST_ASSERT_TRUE(usLayoutText(sink.keys) == "Hi there");
 }
 
+// A broken sequence is a character without a key. The device does not type a replacement for
+// its byte, although the byte value alone is the code point of a character with a replacement.
+void test_a_broken_sequence_is_a_character_without_a_key(void) {
+    // 0xC6 and 0xE6 start a sequence of two bytes. 0xA0, 0xAB and 0xBB are continuation bytes.
+    expectSend("a\xC6" "b\xE6" "c\xA0" "d\xAB" "e\xBB" "f", "abcdef", 5);
+}
+
+// A sequence without its last bytes is also a broken sequence.
+void test_a_sequence_without_its_last_bytes_has_no_key(void) {
+    // "e" with its accent, then the first two bytes of a left double quotation mark
+    expectSend("ab\xC3\xA9\xE2\x80", "ab", 3);
+    // A character of three bytes, then the first three bytes of a character of four bytes
+    expectSend("\xE4\xB8\xAD\xF0\x9F\x99", "", 4);
+}
+
 // The count of the characters is the count of the code points.
 void test_the_count_of_the_characters(void) {
     TEST_ASSERT_EQUAL(0, countSendCharacters(""));
@@ -456,6 +471,8 @@ int main(void) {
     RUN_TEST(test_characters_without_a_key_are_counted_and_not_typed);
     RUN_TEST(test_a_text_types_one_key_report_for_each_letter);
     RUN_TEST(test_the_count_of_the_characters);
+    RUN_TEST(test_a_broken_sequence_is_a_character_without_a_key);
+    RUN_TEST(test_a_sequence_without_its_last_bytes_has_no_key);
     RUN_TEST(test_an_empty_document_is_complete);
     RUN_TEST(test_a_stop_ends_the_send);
     RUN_TEST(test_a_stop_before_the_first_character_types_nothing);

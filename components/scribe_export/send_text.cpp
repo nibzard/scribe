@@ -148,11 +148,17 @@ SendError sendText(const std::string& text, SendResult& result, SendSink& sink) 
             cp = '\n';
         }
 
+        // An ASCII character is typed as it is. A character of a complete sequence gets its
+        // replacement, or nothing. A byte of a broken sequence gets nothing: a broken sequence
+        // gives the value of its byte for the code point, and the byte is not a character of the
+        // document.
         char ascii[4] = {};
-        size_t count = asciiForCodePoint(cp, ascii);
-        if (count == 0 && cp < 0x80) {
+        size_t count = 0;
+        if (cp < 0x80) {
             ascii[0] = static_cast<char>(cp);
             count = 1;
+        } else if (length > 1) {
+            count = asciiForCodePoint(cp, ascii);
         }
 
         HidKey keys[4];

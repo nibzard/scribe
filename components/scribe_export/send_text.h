@@ -59,7 +59,8 @@ size_t countSendCharacters(const std::string& text);
 // The device sends a USB HID usage for each character. The computer changes the usage to a
 // character with its own keyboard layout. The keys are correct for the US layout. A character
 // with no key is not typed; `result.unsupported` counts these characters. A Windows line
-// break is one Enter. The characters in `asciiForCodePoint` become ASCII.
+// break is one Enter. The characters in `asciiForCodePoint` become ASCII. A byte of a broken
+// UTF-8 sequence is a character without a key: the device does not type a replacement for it.
 //
 // The function asks the sink before each character whether the user stopped the send. A key
 // that does not go out ends the send. The function returns the error of `result`.
