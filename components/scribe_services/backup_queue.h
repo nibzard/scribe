@@ -86,6 +86,9 @@ public:
         // GitHub refused to replace the file, and the second file did not get the text yet.
         // The next attempt writes the second file only.
         bool conflicted = false;
+        // "Sync now" wants this text on GitHub now: its next upload comes without the quiet
+        // period and without the wait after a failure. `nextDue` removes the mark.
+        bool sync_now = false;
     };
 
     // What one upload did
@@ -141,7 +144,9 @@ public:
     Result queue(const std::string& project_id, std::shared_ptr<const std::string> content,
                  int64_t now);
 
-    // The next upload comes without the quiet period and without the wait after a failure.
+    // "Sync now": the next upload of each text that waits comes without the quiet period and
+    // without the wait after a failure. Each of these texts gets one such upload. A text that
+    // the queue gets after this call is not in the request.
     Result requestSyncNow();
 
     // The text of the next upload. The result is null when nothing is due now. Without a
@@ -188,8 +193,5 @@ private:
     std::vector<std::shared_ptr<Item>> items_;
     // The item of the upload that runs
     std::shared_ptr<Item> in_flight_;
-    // `requestSyncNow` sets the flag. `nextDue` ignores the quiet period and the wait after a
-    // failure until no text is due.
-    bool force_ = false;
     Uploaded uploaded_;
 };

@@ -663,6 +663,104 @@ void test_off_removes_the_text_and_the_result_of_a_running_upload(void) {
     TEST_ASSERT_EQUAL(Status::IDLE, f.queue.status(Status::IDLE));
 }
 
+// A failed upload of "Sync now" gets the wait after the failure. The device does not ask GitHub
+// at each poll of the task of the backup.
+void test_a_failed_sync_now_waits_before_the_next_attempt(void) {
+    Fake f;
+    f.save("book", "one");
+    TEST_ASSERT_EQUAL(Result::OK, f.queue.requestSyncNow());
+    TEST_ASSERT_EQUAL(Status::FAILED, f.upload(failure(Error::AUTH)).status);
+    TEST_ASSERT_EQUAL(Status::FAILED, f.status());
+    // The task of the backup comes back after each poll. No upload starts before the end of
+    // the wait after a failure of the token: 15 minutes.
+    f.now = kStart + 2 * kSecond;
+    TEST_ASSERT_TRUE(f.waits());
+    f.now = kStart + 15 * kMinute - 1;
+    TEST_ASSERT_TRUE(f.waits());
+    f.now = kStart + 15 * kMinute;
+    TEST_ASSERT_TRUE(f.attempt());
+    TEST_ASSERT_EQUAL(2, f.uploads.size());
+}
+
+// "Sync now" again starts a new attempt without the wait.
+void test_sync_now_again_starts_a_new_attempt_without_a_wait(void) {
+    Fake f;
+    f.save("book", "one");
+    f.queue.requestSyncNow();
+    TEST_ASSERT_EQUAL(Status::FAILED, f.upload(failure(Error::NETWORK)).status);
+    f.now = kStart + kSecond;
+    TEST_ASSERT_TRUE(f.waits());
+    TEST_ASSERT_EQUAL(Result::OK, f.queue.requestSyncNow());
+    TEST_ASSERT_TRUE(f.attempt());
+    TEST_ASSERT_EQUAL_STRING("one", f.uploads.back().c_str());
+}
+
+// "Sync now" gives one upload without a wait to each text that waits. The failure of one upload
+// does not stop the other.
+void test_sync_now_gives_one_upload_to_each_project(void) {
+    Fake f;
+    f.save("book", "one");
+    f.now = kStart + kSecond;
+    f.save("notes", "a note");
+    f.queue.requestSyncNow();
+    TEST_ASSERT_EQUAL(Status::FAILED, f.upload(failure(Error::NETWORK)).status);
+    // "notes" did not have its upload: it goes now.
+    f.now = kStart + 2 * kSecond;
+    TEST_ASSERT_TRUE(f.attempt());
+    TEST_ASSERT_EQUAL_STRING("a note", f.uploads.back().c_str());
+    TEST_ASSERT_TRUE(f.end().at_target);
+    // Each text had one upload. The text that failed waits now.
+    f.now = kStart + 3 * kSecond;
+    TEST_ASSERT_TRUE(f.waits());
+    f.now = kStart + kSecond + 30 * kSecond;
+    TEST_ASSERT_TRUE(f.attempt());
+    TEST_ASSERT_EQUAL_STRING("one", f.uploads.back().c_str());
+}
+
+// New text that comes after the request of "Sync now" and before its upload goes with the
+// request: the user wants the latest text on GitHub.
+void test_new_text_before_a_sync_now_upload_goes_with_the_request(void) {
+    Fake f;
+    f.save("book", "one");
+    f.queue.requestSyncNow();
+    f.now = kStart + kSecond;
+    f.save("book", "two");
+    TEST_ASSERT_TRUE(f.attempt());
+    TEST_ASSERT_EQUAL_STRING("two", f.uploads.back().c_str());
+}
+
+// Text that comes after "Sync now" waits for its quiet period.
+void test_text_after_a_sync_now_waits_for_the_quiet_period(void) {
+    Fake f;
+    f.save("book", "one");
+    f.queue.requestSyncNow();
+    f.upload();
+    f.now = kStart + kSecond;
+    f.save("book", "two");
+    TEST_ASSERT_TRUE(f.waits());
+    f.now = kStart + kSecond + kQuiet - 1;
+    TEST_ASSERT_TRUE(f.waits());
+    f.now = kStart + kSecond + kQuiet;
+    TEST_ASSERT_TRUE(f.attempt());
+}
+
+// New text that comes during the upload of "Sync now" was not in the request: it waits for its
+// quiet period.
+void test_new_text_during_a_sync_now_upload_waits_for_the_quiet_period(void) {
+    Fake f;
+    f.save("book", "one");
+    f.queue.requestSyncNow();
+    TEST_ASSERT_TRUE(f.attempt());
+    f.now = kStart + kSecond;
+    f.save("book", "two");
+    f.now = kStart + 2 * kSecond;
+    TEST_ASSERT_TRUE(f.end().at_target);
+    TEST_ASSERT_TRUE(f.waits());
+    f.now = kStart + kSecond + kQuiet;
+    TEST_ASSERT_TRUE(f.attempt());
+    TEST_ASSERT_EQUAL_STRING("two", f.uploads.back().c_str());
+}
+
 // A new target does not have the text of the last upload. The same text goes to the new target.
 void test_a_new_target_gets_the_same_text_again(void) {
     Fake f;
@@ -760,6 +858,12 @@ int main(void) {
     RUN_TEST(test_the_queue_remembers_one_upload);
     RUN_TEST(test_sync_now_starts_the_upload_at_once);
     RUN_TEST(test_sync_now_uploads_each_project);
+    RUN_TEST(test_a_failed_sync_now_waits_before_the_next_attempt);
+    RUN_TEST(test_sync_now_again_starts_a_new_attempt_without_a_wait);
+    RUN_TEST(test_sync_now_gives_one_upload_to_each_project);
+    RUN_TEST(test_new_text_before_a_sync_now_upload_goes_with_the_request);
+    RUN_TEST(test_text_after_a_sync_now_waits_for_the_quiet_period);
+    RUN_TEST(test_new_text_during_a_sync_now_upload_waits_for_the_quiet_period);
     RUN_TEST(test_off_removes_the_text_and_the_result_of_a_running_upload);
     RUN_TEST(test_a_new_target_gets_the_same_text_again);
     RUN_TEST(test_the_arguments_of_a_new_text);

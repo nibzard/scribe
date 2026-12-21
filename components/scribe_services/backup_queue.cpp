@@ -126,7 +126,10 @@ BackupQueue::Result BackupQueue::requestSyncNow() {
     if (items_.empty()) {
         return Result::NOT_FOUND;
     }
-    force_ = true;
+    // The request is for the text that waits now. A text that the queue gets later has no mark.
+    for (const auto& item : items_) {
+        item->sync_now = true;
+    }
     return Result::OK;
 }
 
@@ -136,12 +139,14 @@ std::shared_ptr<BackupQueue::Item> BackupQueue::nextDue(int64_t now, bool online
         return nullptr;
     }
     for (const auto& candidate : items_) {
-        if (force_ || isDue(*candidate, now)) {
+        // The mark of "Sync now" gives one upload without a wait. The rules apply again after
+        // that upload, also when it failed.
+        if (candidate->sync_now || isDue(*candidate, now)) {
+            candidate->sync_now = false;
             in_flight_ = candidate;
             return candidate;
         }
     }
-    force_ = false;
     return nullptr;
 }
 
@@ -211,7 +216,6 @@ BackupStatus BackupQueue::status(BackupStatus last_result) const {
 
 void BackupQueue::clear() {
     items_.clear();
-    force_ = false;
 }
 
 void BackupQueue::clearRetries() {
