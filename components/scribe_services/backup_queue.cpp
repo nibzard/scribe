@@ -174,10 +174,12 @@ BackupQueue::Outcome BackupQueue::applyResult(const std::shared_ptr<Item>& item,
             uploaded_.length = uploaded->size();
             outcome.at_target = true;
         }
-        if (same_text) {
+        if (same_text && target_is_current) {
             erase(item.get());
         } else {
-            // Newer text came during the upload. It goes to GitHub after a quiet period.
+            // The item holds newer text that came during the upload, or the user changed the
+            // target or the token during the upload. That text is not at the current target:
+            // it goes to GitHub when the task of the backup comes back.
             item->failures = 0;
             item->retry_at_ms = 0;
             item->first_change_ms = now;

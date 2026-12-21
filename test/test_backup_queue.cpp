@@ -779,6 +779,35 @@ void test_a_new_target_gets_the_same_text_again(void) {
 }
 
 // ============================================================================
+// A new target during an upload
+// ============================================================================
+
+// The user changes the target during an upload. The upload puts the text on the old target.
+// The new target does not have the text: it goes there when the task of the backup comes back.
+void test_a_new_target_during_an_upload_gets_the_text(void) {
+    Fake f;
+    f.save("book", "one");
+    f.now = kStart + kQuiet;
+    TEST_ASSERT_TRUE(f.attempt());
+    f.now = kStart + kQuiet + kSecond;
+    f.queue.targetChanged();
+    f.now = kStart + kQuiet + 2 * kSecond;
+    const Outcome out = f.end(UploadResult{}, false);
+    TEST_ASSERT_TRUE(out.recorded);
+    TEST_ASSERT_FALSE(out.at_target);
+    TEST_ASSERT_EQUAL(Status::SUCCESS, out.status);
+    // The new target does not have the text.
+    TEST_ASSERT_TRUE(f.queue.uploaded().project_id.empty());
+    TEST_ASSERT_EQUAL(1, f.queue.items().size());
+    TEST_ASSERT_EQUAL_STRING("one", f.only().content->c_str());
+    TEST_ASSERT_TRUE(f.attempt());
+    TEST_ASSERT_EQUAL_STRING("one", f.uploads.back().c_str());
+    TEST_ASSERT_TRUE(f.end().at_target);
+    TEST_ASSERT_TRUE(f.queue.empty());
+    TEST_ASSERT_EQUAL(2, f.uploads.size());
+}
+
+// ============================================================================
 // The text that went up
 // ============================================================================
 
@@ -922,6 +951,7 @@ int main(void) {
     RUN_TEST(test_new_text_during_a_sync_now_upload_waits_for_the_quiet_period);
     RUN_TEST(test_off_removes_the_text_and_the_result_of_a_running_upload);
     RUN_TEST(test_a_new_target_gets_the_same_text_again);
+    RUN_TEST(test_a_new_target_during_an_upload_gets_the_text);
     RUN_TEST(test_the_queue_remembers_the_text_that_went_up);
     RUN_TEST(test_a_text_that_did_not_go_up_does_not_count_as_uploaded);
     RUN_TEST(test_the_arguments_of_a_new_text);
