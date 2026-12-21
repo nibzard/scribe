@@ -5,6 +5,7 @@
 #include <unity.h>
 #include "backup_queue.h"
 
+#include <cstring>
 #include <memory>
 #include <string>
 #include <vector>
@@ -101,6 +102,10 @@ struct Fake {
 
 // A result of a conflict that GitHub did not solve: GitHub refused to replace the file, and the
 // second file did not get the text.
+uint32_t hashOf(const char* s) {
+    return BackupQueue::hashBytes(s, std::strlen(s));
+}
+
 UploadResult refusedConflict() {
     UploadResult result = failure(Error::OTHER);
     result.conflict_detected = true;
@@ -774,6 +779,57 @@ void test_a_new_target_gets_the_same_text_again(void) {
 }
 
 // ============================================================================
+// The text that went up
+// ============================================================================
+
+// The queue remembers the text that went up. It does not remember newer text that waits.
+void test_the_queue_remembers_the_text_that_went_up(void) {
+    Fake f;
+    f.save("book", "aaaa");
+    f.now = kStart + kQuiet;
+    TEST_ASSERT_TRUE(f.attempt());
+    // New text of the same length comes during the upload.
+    f.now = kStart + kQuiet + kSecond;
+    f.save("book", "baaa");
+    f.now = kStart + kQuiet + 2 * kSecond;
+    TEST_ASSERT_TRUE(f.end().at_target);
+    TEST_ASSERT_EQUAL_STRING("book", f.queue.uploaded().project_id.c_str());
+    TEST_ASSERT_EQUAL_HEX32(hashOf("aaaa"), f.queue.uploaded().hash);
+    TEST_ASSERT_EQUAL(4, f.queue.uploaded().length);
+    // The new text goes up after its quiet period. Then the queue remembers that text.
+    f.now = kStart + kQuiet + kSecond + kQuiet;
+    TEST_ASSERT_TRUE(f.attempt());
+    TEST_ASSERT_TRUE(f.end().at_target);
+    TEST_ASSERT_EQUAL_HEX32(hashOf("baaa"), f.queue.uploaded().hash);
+}
+
+// GitHub has an older text than the device. The queue must not count the text of the device as
+// on GitHub: a new save of that text would remove it from the queue.
+void test_a_text_that_did_not_go_up_does_not_count_as_uploaded(void) {
+    Fake f;
+    f.save("book", "aaaa");
+    f.now = kStart + kQuiet;
+    TEST_ASSERT_TRUE(f.attempt());
+    f.now = kStart + kQuiet + kSecond;
+    f.save("book", "baaa");
+    f.now = kStart + kQuiet + 2 * kSecond;
+    f.end();
+    // The upload of the new text fails.
+    f.now = kStart + kQuiet + kSecond + kQuiet;
+    TEST_ASSERT_TRUE(f.attempt());
+    TEST_ASSERT_EQUAL(Status::FAILED, f.end(failure(Error::NETWORK)).status);
+    // Later the device saves the same text again: for example when the user presses "Sync
+    // now".
+    f.now = kStart + 5 * kMinute;
+    TEST_ASSERT_EQUAL(Result::OK, f.save("book", "baaa"));
+    TEST_ASSERT_EQUAL(1, f.queue.items().size());
+    TEST_ASSERT_EQUAL(Result::OK, f.queue.requestSyncNow());
+    TEST_ASSERT_TRUE(f.attempt());
+    TEST_ASSERT_EQUAL_STRING("baaa", f.uploads.back().c_str());
+    TEST_ASSERT_TRUE(f.end().at_target);
+}
+
+// ============================================================================
 // The arguments and the limit
 // ============================================================================
 
@@ -866,6 +922,8 @@ int main(void) {
     RUN_TEST(test_new_text_during_a_sync_now_upload_waits_for_the_quiet_period);
     RUN_TEST(test_off_removes_the_text_and_the_result_of_a_running_upload);
     RUN_TEST(test_a_new_target_gets_the_same_text_again);
+    RUN_TEST(test_the_queue_remembers_the_text_that_went_up);
+    RUN_TEST(test_a_text_that_did_not_go_up_does_not_count_as_uploaded);
     RUN_TEST(test_the_arguments_of_a_new_text);
     RUN_TEST(test_the_queue_holds_16_projects);
     RUN_TEST(test_the_status);

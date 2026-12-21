@@ -167,9 +167,10 @@ BackupQueue::Outcome BackupQueue::applyResult(const std::shared_ptr<Item>& item,
         outcome.status = result.conflict_copy_saved ? BackupStatus::CONFLICT : BackupStatus::SUCCESS;
         item->conflicted = false;
         if (target_is_current) {
-            // The text is on GitHub at the current target.
+            // The text that went up is on GitHub at the current target. The item can hold
+            // newer text that waits, thus the hash comes from the text of the upload.
             uploaded_.project_id = item->project_id;
-            uploaded_.hash = item->hash;
+            uploaded_.hash = hashBytes(uploaded->data(), uploaded->size());
             uploaded_.length = uploaded->size();
             outcome.at_target = true;
         }
