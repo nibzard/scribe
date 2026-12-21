@@ -18,6 +18,7 @@
 #include <cstdio>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <thread>
 #include <utility>
@@ -186,30 +187,34 @@ private:
 // What a save does after each 100 edits.
 enum class Save { None, Hold, Concurrent };
 
+// The editor of one run. `EditorCore` has no copy and no move, because its piece table counts
+// the shares of its snapshots. Thus the setup makes the editor in place.
+using Editor = std::optional<EditorCore>;
+
 // `kEdits` inserts of one character at `position`. With a save, the run takes a snapshot
 // after each 100 edits. `Hold` keeps the snapshot until the next one, as the UI task does
 // while the storage task is busy. `Concurrent` gives each snapshot to the save worker.
 void appends(const char* label, const std::string& text, size_t position, Save save,
              SaveWorker* worker = nullptr) {
-    EditorCore editor;
+    Editor editor;
     EditorSnapshot held;
     print(label, measure(
         [&] {
-            editor = EditorCore();
-            editor.load(text);
-            editor.moveCursor(position);
+            editor.emplace();
+            editor->load(text);
+            editor->moveCursor(position);
             held = EditorSnapshot();
         },
         [&] {
             for (int i = 0; i < kEdits; ++i) {
                 if (save != Save::None && i % 100 == 0) {
                     if (save == Save::Hold) {
-                        held = editor.createSnapshot("bench");
+                        held = editor->createSnapshot("bench");
                     } else {
-                        worker->queue(editor.createSnapshot("bench"));
+                        worker->queue(editor->createSnapshot("bench"));
                     }
                 }
-                editor.insert("x");
+                editor->insert("x");
             }
         }));
 }
@@ -219,20 +224,20 @@ void appends(const char* label, const std::string& text, size_t position, Save s
 template <typename Operation>
 void operations(const char* label, const std::string& text, size_t position, bool with_view,
                 Operation&& operation) {
-    EditorCore editor;
+    Editor editor;
     View view;
     print(label, measure(
         [&] {
-            editor = EditorCore();
-            editor.load(text);
-            editor.moveCursor(position);
+            editor.emplace();
+            editor->load(text);
+            editor->moveCursor(position);
             view = View();
-            if (with_view) view.update(editor);
+            if (with_view) view.update(*editor);
         },
         [&] {
             for (int i = 0; i < kEdits; ++i) {
-                operation(editor);
-                if (with_view) view.update(editor);
+                operation(*editor);
+                if (with_view) view.update(*editor);
             }
         }));
 }
@@ -298,29 +303,29 @@ void viewSection() {
 // makes the next edit copy that buffer.
 void copyOnWrite(const char* label, size_t typed) {
     const std::string text = document(2000);
-    EditorCore editor;
+    Editor editor;
     EditorSnapshot held;
     const auto setup = [&] {
-        editor = EditorCore();
-        editor.load(text);
-        editor.moveCursor(text.size());
+        editor.emplace();
+        editor->load(text);
+        editor->moveCursor(text.size());
         for (size_t left = typed; left > 0;) {
             const size_t n = std::min(left, size_t(1000));
-            editor.insert(std::string(n, 'y'));
+            editor->insert(std::string(n, 'y'));
             left -= n;
         }
         held = EditorSnapshot();
     };
     const auto type = [&] {
-        for (int i = 0; i < kEdits; ++i) editor.insert("x");
+        for (int i = 0; i < kEdits; ++i) editor->insert("x");
     };
     const std::string without = std::string(label) + ", no save";
     print(without.c_str(), measure(setup, type));
     const std::string with = std::string(label) + ", a save holds a snapshot";
     print(with.c_str(), measure(setup, [&] {
         for (int i = 0; i < kEdits; ++i) {
-            if (i % 100 == 0) held = editor.createSnapshot("bench");
-            editor.insert("x");
+            if (i % 100 == 0) held = editor->createSnapshot("bench");
+            editor->insert("x");
         }
     }));
 }
