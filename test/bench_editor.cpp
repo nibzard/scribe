@@ -3,6 +3,9 @@
 // Each line is the median of 7 runs. One run does 500 operations. The time is for the 500
 // operations of one run, with the minimum and the maximum of the 7 runs. The work before
 // the operations (the load, the moves of the cursor, the first wrap) is not in the time.
+// The text cache of the editor has no room after a load: the first edit makes it grow, and
+// that edit copies the text. The setup makes that edit and undoes it. The section "First
+// append" measures that first edit.
 //
 // The build is `g++ -O2` on the host. The numbers show which work grows with the document.
 // They are not targets for the device: measure the device separately, and compare the runs
@@ -191,6 +194,13 @@ enum class Save { None, Hold, Concurrent };
 // the shares of its snapshots. Thus the setup makes the editor in place.
 using Editor = std::optional<EditorCore>;
 
+// One edit at the position of the run, and its undo. The document is the same after it.
+void makeRoom(EditorCore& editor, size_t position) {
+    editor.insert("x");
+    editor.undo();
+    editor.moveCursor(position);
+}
+
 // `kEdits` inserts of one character at `position`. With a save, the run takes a snapshot
 // after each 100 edits. `Hold` keeps the snapshot until the next one, as the UI task does
 // while the storage task is busy. `Concurrent` gives each snapshot to the save worker.
@@ -203,6 +213,7 @@ void appends(const char* label, const std::string& text, size_t position, Save s
             editor.emplace();
             editor->load(text);
             editor->moveCursor(position);
+            makeRoom(*editor, position);
             held = EditorSnapshot();
         },
         [&] {
@@ -231,6 +242,7 @@ void operations(const char* label, const std::string& text, size_t position, boo
             editor.emplace();
             editor->load(text);
             editor->moveCursor(position);
+            makeRoom(*editor, position);
             view = View();
             if (with_view) view.update(*editor);
         },
@@ -337,6 +349,38 @@ void copyOnWriteSection() {
     copyOnWrite("add buffer of 4,000,000 bytes", 4000000);
 }
 
+// The first append after a load, or after edits of `chunk` bytes that typed `typed` bytes in
+// all. That append makes the text cache grow: it copies the text. One run is one append.
+void firstAppend(const char* label, size_t typed, size_t chunk) {
+    const std::string text = document(2000);
+    Editor editor;
+    print(label, measure(
+        [&] {
+            editor.emplace();
+            editor->load(text);
+            editor->moveCursor(text.size());
+            for (size_t left = typed; left > 0;) {
+                const size_t n = std::min(left, chunk);
+                editor->insert(std::string(n, 'y'));
+                left -= n;
+            }
+        },
+        [&] { editor->insert("x"); }));
+}
+
+void firstAppendSection() {
+    printf("\nFirst append: one insert of one character after a load or after large edits.\n");
+    firstAppend("after the load of the 2,000-paragraph document", 0, 1000);
+    firstAppend("after one edit of 64 KB", 64 * 1024, 64 * 1024);
+    firstAppend("after one edit of 1 MB", 1024 * 1024, 1024 * 1024);
+    firstAppend("after one edit of 4,000,000 bytes", 4000000, 4000000);
+    // 3,900,000 bytes, and not 4,000,000: the measured append is then not the edit at which the
+    // undo stack discards its oldest half (5,000 commands or 512 KB of text). That discard costs
+    // about 40 µs, and it is not the cost of the append.
+    firstAppend("after 3,900,000 bytes in edits of 100 bytes", 3900000, 100);
+    firstAppend("after 3,900,000 bytes in edits of 1,000 bytes", 3900000, 1000);
+}
+
 void saveSection(SaveWorker& worker) {
     printf("\nSaves during typing: 500 appends at the document end. A save starts after each 100\n"
            "edits and makes the text of its snapshot on its own thread.\n");
@@ -357,6 +401,7 @@ int main() {
     otherSection();
     viewSection();
     copyOnWriteSection();
+    firstAppendSection();
     {
         SaveWorker worker;
         saveSection(worker);
