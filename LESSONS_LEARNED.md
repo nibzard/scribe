@@ -618,6 +618,23 @@ Notes of step 11 (the responsibilities of the tasks):
 - **A decision returns kinds, not the text of a message.** `decideSendEnd()` returns
   `SendEnding` and `SendMessage`. The names of the strings stay in the UI, where
   `test_ui_screens` checks that each name is in `en.json`.
+- **A test with a thread needs a handshake.** A test of `ai_request.h` asserted that the
+  reader thread read the number one time or more before its loop ended. Under load (eight
+  copies at a time during a build) the scheduler started the thread after the loop: the test
+  failed in 168 of 320 runs. The test waits now for the first read of the thread. Run a test
+  with a thread 300 times with eight copies at a time, and under ThreadSanitizer.
+- **A merge of two long branches needs a build and the tests before the merge commit.**
+  Step 10 removed `utf8::append()` because no code called it. At the same time `f3a32c5` on
+  `main` began to call it. Git found no conflict: the removal was in `utf8.h`, and the new
+  call was in `send_text.cpp`. `test_send_text` did not build after the merge. Build the
+  merged tree and run all the tests before `git commit` of the merge.
+- **The same defect can have a fix on two branches.** The toast after USB drive mode without
+  a `.env` file had a fix on each branch. The merge kept the function with the host tests
+  (`envImportOutcomeOf()`). Read the commits of the other branch before you resolve a merge.
+- **Look for the places where a rule of the project is not true.** `CLAUDE.md` says that all
+  work on the card runs on `storage_task`. A search for `readWholeFile`, `createProject`, and
+  `.save(` in `scribe_ui` found eight functions that use the card on the UI task. The rule
+  and its exceptions are now both in the documentation (`DOCS.MD` section 3.12).
 
 ## 2026-12-22 — Deep review of Dec 20–21 remediation work (steps 1–9, UX1, BLE, Wi-Fi)
 

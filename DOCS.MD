@@ -31,6 +31,7 @@ For local agent workflow rules, see `AGENTS.md`.
    3.9 Bug-Fix Pass (December 2026)
    3.10 Repository Host, Tracker, and Tools
    3.11 Step 10: Unused and Incomplete Paths
+   3.12 Step 11: Tasks, Retry Rules, and Cancellation
 4. Chapter 1: USB Storage + .env Import
 
 ## 1. Introduction
@@ -247,7 +248,7 @@ idf.py -B build-wokwi -D SDKCONFIG=build-wokwi/sdkconfig -D SDKCONFIG_DEFAULTS="
 
 ### 3.1.1 Host Tests and Host Benchmark
 
-Host tests need no device. Twenty-one test programs with 484 tests run in about one minute.
+Host tests need no device. Twenty-two test programs with 516 tests run in about one minute.
 
 ```bash
 make -C test run
@@ -362,7 +363,8 @@ a seed to run that seed only. The message of a failure has the seed and the step
 
 `test_send_text` runs the loop of "Send to Computer" (`components/scribe_export/send_text.h`)
 on a fake of the device that types. The fake can stop the send and can make one key fail. The
-tests at the end keep the decision for the Export screen after a send
+characters of the text go through the key map of each keyboard layout: US, UK, German, French,
+and Croatian. The tests at the end keep the decision for the Export screen after a send
 (`components/scribe_export/send_outcome.h`): a complete send, a send with characters that
 have no key, a send that the user stopped, a result after the stop, and a send that failed.
 
@@ -370,6 +372,12 @@ have no key, a send that the user stopped, a result after the stop, and a send t
 (`components/scribe_services/backup_queue.h`). The test gives the time, the state of the
 network, and the result of each upload: when a text is due, the wait after a failure, "Sync
 now", a conflict, a new target or token during an upload, and the text that went up.
+
+`test_ai_request` builds the number and the time limit of an AI request
+(`components/scribe_services/ai_request.h`). A copy of the rules of `UIApp` shows what the
+Magic Bar sees: each new request and each cancel gets the next number, the events of an older
+number are stale, and a request ends at the limit of two minutes. One test changes the number
+on one thread while another thread reads it: run it under ThreadSanitizer to see a race.
 
 `test/test_ai_context.cpp` checks the transmitted text using synthetic manuscripts.
 `test/test_file_utils.cpp` exercises the SD exporter, including a failed copy.
@@ -610,15 +618,17 @@ responsibilities and the core files to start with.
   - Makes the event queue (`g_event_queue`) and the queue of the storage task
     (`initStorageQueue()` in `main/storage_task.h`).
   - Starts the tasks. `ui_task` owns LVGL and the editor. `kbd_host` reads the keyboard.
-    `storage_task` does all work on the SD card. `wifi_mgr`, `backup_sync`, `ai_gen`, and
-    `send_task` each run in the background. The main task reads the battery.
+    `storage_task` does the work on the SD card. Section 3.12 lists the exceptions. `wifi_mgr`,
+    `backup_sync`, `ai_gen`, and `send_task` each run in the background. The main task reads
+    the battery.
   - Saves the open document before a command that needs the text on the card. The command
-    waits for the save (`requestAction` and `PendingAction`).
+    waits for the save (`requestAction()` and the pending command of `SaveCoordinator`).
+    Section 3.12 has the rules of the saves, the retries, and the cancellation.
 - `main/app_event.h` + `main/app_event.cpp`: Central event types and payloads for inter-task
   routing, and the functions that put an event in the queue of the UI task.
 - `main/storage_task.h` + `main/storage_task.cpp`: the storage task. It makes the queue of
   the requests, takes one request at a time, and sends the result of each request to the UI
-  task as an event.
+  task as an event. Section 3.12 has the table of the requests and of their results.
 - `main/storage_request.h` + `main/storage_request.cpp`: the types of the requests that the
   UI task puts in the queue of the storage task (`StorageRequest`, `StorageRequestType`) and
   the numbers in the events of the results. The UI task and the storage task agree on these
@@ -718,6 +728,8 @@ responsibilities and the core files to start with.
 
 #### 3.6.6 Services (AI, Wi-Fi, Backup, Power, Audio, IMU)
 - `components/scribe_services/ai_assist.*`: OpenAI Responses API streaming, prompt building, cancelation.
+- `components/scribe_services/ai_request.h`: the number of the AI request and the rule of its
+  time limit. Pure logic. The task of the request reads the number; the UI task changes it.
 - `components/scribe_services/env_importer.*`: `.env` parsing for AI + GitHub tokens.
 - `components/scribe_services/wifi_manager.*`: Wi-Fi scan/connect (local or remote ESP-WiFi-Remote).
 - `components/scribe_services/github_backup.*`: GitHub/Gist requests and the task of the backup.
@@ -785,12 +797,12 @@ responsibilities and the core files to start with.
 
 #### 3.6.12 Tests + CI + Meta
 - Unit tests live in `test/` (CMake + Makefile included). Run them with `make -C test run`.
-  Twenty-one test programs cover the editor, the piece table, undo/redo, line layout, the
+  Twenty-two test programs cover the editor, the piece table, undo/redo, line layout, the
   editor against a plain-string reference, the keybindings, the key maps, the key report
   tracker, the generated fonts, the Bluetooth keyboard, the key pipeline, the loop of "Send to
-  Computer", the Wi-Fi policy, the queue of the cloud backup, the AI context, the save logic
-  of the app, the text of the diagnostics report, the requests of the storage task, and the
-  storage code on a host card.
+  Computer", the Wi-Fi policy, the queue of the cloud backup, the AI context, the number and
+  the time limit of an AI request, the save logic of the app, the text of the diagnostics
+  report, the requests of the storage task, and the storage code on a host card.
 - Repo meta: `README.md`, `SPECS.md`, `DEVICE-SPECS.md`, `TODO.md`,
   `CONTRIBUTING.md`, `SECURITY.md`, `CODE_OF_CONDUCT.md`, `LICENSE`.
 - Logs and local build output: `build/`, `idf_*_*.log` (local artifacts).
@@ -1306,6 +1318,222 @@ need the device:
    the default scale of the interface.
 2. Put a finger on a row with a fact. The row gets darker and grows to the sides of the list.
    The selection moves to the row.
+
+### 3.12 Step 11: Tasks, Retry Rules, and Cancellation
+
+Step 11 of `docs/plans/remediation.md` gives each responsibility one place. The parts in the
+first table have one job and little or no I/O. The tests of each part were written from the old
+code before the move. Thus they show that the behavior did not change.
+
+#### The parts of step 11
+
+| Part | File | Host test |
+|------|------|-----------|
+| The types of the requests of the storage task, and the numbers in the events | `main/storage_request.h` | `test_storage_request` |
+| The functions that put an event in the queue of the UI task | `main/app_event.cpp` | None. The functions need FreeRTOS. |
+| The task that does the work on the card | `main/storage_task.cpp` | None. The task needs FreeRTOS and the card. |
+| The decision at the end of a send | `components/scribe_export/send_outcome.h` | `test_send_text` |
+| The number and the time limit of an AI request | `components/scribe_services/ai_request.h` | `test_ai_request` |
+| The decisions of the save logic (step 8) | `main/save_coordinator.h` | `test_save_coordinator` |
+
+`main/app_main.cpp` and `components/scribe_ui/ui_app.cpp` keep the other responsibilities: the
+routing of the events, the work on the screens, and the calls to the services of the device.
+They need LVGL and FreeRTOS, thus no host test builds them.
+
+#### Tasks
+
+| Task | Made in | Priority | Stack | Work |
+|------|---------|----------|-------|------|
+| `ui_task` | `app_main.cpp` | 5 | 16 KiB | Owns LVGL and the editor. The only reader of `g_event_queue`. |
+| `storage_task` | `app_main.cpp` | 3 | 12 KiB | The work on the card. The only reader of `g_storage_queue`. |
+| `kbd_host` | `keyboard_host.cpp` | 5 | 4 KiB | Reads the USB keyboard. |
+| `usb_lib` | `keyboard_host.cpp` | 4 | 3 KiB | The USB host stack. |
+| `nimble_host` | `ble_keyboard.cpp` | The configuration of NimBLE | The configuration of NimBLE | The Bluetooth host. |
+| `wifi_mgr` | `wifi_manager.cpp` | 4 | 4 KiB | Scan, connect, and reconnect. |
+| `backup_sync` | `github_backup.cpp` | 2 | 12 KiB | The upload of the cloud backup. |
+| `ai_gen` | `ai_assist.cpp` | 4 | 12 KiB | One AI request. One task for each request. |
+| `send_task` | `send_to_computer.cpp` | 3 | 4 KiB | One Send to Computer. One task for each send. |
+| `imu_task` | `imu_manager.cpp` | 5 | 4 KiB | Reads the IMU. |
+| `audio_play` | `audio_manager.cpp` | 5 | 4 KiB | Plays one sound. One task for each sound. |
+| `lvgl_tick` | `ui_app.cpp` | 5 | 16 KiB | The tick of LVGL. The simulator only. |
+| The main task | `app_main.cpp` | The configuration of FreeRTOS | The configuration of FreeRTOS | Reads the battery each 10 s. |
+
+#### The loop of the UI task
+
+The UI task blocks on `g_event_queue`. Each event starts one pass. A pass runs `handleEvent()`,
+then `uiPeriodicWork()` and `UIApp::processAsyncEvents()`, then `lv_timer_handler()`. A timer
+puts a `UI_TICK` event in the queue each 250 ms. Thus one pass runs at least four times in a
+second, also when the user does nothing. The periodic work of a pass:
+
+- It ends the power off when the storage task did not report in 3 s.
+- It starts the autosave when the time without an edit passed.
+- It looks at the orientation of the device (`updateAutoOrientation()`, from the IMU).
+- It gives the Wi-Fi policy the chance to start or stop the Wi-Fi.
+- It writes the settings 1 s after a change.
+- It runs the calls that other tasks put in the queue with `runOnUi`.
+
+#### Queues and waits
+
+| From, to | Length | When the queue is full |
+|----------|--------|------------------------|
+| Keyboard to the UI task | 32 | The callback of the keyboard waits 50 ms, then drops the key. |
+| Timer to the UI task (`postWakeEvent()`) | | The event is dropped. |
+| Any task to the UI task (`postEvent()`, `postStringEvent()`) | | The event is dropped, with a log line. `postStringEvent()` returns false. |
+| Storage task to the UI task (`postResultEvent()`) | | The call waits. Only the storage task calls it. The UI task never waits for the storage task, thus the two tasks cannot block each other. |
+| UI task to the storage task | 8 | The request is deleted. The app acts as after a save that did not start. |
+| AI service to the UI task | 64 | The end of a request waits 2 s, and a part of the answer waits 100 ms. Then the event is deleted. |
+| Another task to the UI task (`runOnUi()`) | 16 | `runOnUi()` drops the call. `runOnUiWaiting(fn, ms)` waits up to `ms`, then returns false. |
+| ESP-IDF to `wifi_mgr` | 32 | The system event task waits 50 ms, then drops the message. |
+
+#### Operations on the card
+
+`storage_task` does the operations in this table. It takes one request at a time, in the order
+of the queue. A request that fails does not stop the next request. The UI task is the only
+writer of the queue. `queueStorageRequest()` returns false and deletes a request that does not
+fit. The functions in `app_event.h` send each result to the UI task.
+
+| Operation | Request | Result | On a failure | Retry |
+|-----------|---------|--------|--------------|-------|
+| Save of the open document | `Save` | `STORAGE_SAVE_DONE` | The toast `storage.write_error` comes. The HUD shows "Save failed". | See "Saves and the commands that wait for a save". |
+| A complete text of a save that did not end is on the card | `Save` | `STORAGE_SAVE_DONE`, then `STORAGE_RECOVERY_PENDING` | The recovery screen comes. | The next save starts after the decision of the user. |
+| Export to the card | `Export` | `EXPORT_DONE` | The Export screen shows `export.failed`. | The user starts the export again. |
+| Diagnostics report | `ExportLogs` | `LOGS_EXPORT_DONE` | The toast `diagnostics.export_failed` comes. | The user starts the export again. |
+| Project list file | `FlushLibrary` | None | None. The list keeps the change in the memory. | The file goes to the card when a project opens, before USB drive mode, and before the power off. |
+| Mount | `Mount` | `STORAGE_MOUNT_RESULT` | The toast `storage.read_error` comes. | The user opens **Storage** in the Advanced settings. That screen sends a `Mount` request when the card is not mounted. |
+| Format | `Format` | Three events `STORAGE_FORMAT_STATUS` | The card is not mounted when the verification fails. The screen shows the failure. | The user starts the format again. |
+| Check of the card after a sleep | `VerifyCard` | `CARD_CHECK_RESULT`: `Ok`, `MountedAgain`, or `NoCard` | The toast `storage.sd_missing_title` comes for `NoCard`. | The user opens **Storage** in the Advanced settings (see `Mount`). |
+| USB drive mode: enter | `UsbEnter` | `USB_STORAGE_ENTERED` | The storage task mounts the card again. The toast `storage.write_error` comes. Sleep is allowed again. | The user starts the mode again. |
+| USB drive mode: exit | `UsbExit` | `USB_STORAGE_EXITED`, with the outcome of the `.env` import | The storage prompt comes. The device keeps its text in the memory. | The user opens **Storage** in the Advanced settings (see `Mount`). |
+| Delete the `.env` file | `DeleteEnvFile` | `ENV_FILE_DELETED` | The toast `usb_storage.env_delete_failed` comes. | The user can delete the file on the computer. |
+| Restore a recovered text | `RestoreRecovered` | `STORAGE_RECOVERY_RESTORED` | The toast `storage.read_error` comes. The candidates stay on the card. | The user decides again. |
+| Discard a recovered text | `DiscardRecovered` | `STORAGE_RECOVERY_DISCARDED` | The candidates stay on the card. The recovery screen stays, or it comes back. | The user decides again. |
+| Power off | `PowerOff` | `POWER_OFF_EXECUTE` | No result comes. | The UI task ends the power off itself 3 s after the request. |
+
+The device does not see that a card leaves. `isMounted()` stays true. The saves fail until a
+request mounts the card again: the check after a sleep, or USB drive mode.
+
+#### Saves and the commands that wait for a save
+
+`SaveCoordinator` (`main/save_coordinator.h`) makes the decisions. Only the UI task uses it.
+`app_main.cpp` reports what happened and does what the decision says.
+
+A save starts in three cases:
+
+1. The autosave: the text changed, and the time of the setting passed without an edit.
+2. Ctrl+S.
+3. A command needs the text on the card, and the document changed.
+
+Every save carries the generation of the document. The UI task ignores a result of another
+generation. Thus a result cannot clear the flag of a document that the editor does not show.
+
+A save can start only when `storageCanSave()` is true: a project is open, the card is mounted,
+the firmware does not give the card to a computer, no format runs, no recovered text waits for
+a decision, and no power off waits. When a save cannot start, the autosave looks again 1 s
+later. The user can also type: a new edit starts the time of the autosave again.
+
+| Command | After a successful save | When the save did not start or failed |
+|---------|-------------------------|----------------------------------------|
+| Open a project, archive a project, export to the card | The command runs. The user typed during the save: a new save starts, then the command runs. | The toast `power.unsaved_warning` comes. The command does not run. The user can repeat the same command within 10 s: it runs without the save. |
+| USB drive mode | The firmware gives the card to the computer. | The toast `storage.write_error` comes. |
+| Sleep | The device sleeps. | The device sleeps at once. Light sleep keeps the text in the memory. |
+| Power off | The session state goes to the card, then the device powers off. | The toast `power.unsaved_warning` comes. The window of 10 s applies here too. |
+
+More rules:
+
+- Text without a project is never on the card. A power off with such text does not run before
+  the repeat of the user in the window of 10 s. The text is lost at that power off. Sleep runs
+  always.
+- A document that did not change needs no save. The command runs at once. An autosave that
+  runs at that moment ends first.
+- A second command during a save replaces the first command. The result of the save starts the
+  last command only.
+- Ctrl+S shows the toast `hud.saved` only when the document is clean after the save, and when
+  no command waits.
+- A failed save shows the toast `storage.write_error`. The HUD shows "Save failed" until a save
+  of this document ends well. The autosave tries again 1 s after each failure.
+- A full queue of the storage task acts as a save that did not start.
+
+#### The exceptions: work on the card from the UI task
+
+The functions in this table use the card on the UI task. The screen needs the result before it
+changes. The editor does not draw during the call.
+
+| Function in `UIApp` | Call on the card | Cost |
+|--------------------|------------------|------|
+| `openProjectInternal()` | `checkProjectRecovery()`, then `readWholeFile()` of the manuscript | A read of up to 4 MiB, and the moves of a stopped save |
+| `reloadCurrentProject()` | The same, when the card comes back | The same |
+| `checkCurrentProjectRecovery()` | `checkProjectRecovery()` | A compare of two files when a recovered text is on the card |
+| `createProject()`, `ensureFirstProject()`, `ensureProjectForLooseText()` | `ProjectLibrary::createProject()` | One folder and one small file |
+| `completeProjectArchive()` | `ProjectLibrary::archiveProject()` | The move of one folder, and the project list file |
+| `flushSettings()` | `SettingsStore::save()` | One small file |
+
+`flushSettings()` runs 1 s after a change of a setting. It runs also before a sleep, before
+USB drive mode, after a format, and before a power off. When the write fails, the flag stays
+set and the UI task tries again 1 s later. A failure during a power off loses the change.
+
+#### Work that runs in the background
+
+**Send to Computer** (`components/scribe_export/send_to_computer.cpp`). One task types the text
+at 80 characters in a second. `switchToDeviceMode()` stops the USB keyboard host for the send.
+The task waits 5 s for the computer to set up the device, and 1 s for each key report. The user
+stops the send with Esc or **Stop**: `stop()` does not wait. The task releases the keys that are
+down, then it ends. A new send waits 500 ms for a stopped send. The result waits up to 2 s for
+a free place in the queue of the UI calls, then it goes to the UI task with `runOnUiWaiting()`.
+The progress goes with `runOnUi()`, and a progress message can get lost. The decision for the
+screen is in `decideSendEnd()` (`components/scribe_export/send_outcome.h`).
+
+**The AI request** (`components/scribe_services/ai_assist.cpp`). One task runs each request.
+The number of the request makes each event of an older request stale
+(`components/scribe_services/ai_request.h`). The request ends when the service sends the end.
+The UI task cancels the request in these cases:
+
+- The user closes the Magic Bar (Esc) or inserts the suggestion.
+- A new prompt replaces the request.
+- The user opens another screen while the Magic Bar is visible.
+- A project opens, the editor loses its project, the card comes back with another text, or a
+  recovered text is restored (`invalidateAISuggestion()`).
+- The limit of 120 s passes. The Magic Bar then shows the error of the network.
+
+The service limits each wait for data to 10 s, and a stream without data to 60 s. The events
+of a cancelled request are stale: the UI task deletes them when they arrive.
+
+**The cloud backup** (`components/scribe_services/github_backup.cpp`). A save on the storage
+task gives the text to `GitHubBackup::queueBackup()`. The task `backup_sync` polls its queue
+each 2 s when the network is on, and each 5 s when it is off. The rules of the queue are in
+`backup_queue.h`: a text is due 15 s after its change, and at the latest 5 min after the first
+change of the series. The wait after a failure of the network starts at 30 s and doubles to
+30 min. A failure of the configuration waits 15 min. "Sync now" starts one upload without the
+quiet period. Each HTTP request has a timeout of 15 s. The queue holds 16 projects and texts of
+up to 1 MiB.
+
+**Wi-Fi** (`components/scribe_services/wifi_manager.cpp`, `wifi_policy.h`). The policy decides
+when the Wi-Fi is on. Mode Off: only a request starts it. Mode Auto: also the schedule of the
+backup, at most one automatic attempt in 30 min. Three failed automatic attempts stop the
+attempts until the next boot. A connection without work ends 20 s after it came up. The
+manager doubles the wait before a new connection attempt from 2 s to 5 min. A scan ends after
+20 s.
+
+**The battery** (`app_main.cpp`). The main task reads the battery each 10 s. A low battery
+shows the toast `power.low_battery` one time. The toast can come again when the battery charges
+to 25 percent or more.
+
+#### Checks that need the device
+
+The host tests keep the decisions, not the calls to FreeRTOS and to the card. These checks need
+the device:
+
+1. Type, then wait for the autosave, then pull the card out during the write. The toast
+   `storage.write_error` must come, and the next save with the card in place must end well.
+2. Pull the card out and type. The HUD must show "Save failed". Put the card back and wait
+   for three autosaves. Write down what happens. Let the device sleep and wake: the check of
+   the card mounts it again, and the text must go to the card after the wake.
+3. Select **USB drive mode** when the card is missing. The toast `storage.sd_missing_title`
+   must come.
+4. Press the power button with text that has no project. The toast `power.unsaved_warning`
+   must come. Press the button again in 10 s: the device must power off.
+5. Open a project with a manuscript of 1 MiB or more. The editor must show the text. Measure
+   the time from the selection to the editor: the UI task reads the manuscript, and the device
+   does not answer the keys during the read.
 
 ## 4. Chapter 1: USB Storage + .env Import
 

@@ -105,7 +105,7 @@ Queues and helpers:
 ### Important Design Constraints
 
 - **LVGL threading**: All LVGL calls must happen on `ui_task`. Never call LVGL from `storage_task`, the Wi-Fi worker, the backup task, or an AI task. Use `UIApp::runOnUi`.
-- **Non-blocking I/O**: All work on the card runs on `storage_task`. Use the queues for cross-task communication. A slow network never delays the UI or a save: Wi-Fi, backup, and AI each have a task.
+- **Non-blocking I/O**: All work on the card runs on `storage_task`. Use the queues for cross-task communication. A slow network never delays the UI or a save: Wi-Fi, backup, and AI each have a task. Exceptions: the UI task reads the manuscript when a project opens, makes or archives a project, and writes the settings (`DOCS.MD` section 3.12 has the list).
 - **Piece table snapshots**: `EditorSnapshot` copies only the piece list (not the buffers), enabling safe concurrent saves.
 - **Save protocol**: A save writes `autosave.tmp`, gives the complete file the name `autosave.new`, then puts it in place of `manuscript.md`. After a power loss, `recovery.cpp` puts the files in a known state, and the recovery screen offers the new text.
 - **LVGL lists**: Make each list with `Theme::createList()`, not with `lv_list_create()`. The default theme of LVGL gives a list a clip at rounded corners. That clip needs a temporary buffer from the pool of LVGL, and LVGL stops in an endless loop when the pool has no block for it. The tests of the screens fail when a draw asks for a temporary buffer. Give no object a transform, a blend mode, a layer opacity, or a bitmap mask.

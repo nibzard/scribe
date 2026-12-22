@@ -995,7 +995,7 @@ scribe/
   - reports the characters that it cannot send
 
 ### Unit tests (hosted)
-`make -C test run` builds and runs the 21 test programs below in about one minute. They need
+`make -C test run` builds and runs the 22 test programs below in about one minute. They need
 ESP-IDF for Unity and cJSON, and no device.
 
 - `test_piece_table`: insert and delete, snapshots, compaction, a small piece list while typing
@@ -1013,6 +1013,7 @@ ESP-IDF for Unity and cJSON, and no device.
 - `test_wifi_policy`: the two modes of the Wi-Fi, the on-demand holders, the backoff, the grace period
 - `test_backup_queue`: the rules of the cloud backup
 - `test_ai_context`: the text that goes into a request of the writing assistant
+- `test_ai_request`: the number of an AI request, the events of a cancelled request, and the time limit of two minutes
 - `test_save_coordinator`: the decisions of the save logic
 - `test_diagnostics_report`: the text of the diagnostics report: the sections, the state of the clock, the memory, the battery, the addresses of the device, the settings
 - `test_storage_request`: the types of the requests of the storage task, and the numbers in the events of its results

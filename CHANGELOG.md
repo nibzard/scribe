@@ -476,6 +476,69 @@ Lower priority:
 - `test_send_text` has 9 tests for the rules. They came from the old code. `test_send_text`
   has 31 tests, and `make -C test run` has 21 test programs with 484 tests.
 
+### Changed: the number and the time limit of an AI request (docs/plans/remediation.md, step 11, part 5)
+- `components/scribe_services/ai_request.h` has the number of the AI request and the rule of
+  its time limit (`ai_request::State`). Before, both were members of `UIApp`. The number is
+  atomic: the task of the request reads it, and the UI task changes it.
+- The rule of the limit had a defect. The start time 0 meant "no request runs". The time of the
+  device starts at 0, thus a request that started in the first moments after a reset had no
+  limit. The flag `running_` says now whether a request runs.
+- `test_ai_request` has 20 tests: the number, the stale events after a cancel, the limit of two
+  minutes, and what the Magic Bar sees. One test reads the number on a second thread while the
+  first thread changes it.
+- `test_ai_request` failed under load before `b6a7c45`. The test assumed that the new thread
+  ran before the loop of the test. The test waits now for the first read of the thread.
+
+### Fixed: the review of steps 1 to 9 (the commits on `main`, 2026-12-22)
+Eight commits came from a review of the work on `main`: `84df253`, `f3a32c5`, `d6b49b3`,
+`fb10fd8`, `634d8f0`, `08e77de`, `d3e0c1a`, and `efdd434`. The fixes have tests on the host
+where the code can run there. Each change of the USB modes, of the screens, and of the
+Bluetooth keyboard needs a check on the device.
+
+- **The cloud backup** (`84df253`). The buffer of the base64 text was one byte too small.
+  Thus every backup of the files of the repository failed from 766 bytes. `BackupQueue` rejects
+  the ids "." and "..". "Sync now" does not mark the item that uploads. A failed upload for an
+  old target does not give its wait and its conflict to a new target. `status()` says FAILED
+  while a text waits for a new attempt after a failure. A read of the answer of GitHub that is
+  interrupted gives `ESP_FAIL`. `test_backup_queue` has 55 tests.
+- **Send to Computer** (`f3a32c5`). The device types the characters of each keyboard layout:
+  US, UK, German, French, and Croatian. `codePointToHid()` and `findHidKeyForText()`
+  (`components/scribe_input/keymap.h`) look for the key of the layout. `SendToComputer::start()`
+  keeps the layout of the moment of the start. `utf8::charLengthAt()` rejects sequences that
+  are too long, the surrogates of UTF-16, and code points over U+10FFFF. The keyboard host is
+  on again after the return to the host mode. A send that ends well waits 200 ms before it
+  releases the keys. `export_sd.cpp` reads the size of a file and makes a folder through the
+  table of `file_io.h`. `test_send_text` has 33 tests.
+- **The metadata files** (`d6b49b3`). A staged copy of a snapshot that cannot move stays for
+  the next attempt. `readWholeFile()` checks the size that `fstat()` gives. The compare of two
+  files and the check of a preview go through `TransferBudget`, in blocks of 512 bytes. `load()`
+  returns `ESP_FAIL` when the file is missing with a `.old` or a `.tmp` file next to it, and
+  when a damaged file cannot move aside. The recovery copies stay in both cases. The functions
+  that use a project refuse a card that the firmware gave to a computer. The archive puts the
+  folder and the entry back when the write of the list fails. `test_storage_metadata` has 48
+  tests and `test_storage_recovery` has 54 tests.
+- **The editor** (`fb10fd8`). An edit larger than `kMaxUndoableEditBytes` makes no copy for the
+  undo: the history of the undo ends, and the editor reports it. `kMaxUnusedBytes` (1 MiB)
+  bounds the unused bytes of the buffers on a large document. The move assignment of
+  `SnapshotShare` releases the share of the old value. `posToX()` does not count a `\r` that
+  the row does not show.
+- **The services** (`634d8f0`). `ai_context.h` clamps a range that is past the end of the text.
+  `importEnvFile()` reads a line character by character. It rejects a line with a NUL byte,
+  and it reports a file that it cannot inspect or read. `WiFiManager::init()` removes the
+  handler, the stack, and the interface when a step fails. `setEnabled()` keeps the old state
+  when its message cannot go to the queue of the manager.
+- **The keyboard** (`08e77de`). A cancel or a stop of a connection of the Bluetooth keyboard
+  that fails resets the state of the connection. A USB keyboard host that does not start is not
+  enabled. At the unplug of a USB keyboard, the keys that are down are released before the
+  reset.
+- **The screens** (`d3e0c1a`). `ScreenRecovery` adapts to the width and the height of the
+  display. The Bluetooth screen comes only when the device has no keyboard. The warning of the
+  HUD wraps, and its color is the color of a warning. The global keys do nothing on the
+  recovery screen and during a decision. The decision to restore is not available when the
+  editor has text that is not on the card. The exit of USB drive mode lets the device sleep
+  again. A `.env` file that is missing gives `NotFound`, and the screen of Advanced comes back.
+  The build for the simulator checks the value of `CONFIG_SCRIBE_WOKWI_SIM`.
+
 ## v0.2.0 - 2026-01-30
 ### Changed
 - Tightened the automation workflow to require PRs to link issues and close them after merge.
