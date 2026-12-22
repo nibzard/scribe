@@ -124,7 +124,7 @@ void ScreenSettings::createWidgets() {
     lv_label_set_text(title_label_, Strings::getInstance().get("settings.title"));
 
     // Settings list
-    settings_list_ = lv_list_create(screen_);
+    settings_list_ = Theme::createList(screen_);
     applyTheme();
 }
 

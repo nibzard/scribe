@@ -297,6 +297,13 @@ void applyScreenStyle(lv_obj_t* screen) {
     lv_obj_set_style_text_color(screen, colors.text, 0);
 }
 
+lv_obj_t* createList(lv_obj_t* parent) {
+    lv_obj_t* list = lv_list_create(parent);
+    // The theme of LVGL sets the clip at the corners. A local style has the last word.
+    lv_obj_set_style_clip_corner(list, false, 0);
+    return list;
+}
+
 const Colors& getColors() {
     return getThemeByIndex(current_theme_index).colors;
 }

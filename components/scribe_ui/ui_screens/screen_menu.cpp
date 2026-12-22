@@ -32,7 +32,7 @@ void ScreenMenu::createWidgets() {
     lv_obj_set_style_text_font(title_, Theme::getUIFont(Theme::UiFontRole::Title), 0);
 
     // Menu list
-    list_ = lv_list_create(screen_);
+    list_ = Theme::createList(screen_);
     lv_obj_set_size(list_, Theme::fitWidth(300, 40), Theme::fitHeight(400, 160));
     lv_obj_center(list_);
     const Theme::Colors& colors = Theme::getColors();

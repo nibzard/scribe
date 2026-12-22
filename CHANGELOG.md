@@ -396,6 +396,28 @@ Lower priority:
   `AudioManager::hasMicrophones()` and `soc_temperature::isAvailable()` are gone with them.
 - The string `diagnostics.export` ("Export logs") is gone: no code used it.
 
+### Fixed: the lists and the temporary buffer (docs/plans/remediation.md, step 10, part 4)
+- The lists of the interface need no temporary buffer. The default theme of LVGL gives a list
+  a clip at its rounded corners, and LVGL draws the top and the bottom of the list in a
+  temporary buffer from the pool of LVGL. The buffer has `width * radius * 4` bytes: 12,000 to
+  22,400 bytes for a list of Scribe at the default scale of the interface, and 44,800 to 46,400
+  bytes for a wide list at the scales 100 and 150. When the largest free block of the pool is
+  smaller, LVGL gives no error and stops in an endless loop. The device then draws nothing
+  more until a reset.
+- `Theme::createList()` makes each list and removes the clip. No row of a list reaches a
+  corner of its list, thus the clip removed no pixel of a row. Eight screens use the function:
+  Menu, Projects, Export, Settings, Advanced, Diagnostics, Wi-Fi, and Storage. The lists keep
+  their radius and their border. In 22 of the 27 images that the tests write, 20 to 425 pixels
+  differ by one step of the 565 format: at the four corners of the border and in the text of a
+  row that the bottom edge of the list cuts.
+- The tests of the screens keep the property. `tearDown` fails a test when one of its draws
+  asks LVGL for a temporary buffer. One test reads the sources of `scribe_ui`: no line outside
+  the theme makes a list with `lv_list_create()` or sets a style that makes a temporary layer.
+  One test reads the property on the six lists that the tests compile.
+- The test of the pool makes all the screens that the tests compile, in three groups, and
+  fails when a screen passes its limit. On the host the pointers have 64 bits: the screens
+  together use 103,768 bytes there. `test/test_ui_screens.cpp` has 45 tests.
+
 ## v0.2.0 - 2026-01-30
 ### Changed
 - Tightened the automation workflow to require PRs to link issues and close them after merge.

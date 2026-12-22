@@ -43,7 +43,7 @@ void ScreenStorage::createWidgets() {
     lv_obj_set_style_text_font(detail_label_, Theme::getUIFont(Theme::UiFontRole::Small), 0);
 
     // Action list
-    list_ = lv_list_create(screen_);
+    list_ = Theme::createList(screen_);
     lv_obj_set_size(list_, Theme::fitWidth(360, 40), Theme::fitHeight(260, 220));
     lv_obj_align(list_, LV_ALIGN_TOP_MID, 0, Theme::scalePx(140));
     const Theme::Colors& colors = Theme::getColors();

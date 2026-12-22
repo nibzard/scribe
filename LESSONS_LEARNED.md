@@ -503,6 +503,23 @@ need the device are in `docs/plans/remediation.md` and in `/notes/`.
   test of the pool fail: the screen uses 16,440 bytes with 17 rows. Count the bytes when you
   add rows, and keep a test that measures each screen. A label in a column costs about 380
   bytes.
+- **LVGL gives no error when the pool has no block for a temporary layer.** The default theme
+  of LVGL 9.4 gives each `lv_list` a clip at its rounded corners. For that clip LVGL draws the
+  ends of the list in a temporary buffer of `width * radius * 4` bytes from the pool. When the
+  largest free block is smaller, the draw task waits forever: the task of the UI loops at full
+  speed and draws nothing more. The test of the pool stopped here at the Diagnostics screen
+  (the list asked 22,400 bytes, and the largest free block was 21,200 bytes). No row of a list
+  of Scribe reaches a corner, thus `Theme::createList()` removes the clip. Make each list with
+  that function. Give no object a transform, a blend mode, a layer opacity, or a bitmap mask.
+  The tests of the screens fail when a draw asks LVGL for a temporary buffer.
+- **Read the type of a task in its header before you conclude.** In the dump of the debugger, a
+  draw task of the type LAYER (7 in `lv_draw.h`) looked like a border. The pool test hung for
+  that layer, not for the memory of one screen. A test that hangs shows its cause in the state
+  of the task that waits: read that state before you change the limits of a test.
+- **A check in `tearDown` must clean up first.** The check of the temporary buffers came
+  before `ui_test::end()`. The first test that failed left its count in place, and each test
+  after it failed with the count of the tests before. Put the cleanup before the assertion:
+  the assertion stops `tearDown` with a jump.
 - **A line of a report must say something in each state.** The report had `Speaker: no` and
   `Microphones: no` on a device with a speaker and two microphones, because the audio path
   opens only when a sound plays. Read each line in the states that the device can have before

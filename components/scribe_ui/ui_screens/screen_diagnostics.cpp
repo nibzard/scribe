@@ -59,7 +59,7 @@ void ScreenDiagnostics::createWidgets() {
     lv_obj_set_style_text_font(title_label_, Theme::getUIFont(Theme::UiFontRole::Title), 0);
 
     // The list of the facts. `updateSystemInfo` puts the rows in the list.
-    info_list_ = lv_list_create(screen_);
+    info_list_ = Theme::createList(screen_);
     placeList(info_list_);
     styleList(info_list_, Theme::getColors());
 

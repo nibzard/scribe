@@ -65,6 +65,17 @@ struct Pool {
 };
 Pool pool();
 
+// The temporary buffers that the draws since the last `end()` asked from LVGL. No screen of Scribe
+// needs one. A screen that asks makes a temporary layer: a list that clips its children at rounded
+// corners, or an object with a transform, a blend mode, a layer opacity or a bitmap mask. The layer
+// takes a block of the pool at each redraw, and LVGL stops in an endless loop when the pool has no
+// block that is large enough. `end()` puts the numbers back to zero.
+struct TemporaryBuffers {
+    size_t count = 0;
+    size_t largest = 0;
+};
+TemporaryBuffers temporaryBuffers();
+
 // The text of a label.
 const char* text(lv_obj_t* label);
 

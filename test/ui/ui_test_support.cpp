@@ -2,9 +2,13 @@
 // The values of the configuration of LVGL after lv_conf.h and the defaults of LVGL: each source
 // of LVGL sees these macros.
 #include "src/lv_conf_internal.h"
+// The table of the functions that give the memory of a draw buffer. LVGL 9.4 has no other way to
+// see when a temporary buffer does not fit in the pool.
+#include "src/draw/lv_draw_buf_private.h"
 #include "theme.h"
 #include "localization.h"
 
+#include <algorithm>
 #include <cstdlib>
 #include <cstdio>
 #include <cstring>
@@ -120,6 +124,40 @@ void removeDisplay() {
     }
 }
 
+// The function of LVGL that allocates the memory of a draw buffer.
+lv_draw_buf_malloc_cb_t lvglDrawBufMalloc = nullptr;
+size_t temporary_buffers = 0;
+size_t largest_temporary_buffer = 0;
+
+// LVGL asks here for the memory of a temporary layer. No screen of Scribe needs one: LVGL makes
+// a temporary layer for an object with a transform, a blend mode, a layer opacity, a bitmap mask,
+// or a clip at rounded corners. The layer takes a block of the pool at each redraw of the object,
+// and LVGL gives no error and stops in an endless loop when the largest free block is smaller.
+// The test remembers each request for `tearDown` of the test. When the pool has no block, the
+// test stops here, with the size of the buffer and the state of the pool.
+void* checkedDrawBufMalloc(size_t size, lv_color_format_t color_format) {
+    ++temporary_buffers;
+    largest_temporary_buffer = std::max(largest_temporary_buffer, size);
+    void* block = lvglDrawBufMalloc(size, color_format);
+    if (block == nullptr) {
+        lv_mem_monitor_t monitor;
+        lv_mem_monitor(&monitor);
+        std::fprintf(stderr,
+                     "\nLVGL asked for a temporary buffer of %zu bytes for a draw. The pool of LVGL has"
+                     " %u bytes free, and the largest free block is %u bytes. A screen needs less memory,"
+                     " The draws of the screens of Scribe need no temporary layer. A list of the"
+                     " interface comes from Theme::createList(), and no object has a transform, a"
+                     " blend mode, a layer opacity, a bitmap mask, or a clip at rounded corners."
+                     " See DOCS.MD section 3.11.\n",
+                     size, static_cast<unsigned>(monitor.free_size),
+                     static_cast<unsigned>(monitor.free_biggest_size));
+        std::fflush(stdout);
+        std::fflush(stderr);
+        std::abort();
+    }
+    return block;
+}
+
 }  // namespace
 
 void begin(int width, int height, const char* theme_id) {
@@ -127,6 +165,9 @@ void begin(int width, int height, const char* theme_id) {
 
     if (!lv_is_initialized()) {
         lv_init();
+        lv_draw_buf_handlers_t* handlers = lv_draw_buf_get_handlers();
+        lvglDrawBufMalloc = handlers->buf_malloc_cb;
+        handlers->buf_malloc_cb = checkedDrawBufMalloc;
     }
     Strings::getInstance().init(nullptr, nullptr);
 
@@ -159,6 +200,15 @@ void begin(int width, int height, const char* theme_id) {
 
 void end() {
     removeDisplay();
+    temporary_buffers = 0;
+    largest_temporary_buffer = 0;
+}
+
+TemporaryBuffers temporaryBuffers() {
+    TemporaryBuffers result;
+    result.count = temporary_buffers;
+    result.largest = largest_temporary_buffer;
+    return result;
 }
 
 void runFor(int ms) {

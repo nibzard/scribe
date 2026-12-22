@@ -74,6 +74,13 @@ void applyTheme(const char* theme_id = nullptr);
 // Apply base screen style using current theme colors
 void applyScreenStyle(lv_obj_t* screen);
 
+// A list of the interface. Make each list with this function, not with `lv_list_create()`: the
+// default theme of LVGL clips the children of a list at its rounded corners, and that clip needs a
+// temporary buffer of `width * radius * 4` bytes from the pool at each redraw of the ends of the
+// list. LVGL stops in an endless loop when the largest free block is smaller than that buffer.
+// The rows of the lists of Scribe do not reach the corners, thus the list does not clip.
+lv_obj_t* createList(lv_obj_t* parent);
+
 // Get current colors
 const Colors& getColors();
 

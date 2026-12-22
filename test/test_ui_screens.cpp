@@ -5,6 +5,10 @@
 // of LVGL is in ui/lv_conf.h. The memory limit of the device (128 KiB for the objects) is also
 // the limit here: when it is full, the device stops.
 //
+// No draw may ask LVGL for a temporary layer. A layer needs a block of the pool at each redraw,
+// and LVGL stops in an endless loop when the pool has no block that is large enough. Each test
+// checks this in `tearDown`.
+//
 // The tests cover the keyboard layout (US is the default, and the list of the layouts is easy to
 // open), the Settings screen, the menu, the first-run screen, the Diagnostics screen, the touch
 // screen, the strings of the user interface, and the memory that the screens need.
@@ -17,19 +21,34 @@
 
 #include "keymap.h"
 #include "localization.h"
+#include "confirm_dialog.h"
+#include "dialog_power_off.h"
+#include "editor_core.h"
 #include "screen_advanced.h"
+#include "screen_ai_prompt.h"
 #include "screen_diagnostics.h"
+#include "screen_editor.h"
+#include "screen_export.h"
+#include "screen_find.h"
 #include "screen_first_run.h"
+#include "screen_help.h"
 #include "screen_menu.h"
+#include "screen_new_project.h"
+#include "screen_projects.h"
+#include "screen_recovery.h"
 #include "screen_settings.h"
+#include "screen_usb_storage.h"
+#include "settings_store.h"
 #include "theme.h"
 
 #include <cJSON.h>
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <functional>
-#include <algorithm>
 #include <string>
 #include <vector>
 
@@ -44,7 +63,17 @@ void setUp(void) {
 }
 
 void tearDown(void) {
+    // No draw of a test may ask LVGL for a temporary layer (see the comment at the top of the
+    // file). The test fails with the size of the layer. `end()` comes first: it puts the numbers
+    // back to zero for the next test, also when this test fails.
+    const ui_test::TemporaryBuffers buffers = ui_test::temporaryBuffers();
     ui_test::end();
+    char message[200];
+    std::snprintf(message, sizeof(message),
+                  "the draws of this test asked LVGL for a temporary layer %u time(s). The largest"
+                  " asks %u bytes of the pool in one block",
+                  static_cast<unsigned>(buffers.count), static_cast<unsigned>(buffers.largest));
+    TEST_ASSERT_EQUAL_size_t_MESSAGE(0, buffers.count, message);
 }
 
 namespace {
@@ -1631,6 +1660,404 @@ void test_the_screens_together_leave_memory_in_the_pool(void) {
                                  picker_bytes));
 }
 
+// ============================================================================
+// The lists of the screens
+// ============================================================================
+
+// The lists in the tree of an object, in the order of the tree.
+std::vector<lv_obj_t*> listsUnder(lv_obj_t* root) {
+    std::vector<lv_obj_t*> lists;
+    const std::function<void(lv_obj_t*)> walk = [&](lv_obj_t* obj) {
+        if (lv_obj_check_type(obj, &lv_list_class)) {
+            lists.push_back(obj);
+        }
+        for (uint32_t i = 0; i < lv_obj_get_child_count(obj); ++i) {
+            walk(lv_obj_get_child(obj, i));
+        }
+    };
+    walk(root);
+    return lists;
+}
+
+// Six projects for the list of the Projects screen.
+std::vector<ProjectListItem> sixProjects() {
+    std::vector<ProjectListItem> projects;
+    for (int i = 0; i < 6; ++i) {
+        projects.push_back({"id" + std::to_string(i), "Notes of the winter " + std::to_string(i),
+                            "2026-12-2" + std::to_string(i) + "T09:00:00Z"});
+    }
+    return projects;
+}
+
+// The lines of the sources of the interface that can make LVGL draw a temporary layer, as
+// `<file from scribe_ui>:<line>: <what>`. A comment does not count.
+//
+// LVGL draws the children of an object in a temporary layer when the object clips them at its
+// rounded corners (the default theme gives this clip to each `lv_list`), and when they have a
+// transform, a blend mode, a layer opacity, or a bitmap mask. The layer needs one block of the
+// pool of `width * radius * 4` bytes at each redraw of the ends of the object. When the largest
+// free block is smaller, LVGL gives no error and stops in an endless loop.
+//
+// The screens that need a service of the device are not in these tests, thus the test reads the
+// sources. The theme is the one place that may make a list, and it removes the clip there.
+std::vector<std::string> sourcesThatMakeALayer() {
+    std::vector<std::string> offenders;
+    const std::string root = std::string(SCRIBE_ROOT) + "/components/scribe_ui";
+    static const char* const kThemeFile = "/theme/theme.cpp";
+    static const char* const kMakesALayer[] = {
+        "lv_list_create(", "clip_corner(", "transform_", "blend_mode(", "opa_layered(", "bitmap_mask_",
+    };
+    for (const auto& entry : std::filesystem::recursive_directory_iterator(root)) {
+        const std::string path = entry.path().string();
+        if (entry.path().extension() != ".cpp" || path.find("/theme/generated/") != std::string::npos) {
+            continue;
+        }
+        const bool theme = path.rfind(kThemeFile) == path.size() - std::strlen(kThemeFile);
+        std::ifstream input(path, std::ios::binary);
+        std::string line;
+        for (int number = 1; std::getline(input, line); ++number) {
+            for (const char* what : kMakesALayer) {
+                const size_t at = line.find(what);
+                // Only the theme makes a list, and it removes the clip there with
+                // `lv_obj_set_style_clip_corner(list, false, 0)`. The lists on the screen keep
+                // their corners and do not clip: the next test reads the property.
+                const bool list_or_clip = std::strcmp(what, "lv_list_create(") == 0 ||
+                                          std::strcmp(what, "clip_corner(") == 0;
+                const bool allowed = theme && list_or_clip;
+                if (at == std::string::npos || line.find("//") < at || allowed) {
+                    continue;
+                }
+                offenders.push_back(path.substr(root.size() + 1) + ":" + std::to_string(number) + ": " + what);
+            }
+        }
+    }
+    return offenders;
+}
+
+// No source of the interface makes a temporary layer. See `sourcesThatMakeALayer()`.
+void test_no_source_makes_a_temporary_layer(void) {
+    const std::vector<std::string> offenders = sourcesThatMakeALayer();
+    std::string lines;
+    for (const std::string& offender : offenders) {
+        lines += offender + "; ";
+    }
+    const std::string message = "these lines can make LVGL draw a temporary layer: " + lines;
+    TEST_ASSERT_TRUE_MESSAGE(lines.empty(), message.c_str());
+    // A list of the interface comes from the theme.
+    const std::string theme = readFile("components/scribe_ui/theme/theme.cpp");
+    TEST_ASSERT_TRUE_MESSAGE(theme.find("lv_list_create(parent)") != std::string::npos,
+                             "Theme::createList() does not make a list");
+}
+
+// The lists keep their rounded corners and do not clip their children at the corners: LVGL takes
+// no temporary layer when it draws them. Each row stays `radius` pixels or more from the sides
+// of the list, thus no pixel of a row was in a corner of the clip.
+//
+// The image changes a little where the clip was. The pixels differ by one step of the 565 format
+// at the four corners of the border (before, the clip cut the arc of the border a second time)
+// and in the text of a row that the bottom edge of the list cuts.
+void test_the_lists_do_not_clip_at_the_corners(void) {
+    size_t found = 0;
+    const auto check = [&found](const char* screen) {
+        for (lv_obj_t* list : listsUnder(lv_screen_active())) {
+            ++found;
+            const int32_t radius = lv_obj_get_style_radius(list, LV_PART_MAIN);
+            std::string message = std::string(screen) + ": the list clips its children at the corners";
+            TEST_ASSERT_FALSE_MESSAGE(lv_obj_get_style_clip_corner(list, LV_PART_MAIN), message.c_str());
+            message = std::string(screen) + ": the list lost its rounded corners";
+            TEST_ASSERT_TRUE_MESSAGE(radius > 0 && radius != LV_RADIUS_CIRCLE, message.c_str());
+            lv_area_t outer;
+            lv_obj_get_coords(list, &outer);
+            for (uint32_t i = 0; i < lv_obj_get_child_count(list); ++i) {
+                lv_obj_t* row = lv_obj_get_child(list, i);
+                lv_area_t inner;
+                lv_obj_get_coords(row, &inner);
+                if (lv_obj_has_flag(row, LV_OBJ_FLAG_HIDDEN) || inner.x2 < inner.x1) {
+                    continue;
+                }
+                message = std::string(screen) + ": a row of the list reaches the corner of a clip. It" +
+                          " is " + std::to_string(inner.x1 - outer.x1) + " px from the left side and " +
+                          std::to_string(outer.x2 - inner.x2) + " px from the right side. The radius is " +
+                          std::to_string(radius) + " px";
+                TEST_ASSERT_TRUE_MESSAGE(inner.x1 - outer.x1 >= radius && outer.x2 - inner.x2 >= radius,
+                                         message.c_str());
+            }
+            const size_t buffer = static_cast<size_t>(lv_obj_get_width(list)) * radius * 4u;
+            printf("  %s: the list is %d px wide with a radius of %d px. A clip at the corners asks"
+                   " a temporary buffer of %u bytes.\n",
+                   screen, lv_obj_get_width(list), radius, static_cast<unsigned>(buffer));
+        }
+    };
+    {
+        MenuProbe probe(kMenuLabels);
+        check("menu");
+    }
+    {
+        ScreenProjects screen;
+        screen.init();
+        screen.setProjects(sixProjects());
+        screen.show();
+        ui_test::runFor(50);
+        check("projects");
+    }
+    {
+        ScreenExport screen;
+        screen.init();
+        screen.show();
+        ui_test::runFor(50);
+        check("export");
+    }
+    {
+        SettingsProbe probe;
+        check("settings");
+    }
+    {
+        ScreenAdvanced screen;
+        screen.init();
+        screen.show();
+        ui_test::runFor(50);
+        check("advanced settings");
+    }
+    {
+        DiagnosticsProbe probe;
+        check("diagnostics");
+    }
+    // The Wi-Fi screen and the Storage screen have a list too. They need a service of the device.
+    TEST_ASSERT_EQUAL_size_t(6, found);
+}
+
+// All the screens that the tests compile, with the memory that each one takes from the pool.
+//
+// The app makes most of its screens at boot and keeps them for the life of the firmware. It
+// makes the Help screen and the prompt of the AI at the first use. The pool of LVGL on the device
+// is 128 KiB and does not grow. When it is full, the device stops.
+//
+// The pointers of this host have 64 bits, thus the screens together need more than the pool of
+// the device: the test makes them in three groups, and each group stays in the pool. The sum of
+// the groups is more than the device needs. It is less than what the app has: the Wi-Fi, backup,
+// storage, Bluetooth, AI and Magic Bar screens need the services of the device and are not in the
+// tests. The row "LVGL" of the Diagnostics screen shows the real number on the device.
+//
+// `tearDown` fails the test when a draw asks LVGL for a temporary layer.
+void test_all_the_screens_together_leave_memory_in_the_pool(void) {
+    const ui_test::Pool before = ui_test::pool();
+    struct Row {
+        const char* name;
+        size_t limit;
+        size_t bytes;
+    };
+    std::vector<Row> rows;
+    size_t last = before.used;
+    const auto measure = [&rows, &last](const char* name, size_t limit) {
+        const size_t now = ui_test::pool().used;
+        rows.push_back({name, limit, now - last});
+        last = now;
+    };
+    // The screens of a group are gone. The display needs a screen before it refreshes again. The
+    // timers and the animations of the deleted screens must not run: an assert stops the test.
+    const auto groupIsGone = [&before, &last](const char* group) {
+        lv_obj_t* blank = lv_obj_create(nullptr);
+        lv_screen_load(blank);
+        ui_test::runFor(50);
+        const size_t used = ui_test::pool().used;
+        lv_obj_delete(blank);
+        // Each object came back, with the screen of this test.
+        std::string message = std::string("after ") + group + " the pool still holds " +
+                              std::to_string(used - before.used) + " bytes more than at the start";
+        TEST_ASSERT_TRUE_MESSAGE(used <= before.used + 1024, message.c_str());
+        last = ui_test::pool().used;
+    };
+
+    EditorCore editor;
+    std::string manuscript;
+    for (int i = 0; i < 80; ++i) {
+        manuscript += "The rain stopped before the first light, and the road was a mirror of the sky.\n\n";
+    }
+    editor.load(manuscript);
+
+    // Group 1: the editor and the screens of a project.
+    {
+        ScreenEditor editor_screen;
+        editor_screen.init();
+        editor_screen.setEditorCore(&editor);
+        editor_screen.setEditorFont(Theme::getEditorFont("montserrat", 16));
+        editor_screen.setEditorMargin(Theme::scalePx(40));
+        editor_screen.setHUDProjectName("Notes of the winter");
+        editor_screen.setHUDWordCounts(320, 5120);
+        editor_screen.setHUDBattery(77, true);
+        editor_screen.setHUDSaveState("Saved");
+        editor_screen.showHUD(true);
+        editor_screen.show();
+        editor_screen.update();
+        ui_test::runFor(50);
+        measure("the editor with the HUD", 12u * 1024u);
+
+        ScreenMenu menu;
+        menu.init();
+        std::vector<MenuItem> items;
+        for (const std::string& label : kMenuLabels) {
+            items.push_back({label.c_str(), []() {}});
+        }
+        menu.setItems(items.data(), items.size());
+        menu.show();
+        ui_test::runFor(50);
+        measure("the menu", 16u * 1024u);
+
+        ScreenProjects projects;
+        projects.init();
+        projects.setProjects(sixProjects());
+        projects.show();
+        ui_test::runFor(50);
+        measure("the projects", 12u * 1024u);
+
+        ScreenNewProject new_project;
+        new_project.init();
+        new_project.show();
+        ui_test::runFor(50);
+        measure("the form of a new project", 8u * 1024u);
+
+        ScreenExport export_screen;
+        export_screen.init();
+        export_screen.show();
+        ui_test::runFor(50);
+        measure("the export screen", 8u * 1024u);
+    }
+    groupIsGone("group 1");
+
+    // Group 2: the settings and the screens that the app shows on its own.
+    {
+        ScreenSettings settings;
+        settings.init();
+        settings.setSettings(AppSettings());
+        settings.show();
+        ui_test::runFor(50);
+        measure("the settings", 24u * 1024u);
+
+        ScreenRecovery recovery;
+        recovery.init();
+        const std::string* recovered = &manuscript;
+        recovery.show("Notes of the winter", "The text that the card has.", recovered, true);
+        ui_test::runFor(50);
+        measure("the recovery screen", 8u * 1024u);
+
+        ScreenFirstRun first_run;
+        first_run.init();
+        first_run.show();
+        ui_test::runFor(50);
+        measure("the first-run screen", 8u * 1024u);
+
+        // The bar of find and replace is on the editor. The app hides it after a search.
+        ScreenFind find_bar;
+        find_bar.init();
+        find_bar.setQuery("rain");
+        find_bar.show();
+        find_bar.showMatch(1, 80);
+        ui_test::runFor(50);
+        measure("the find bar", 6u * 1024u);
+        find_bar.hide();
+        ui_test::runFor(50);
+
+        // The Diagnostics screen has seventeen rows in its list. Each row costs about 870 bytes
+        // of the pool.
+        ScreenDiagnostics diagnostics;
+        diagnostics.init();
+        diagnostics.show();
+        ui_test::runFor(50);
+        measure("the Diagnostics screen", 18u * 1024u);
+    }
+    groupIsGone("group 2");
+
+    // Group 3: the screens that the user opens rarely.
+    {
+        ScreenAdvanced advanced;
+        advanced.init();
+        advanced.show();
+        ui_test::runFor(50);
+        measure("the advanced settings", 12u * 1024u);
+
+        ScreenUsbStorage usb_storage;
+        usb_storage.init();
+        usb_storage.show();
+        usb_storage.setConnected(true);
+        ui_test::runFor(50);
+        measure("the USB storage screen", 4u * 1024u);
+
+        DialogPowerOff power_off;
+        power_off.init();
+        power_off.show();
+        ui_test::runFor(50);
+        measure("the dialog of power off", 4u * 1024u);
+
+        // The app has three dialogs with two answers. They make their parts at the first
+        // question. One was open and is closed again: its parts stay.
+        ConfirmDialog question;
+        question.show("Archive this project?", "Cancel", "Archive", []() {});
+        ui_test::runFor(50);
+        measure("a question with two answers", 6u * 1024u);
+        question.hide();
+        ui_test::runFor(50);
+        ConfirmDialog idle_question;
+        ConfirmDialog other_idle_question;
+        (void)idle_question;
+        (void)other_idle_question;
+        measure("the two other questions", 2u * 1024u);
+
+        ScreenHelp help;
+        help.init();
+        help.show();
+        ui_test::runFor(50);
+        measure("the help", 8u * 1024u);
+
+        ScreenAIPrompt ai_prompt;
+        ai_prompt.init();
+        ai_prompt.setScopeLabel("Paragraph");
+        ai_prompt.show();
+        ui_test::runFor(50);
+        measure("the prompt of the AI", 6u * 1024u);
+
+        // A message of the app is an object with a label on the top layer.
+        lv_obj_t* message = lv_obj_create(lv_layer_top());
+        lv_obj_set_size(message, LV_HOR_RES - Theme::scalePx(60), Theme::scalePx(50));
+        lv_obj_add_flag(message, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_t* message_label = lv_label_create(message);
+        lv_label_set_text(message_label, "Saved");
+        ui_test::runFor(50);
+        measure("a message", 2u * 1024u);
+        lv_obj_delete(message);
+    }
+    groupIsGone("group 3");
+
+    // The peak is the sum of the rows: no screen of a group was deleted before the last one.
+    size_t total = 0;
+    size_t largest = 0;
+    const char* largest_name = "";
+    std::string line = "  The screens together use ";
+    for (const Row& row : rows) {
+        total += row.bytes;
+        if (row.bytes > largest) {
+            largest = row.bytes;
+            largest_name = row.name;
+        }
+        line += std::string(row.name) + " " + std::to_string(row.bytes) + ", ";
+        // A new screen needs an object, a label, and a style for each row. A dialog has three
+        // objects and two buttons.
+        std::string message = std::string(row.name) + " uses " + std::to_string(row.bytes) +
+                              " bytes of the pool of LVGL";
+        TEST_ASSERT_TRUE_MESSAGE(row.bytes < row.limit, message.c_str());
+    }
+    line += "bytes.";
+    printf("%s\n", line.c_str());
+    // Even with the 64-bit pointers of this host, the screens together leave room in the pool of
+    // the device for the screens that need its services, a message, and a dialog.
+    char message[160];
+    std::snprintf(message, sizeof(message),
+                  "the screens that the tests compile use %u bytes together; the pool has %u bytes",
+                  static_cast<unsigned>(total), static_cast<unsigned>(before.capacity));
+    TEST_ASSERT_TRUE_MESSAGE(total + 16u * 1024u <= before.capacity, message);
+    // One screen alone must not take a quarter of the pool.
+    TEST_ASSERT_TRUE_MESSAGE(largest < 24u * 1024u, largest_name);
+}
+
 // The screens draw with the fonts of the device. The image of each screen goes to
 // SCRIBE_UI_SHOTS when the variable has the path of a folder.
 void test_the_screens_draw(void) {
@@ -1646,6 +2073,52 @@ void test_the_screens_draw(void) {
     {
         FirstRunProbe probe;
         ui_test::shot("first-run");
+    }
+    // The screens with a list, and the lists that scroll: the selection is on the last row, the
+    // first rows are above the list, and the last row is at the bottom.
+    {
+        ScreenProjects screen;
+        screen.init();
+        screen.setProjects(sixProjects());
+        screen.show();
+        ui_test::shot("projects");
+    }
+    {
+        ScreenExport screen;
+        screen.init();
+        screen.show();
+        ui_test::shot("export");
+    }
+    {
+        ScreenAdvanced screen;
+        screen.init();
+        screen.show();
+        ui_test::shot("advanced");
+    }
+    {
+        SettingsProbe probe;
+        probe.screen.selectRow("back");
+        ui_test::runFor(50);
+        ui_test::shot("settings-back");
+    }
+    {
+        DiagnosticsProbe probe;
+        for (uint32_t i = 1; i < probe.count(); ++i) {
+            probe.screen.moveSelection(1);
+        }
+        ui_test::runFor(50);
+        ui_test::shot("diagnostics-end");
+    }
+    // At the larger scales the list of the Diagnostics screen is wider.
+    Theme::setUiScalePercent(100);
+    {
+        DiagnosticsProbe probe;
+        ui_test::shot("diagnostics-100");
+        for (uint32_t i = 1; i < probe.count(); ++i) {
+            probe.screen.moveSelection(1);
+        }
+        ui_test::runFor(50);
+        ui_test::shot("diagnostics-end-100");
     }
     // The largest scale of the interface on the device: the fonts stop at 100 percent there.
     Theme::setUiScalePercent(150);
@@ -1717,6 +2190,9 @@ int main(void) {
     RUN_TEST(test_the_labels_of_the_tables_are_in_en_json);
     RUN_TEST(test_each_character_of_the_strings_has_a_glyph_in_each_font);
     RUN_TEST(test_the_screens_together_leave_memory_in_the_pool);
+    RUN_TEST(test_no_source_makes_a_temporary_layer);
+    RUN_TEST(test_the_lists_do_not_clip_at_the_corners);
+    RUN_TEST(test_all_the_screens_together_leave_memory_in_the_pool);
     RUN_TEST(test_the_screens_draw);
     return UNITY_END();
 }

@@ -269,6 +269,11 @@ compares them with `sdkconfig.defaults` and with the configuration of the two bu
 memory limit is the limit of the device (128 KiB for the objects): when a screen needs more, the
 test fails before the device stops in an assert.
 
+`tearDown` of each test fails when a draw asked LVGL for a temporary buffer. No screen of Scribe
+needs one. A list that clips its children at rounded corners needs a block of the pool at each
+redraw, and LVGL stops in an endless loop when the pool has no block that is large enough (see
+"Part 4" in section 3.11). When the pool has no block, the test stops with the state of the pool.
+
 The tests cover the keyboard layout (US is the default, the menu item, the list of the layouts,
 the row of the first-run screen), the Settings screen (the lists on the first open and on the
 next opens, with keys and with the touch screen), the menu, the first-run screen at each scale
@@ -276,8 +281,9 @@ of the interface and on the small display of the simulator, the Back item of the
 settings (with the keys and with the touch screen, at each scale of the interface), the
 Diagnostics screen (the rows at each scale of the interface, the keys, the touch screen, and the
 facts that the reader gives), the strings of the user interface (each key of the sources is in the
-file, and each character has a glyph in each font at each scale), and the memory that the screens
-need together. `test/test_ui_screens.cpp` has 42 tests.
+file, and each character has a glyph in each font at each scale), the memory that each screen
+needs, and the lists of the interface (no source makes a temporary layer, and no list clips its
+children at the corners). `test/test_ui_screens.cpp` has 45 tests.
 
 ```bash
 make -C test ui                                   # build and run
@@ -1069,10 +1075,10 @@ its code is in the history of git.
 
 **The result.** The two builds have no warning.
 
-| Binary | Before step 10 | After part 1 | After part 2 | After part 3 | Difference |
-|--------|----------------|--------------|--------------|--------------|------------|
-| Device | 6,943,632 bytes | 6,942,688 bytes | 5,658,208 bytes | 5,661,408 bytes | −1,282,224 bytes |
-| Simulator | 6,828,640 bytes | 6,827,392 bytes | 5,542,912 bytes | 5,546,128 bytes | −1,282,512 bytes |
+| Binary | Before step 10 | After part 1 | After part 2 | After part 3 | After part 4 | Difference |
+|--------|----------------|--------------|--------------|--------------|--------------|------------|
+| Device | 6,943,632 bytes | 6,942,688 bytes | 5,658,208 bytes | 5,661,408 bytes | 5,661,968 bytes | −1,281,664 bytes |
+| Simulator | 6,828,640 bytes | 6,827,392 bytes | 5,542,912 bytes | 5,546,128 bytes | 5,546,176 bytes | −1,282,464 bytes |
 
 Part 1 changes the binaries little: the linker dropped most of the removed functions before.
 The gain is in the source: about 700 lines less, and each function that stays has a caller, a
@@ -1134,6 +1140,86 @@ checks need the device:
    issue: the screens together are near the limit of the pool.
 3. Turn Wi-Fi on and export the report. Read the lines `Clock`, `Cell voltage`, `IP`, `MAC`,
    `SoC temperature`, `DMA memory`, `LVGL memory`, and `Audio`.
+
+**Part 4: the lists and the temporary buffer.** The default theme of LVGL 9.4.0 gives each
+`lv_list` a clip at its rounded corners (`clip_corner`). For that clip, LVGL draws the bottom
+rows and the top rows of the list in a temporary buffer of `width * radius * 4` bytes, and it
+takes the buffer from the pool of 128 KiB at each redraw of the ends of the list. The radius is
+10 pixels. Each of the eight lists of the firmware had the clip. A list is wider at a larger scale
+of the interface, thus its buffer is larger:
+
+| List | Width at scales 50, 100, 150 | Buffer at scales 50, 100, 150 |
+|------|-------------------------------|-------------------------------|
+| Menu, Export | 300, 600, 900 px | 12,000, 24,000, 36,000 bytes |
+| Projects, Settings, Advanced | 350, 700, 1,050 px | 14,000, 28,000, 42,000 bytes |
+| Wi-Fi, Storage | 360, 720, 1,080 px | 14,400, 28,800, 43,200 bytes |
+| Diagnostics | 560, 1,120, 1,160 px | 22,400, 44,800, 46,400 bytes |
+
+`Theme::fitWidth()` stops a list at the width of the display less its margins. The list of the
+Diagnostics screen is 1,160 px wide at scale 150.
+
+LVGL gives no error when the largest free block of the pool is smaller than the buffer: the
+draw task waits for the buffer, and the task of the UI loops and draws nothing more. The task
+watchdog does not reset the device (`CONFIG_ESP_TASK_WDT_PANIC` is off in `sdkconfig`). Before
+part 4, the test of the pool stopped in this loop at the Diagnostics screen: the list asked for
+22,400 bytes, and the largest free block of the pool was 21,200 bytes.
+
+Each list has its rows from `lv_list_add_button()`, and no row reaches a corner of its list: at
+scale 50, the rows of the list of the Diagnostics screen are 21 px from each side, and the radius
+is 10 px. The clip removed no pixel of a row. Thus `Theme::createList()` makes each list and
+removes the clip with `lv_obj_set_style_clip_corner(list, false)`. Eight screens use the
+function: Menu, Projects, Export, Settings, Advanced, Diagnostics, Wi-Fi, and Storage. The lists
+keep their radius and their border. The image changes where the clip was. Of the 27 images that
+the tests write, 22 differ by 20 to 425 pixels: at the four corners of the border and in the
+text of a row that the bottom edge of the list cuts. Each pixel differs by one step of the 565
+format (4 to 9 levels in one channel). Before, the clip cut the arc of the border a second time.
+
+Three tests keep the property:
+
+- `test_no_source_makes_a_temporary_layer` reads the sources of `scribe_ui`. No line outside
+  `theme.cpp` makes a list with `lv_list_create()` or sets a clip at rounded corners, a
+  transform, a blend mode, a layer opacity, or a bitmap mask. The Wi-Fi and Storage screens need
+  a service of the device and are not in the tests of the screens: this test covers them.
+- `test_the_lists_do_not_clip_at_the_corners` reads the property on the six lists that the tests
+  compile. Each list keeps its radius, does not clip, and has each row a radius or more from its
+  sides. The test prints the buffer that a clip would ask.
+- `tearDown` fails each test when a draw asked LVGL for a temporary buffer. The support of the
+  tests puts its function in the table that gives the memory of a draw buffer
+  (`lv_draw_buf_get_handlers()`, a header private to LVGL). No draw of the firmware asks for that
+  memory for another purpose: the 45 tests ask zero times with the clip removed. With the clip
+  back on, 44 tests fail with the count and the size of the layers.
+
+`test_all_the_screens_together_leave_memory_in_the_pool` makes each screen that the tests
+compile, with its limit:
+
+| Screen | Limit | Screen | Limit |
+|--------|-------|--------|-------|
+| Editor with the HUD | 12 KiB | Diagnostics | 18 KiB |
+| Menu | 16 KiB | Advanced settings | 12 KiB |
+| Projects | 12 KiB | USB storage | 4 KiB |
+| Form of a new project | 8 KiB | Dialog of power off | 4 KiB |
+| Export | 8 KiB | A question with two answers | 6 KiB |
+| Settings | 24 KiB | Help | 8 KiB |
+| Recovery | 8 KiB | Prompt of the AI | 6 KiB |
+| First run | 8 KiB | A message | 2 KiB |
+| Find bar | 6 KiB | | |
+
+The pointers of the host have 64 bits. Thus the screens together need more than the pool of
+128 KiB on the host, and the test makes them in three groups. Each group gives its memory back.
+Together the screens use 103,768 bytes on the host. The device has 32-bit pointers and needs
+less, but it also has the screens that need its services. The row “LVGL” of the Diagnostics
+screen shows the real number there.
+
+Part 4 adds 560 bytes to the binary of the device and 48 bytes to the simulator. These checks
+need the device:
+
+1. Open each screen with a list (Menu, Projects, Export, Settings, Advanced, Diagnostics,
+   Wi-Fi, Storage) at the scale of the interface and at the scales 100 and 150. Look at the four
+   corners of the border and at the text of a row that the bottom edge of the list cuts. They
+   must look as before. A difference of one step of the 565 format is expected.
+2. Open a screen with a list after a session that visited many screens, and at scale 150. The
+   screen must draw.
+3. Read the row “LVGL” after step 2. The number must be near the number after the boot.
 
 ## 4. Chapter 1: USB Storage + .env Import
 
