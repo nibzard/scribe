@@ -5,7 +5,8 @@
 #include <utility>
 
 bool BackupQueue::isValidProjectId(const std::string& project_id) {
-    if (project_id.empty() || project_id.size() > kMaxProjectIdLength) {
+    if (project_id.empty() || project_id.size() > kMaxProjectIdLength ||
+        project_id == "." || project_id == "..") {
         return false;
     }
     for (char ch : project_id) {
@@ -130,8 +131,11 @@ BackupQueue::Result BackupQueue::requestSyncNow() {
         return Result::NOT_FOUND;
     }
     // The request is for the text that waits now. A text that the queue gets later has no mark.
+    // An item whose upload already runs does not get the mark, so a failure still backs off.
     for (const auto& item : items_) {
-        item->sync_now = true;
+        if (item != in_flight_) {
+            item->sync_now = true;
+        }
     }
     return Result::OK;
 }
@@ -147,6 +151,7 @@ std::shared_ptr<BackupQueue::Item> BackupQueue::nextDue(int64_t now, bool online
         if (candidate->sync_now || isDue(*candidate, now)) {
             candidate->sync_now = false;
             in_flight_ = candidate;
+            in_flight_generation_ = clear_generation_;
             return candidate;
         }
     }
@@ -157,10 +162,19 @@ BackupQueue::Outcome BackupQueue::applyResult(const std::shared_ptr<Item>& item,
                                              const std::shared_ptr<const std::string>& uploaded,
                                              const UploadResult& result, bool target_is_current,
                                              bool enabled, int64_t now) {
-    in_flight_ = nullptr;
     Outcome outcome;
-    if (!enabled) {
+    const bool orphaned = (item != in_flight_) || (in_flight_generation_ != clear_generation_);
+    in_flight_ = nullptr;
+    if (!enabled || orphaned) {
         erase(item.get());
+        return outcome;
+    }
+    if (result.error != BackupError::NONE && !target_is_current) {
+        // The user changed the target or the token during a failed upload. Do not poison
+        // the new target with the old target's failure, backoff, or conflict state.
+        item->failures = 0;
+        item->retry_at_ms = 0;
+        item->first_change_ms = now;
         return outcome;
     }
     outcome.recorded = true;
@@ -214,7 +228,7 @@ BackupStatus BackupQueue::status(BackupStatus last_result) const {
     // Text waits. A failure shows until the next attempt ends.
     for (const auto& item : items_) {
         if (item->failures > 0) {
-            return last_result;
+            return BackupStatus::FAILED;
         }
     }
     return BackupStatus::QUEUED;
@@ -222,6 +236,7 @@ BackupStatus BackupQueue::status(BackupStatus last_result) const {
 
 void BackupQueue::clear() {
     items_.clear();
+    ++clear_generation_;
 }
 
 void BackupQueue::clearRetries() {
