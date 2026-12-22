@@ -148,6 +148,7 @@ UI strings in `assets/strings/en.json`. Use `Strings::getInstance().get("key.id"
 - The generated fonts are in `components/scribe_ui/theme/generated/`. A file `scribe_font_<family>_<size>.c` has the characters of ASCII. A file `scribe_font_<family>_<size>_latin.c` has the other characters that a document can have.
 - `fonts.cpp` gives each font a fallback chain: the Latin font of the same family at the nearest size, then the Latin font of DejaVu Sans. Always get a font through `Theme::getEditorFont()` or `Theme::getUIFont()`. The copy with the chain comes from there.
 - The Latin fonts have compressed bitmaps. `sdkconfig.defaults` sets `CONFIG_LV_USE_FONT_COMPRESSED=y`.
+- The TrueType files in `assets/fonts/` are the source of the generator. The firmware does not embed them and has no engine for TrueType fonts: TinyTTF is off.
 - `tools/generate_editor_fonts.js` makes the fonts: `node tools/generate_editor_fonts.js`. It needs Node.js and npm. Run it when a keyboard layout types a new character, when a size changes, or when `sdkconfig.defaults` enables another size of the font that LVGL builds in.
 - `CMakeLists.txt` of `scribe_ui` collects the `*.c` files with a glob. Run `idf.py reconfigure` after you add a font file.
 

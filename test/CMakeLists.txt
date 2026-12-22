@@ -231,14 +231,11 @@ else()
             "${SCRIBE_INPUT_DIR}/keymap.cpp"
             ${EDITOR_CORE_SRCS}
             "${SCRIBE_HOST_DIR}/host_stubs.cpp")
-        # The fonts that TinyTTF can load and the strings, with the names of the build of the
-        # firmware (see embedded.S).
-        set(SCRIBE_UI_EMBEDDED_FILES "${SCRIBE_ROOT_DIR}/assets/strings/en.json"
-            "${SCRIBE_ROOT_DIR}/assets/fonts/montserrat.ttf"
-            "${SCRIBE_ROOT_DIR}/assets/fonts/dejavu.ttf"
-            "${SCRIBE_ROOT_DIR}/assets/fonts/ubuntu.ttf")
+        # The strings of the user interface, with the names of the build of the firmware (see
+        # embedded.S).
+        set(SCRIBE_UI_EMBEDDED_FILES "${SCRIBE_ROOT_DIR}/assets/strings/en.json")
         set_source_files_properties("${SCRIBE_UI_TEST_DIR}/embedded.S" PROPERTIES
-            COMPILE_OPTIONS "-I${SCRIBE_ROOT_DIR}/assets/fonts;-I${SCRIBE_ROOT_DIR}/assets/strings"
+            COMPILE_OPTIONS "-I${SCRIBE_ROOT_DIR}/assets/strings"
             OBJECT_DEPENDS "${SCRIBE_UI_EMBEDDED_FILES}")
 
         # The test reads files of the repository when it runs (the strings): SCRIBE_ROOT is the

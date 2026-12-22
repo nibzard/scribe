@@ -24,9 +24,10 @@ CONFIG_LV_FONT_MONTSERRAT_28=y
 # The fonts with the characters that are not in ASCII (scribe_ui/theme/generated/*_latin.c)
 # have compressed bitmaps.
 CONFIG_LV_USE_FONT_COMPRESSED=y
-CONFIG_LV_USE_TINY_TTF=y
-CONFIG_LV_TINY_TTF_CACHE_GLYPH_CNT=256
-CONFIG_LV_TINY_TTF_CACHE_KERNING_CNT=256
+# The firmware draws text with the generated fonts (scribe_ui/theme/generated/) and with the
+# fonts that LVGL builds in. TinyTTF is off: no code of the firmware reads a TrueType font, and
+# its font cache stopped with a store access fault on the ESP32-P4 (LESSONS_LEARNED.md, 2026-01).
+# CONFIG_LV_USE_TINY_TTF is not set
 CONFIG_LV_MEM_SIZE_KILOBYTES=128
 
 # PSRAM

@@ -444,7 +444,8 @@ Key files:
 - Shortcut docs: `SPECS.md`
 
 ### 3.3 Warnings + LVGL API Fixes
-- TinyTTF font caches are now compiled only when `LV_USE_TINY_TTF` is enabled.
+- TinyTTF font caches are compiled only when `LV_USE_TINY_TTF` is enabled. The option is
+  off since step 10 (section 3.11).
 - Updated LVGL spinner usage to match current API: create first, then set params.
 - Storage request initialization switched to explicit assignment to avoid build errors.
 
@@ -458,7 +459,8 @@ User-facing updates and the related code touched in this pass:
 - Cursor drift fix: TextView now uses LVGL text measurement and wrapping to keep the caret aligned with proportional fonts and spaces.
 - Editor margins: added three margin sizes in Settings and applied via TextView insets.
 - Brightness setting + shortcut: settings entry plus Ctrl+Shift+Up/Down adjustment; brightness reapplies on wake.
-- Font size picker first-open bug fixed; large font sizes now work by enabling TinyTTF.
+- Font size picker first-open bug fixed. Large font sizes worked through TinyTTF then.
+  The firmware has no TrueType engine today (section 3.11).
 - Recovery dialog buttons now respond to touch.
 - Projects menu delete (archive) shortcut; menu height now fits list content. The screen has
   no rename function.
@@ -482,7 +484,9 @@ Key files:
 
 ### 3.5 Editor Font Pipeline + Text Rendering (Jan 2026)
 What changed in this pass:
-- TinyTTF remains disabled for editor fonts (stability on ESP32-P4). Editor fonts now use precompiled LVGL fonts.
+- Editor fonts use precompiled LVGL fonts. TinyTTF was disabled for editor fonts
+  (stability on ESP32-P4). Step 10 of `docs/plans/remediation.md` removed its code in
+  December 2026 (section 3.11).
 - Added a generator script to precompile fonts with `lv_font_conv` and include them in the build.
 - Fixed TextView snapshot rendering: draw tasks outlive the callback, so text must be backed by stable storage (cache the snapshot text).
 
@@ -534,7 +538,7 @@ Fonts and the fallback chain (December 2026):
   compressed would add about 4.9 MB.
 
 Key files touched:
-- Font selection and TinyTTF toggle: `components/scribe_ui/theme/fonts.cpp`
+- Font selection and the fallback chain: `components/scribe_ui/theme/fonts.cpp`
 - Precompiled font headers and manifest: `components/scribe_ui/theme/generated/`
 - Font generator: `tools/generate_editor_fonts.js`, `tools/generate_editor_fonts.ps1`
 - TextView draw cache for snapshot text: `components/scribe_ui/widgets/text_view.cpp`
@@ -990,6 +994,7 @@ has one of four decisions.
 | `SessionState::clearEditorState()` | The firmware archives a project and does not delete it. The state file lets the project resume after a restore. |
 | `EditorCore::findNext()`, `findPrev()` | The find bar uses `find()`, which gives each match. |
 | `utf8::append()`, `appendChar()`, `encode()` | No caller in the firmware, in the tests, or in the tools. |
+| The three TrueType files in the binary, and the TinyTTF path of `fonts.cpp` | No code read the files. See "The TrueType fonts" below. |
 | The second call of `Battery::init()` at boot | `PowerManager::init()` starts the battery monitor. |
 
 `HUDOverlay` is gone since `48875c3`: the HUD of the editor is in `screen_editor.cpp`.
@@ -1002,16 +1007,37 @@ logs that. When the panel of the simulator and the fallback both fail, `UIApp::i
 `ESP_FAIL`: without a display, LVGL has no screen, and `app_main` does not start the UI tasks.
 The device has no fallback.
 
+**The TrueType fonts.** `assets/fonts/` has three TrueType files: Montserrat, DejaVu Sans, and
+Ubuntu. `tools/generate_editor_fonts.js` reads them and makes the fonts of
+`components/scribe_ui/theme/generated/`. Until step 10, `scribe_ui` also put the three files in
+the binary, for TinyTTF of LVGL. TinyTTF was off since a store access fault in its font cache
+on the ESP32-P4 (`LESSONS_LEARNED.md`, notes of 2026-01), thus the 1,284,718 bytes were data
+that no code read. Step 10 removed these:
+
+- The `EMBED_FILES` lines of `components/scribe_ui/CMakeLists.txt`.
+- The TinyTTF code of `fonts.cpp`: the declarations of the blobs, `kEnableTinyTtf`, the caches,
+  `createTinyTtfFont()`, and `refreshUiFonts()`.
+- The three TinyTTF lines of `sdkconfig.defaults`. `CONFIG_LV_USE_TINY_TTF` is now off.
+- The TrueType files of the host tests of the screens (`test/ui/embedded.S`). The tests embed
+  the strings only.
+
+The TrueType files stay in `assets/fonts/`: the generator reads them. The fonts that LVGL
+builds in and the generated fonts draw each text of the firmware. A font size above 72 px shows
+at 72 px, the largest generated size: UX7 makes the list of the sizes honest. UX2 evaluates a
+new family with the generator. A return to TinyTTF needs a fix of the fault on a device first;
+its code is in the history of git.
+
 **The result.** The two builds have no warning.
 
-| Binary | Before step 10 | After part 1 | Difference |
-|--------|----------------|--------------|------------|
-| Device | 6,943,632 bytes | 6,942,688 bytes | −944 bytes |
-| Simulator | 6,828,640 bytes | 6,827,392 bytes | −1,248 bytes |
+| Binary | Before step 10 | After part 1 | After part 2 | Difference |
+|--------|----------------|--------------|--------------|------------|
+| Device | 6,943,632 bytes | 6,942,688 bytes | 5,658,208 bytes | −1,285,424 bytes |
+| Simulator | 6,828,640 bytes | 6,827,392 bytes | 5,542,912 bytes | −1,285,728 bytes |
 
-The binaries change little: the linker dropped most of the removed functions before. The gain
-is in the source: about 700 lines less, and each function that stays has a caller, a test that
-needs it, or a reason in the tables above.
+Part 1 changes the binaries little: the linker dropped most of the removed functions before.
+The gain is in the source: about 700 lines less, and each function that stays has a caller, a
+test that needs it, or a reason in the tables above. Part 2 removes 1,284,480 bytes in each
+binary: the TrueType files, with their alignment.
 
 The tests of the screens cover the Back item of the Advanced settings: with the keys (Down
 around the list to Back, Up from the first item, then Enter) and with the touch screen, at each

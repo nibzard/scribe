@@ -330,6 +330,19 @@ Lower priority:
 - Two tests of the screens cover the Back item of the Advanced settings, with the keys and
   with the touch screen.
 
+### Removed: the embedded TrueType fonts (docs/plans/remediation.md, step 10, part 2)
+- The binary no longer has the three TrueType files of `assets/fonts/` (Montserrat, DejaVu
+  Sans, Ubuntu: 1,284,718 bytes). No code read them: TinyTTF was off since a store access
+  fault in its font cache on the ESP32-P4. Each binary is 1,284,480 bytes smaller.
+- `fonts.cpp` no longer has the TinyTTF path: `kEnableTinyTtf`, the font caches,
+  `createTinyTtfFont()`, and `refreshUiFonts()`.
+- The host tests of the screens no longer embed the TrueType files.
+
+### Changed: the embedded TrueType fonts (docs/plans/remediation.md, step 10, part 2)
+- `sdkconfig.defaults` sets `CONFIG_LV_USE_TINY_TTF` off. Delete the file `sdkconfig` after
+  the update, as after each change of `sdkconfig.defaults`.
+- The TrueType files stay in `assets/fonts/`: `tools/generate_editor_fonts.js` reads them.
+
 ## v0.2.0 - 2026-01-30
 ### Changed
 - Tightened the automation workflow to require PRs to link issues and close them after merge.

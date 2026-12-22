@@ -480,3 +480,8 @@ need the device are in `docs/plans/remediation.md` and in `/notes/`.
   handle, and six controls without a caller. When the panel and the fallback both failed, the
   firmware went on and started the UI tasks without an LVGL display. Make the failure stop the
   start, as on the device, and give the fallback only the functions that a caller needs.
+- **A switch that turns a feature off does not remove its cost.** `kEnableTinyTtf` was `false`
+  from 2026-01 to 2026-12, and the three TrueType files stayed in the binary: 1.28 MB that no
+  code read. When you turn a path off, also stop the build of what only that path reads. The
+  size of the binary did not change with the functions that part 1 removed. It changed by
+  1.28 MB here.

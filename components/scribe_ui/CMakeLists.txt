@@ -38,10 +38,6 @@ idf_component_register(SRCS
     "theme/fonts.cpp"
     ${GENERATED_FONTS}
     INCLUDE_DIRS "."
-    EMBED_FILES
-        "${CMAKE_CURRENT_LIST_DIR}/../../assets/fonts/montserrat.ttf"
-        "${CMAKE_CURRENT_LIST_DIR}/../../assets/fonts/dejavu.ttf"
-        "${CMAKE_CURRENT_LIST_DIR}/../../assets/fonts/ubuntu.ttf"
     REQUIRES
         lvgl
         esp_driver_gpio

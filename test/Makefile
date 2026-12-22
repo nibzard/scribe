@@ -250,11 +250,10 @@ $(UI_BUILD)/own/ui_test_support.o: $(UI_DIR)/ui_test_support.cpp $(UI_DIR)/lv_co
 	@mkdir -p $(@D)
 	$(CXX) $(UI_CXXFLAGS) -c -o $@ $<
 
-# The fonts that TinyTTF can load and the strings, with the names of the build of the firmware.
-$(UI_BUILD)/own/embedded.o: $(UI_DIR)/embedded.S $(ROOT_DIR)/assets/strings/en.json \
-                            $(wildcard $(ROOT_DIR)/assets/fonts/*.ttf)
+# The strings of the user interface, with the names of the build of the firmware.
+$(UI_BUILD)/own/embedded.o: $(UI_DIR)/embedded.S $(ROOT_DIR)/assets/strings/en.json
 	@mkdir -p $(@D)
-	$(CC) -c -o $@ $< -I$(ROOT_DIR)/assets/fonts -I$(ROOT_DIR)/assets/strings
+	$(CC) -c -o $@ $< -I$(ROOT_DIR)/assets/strings
 
 benchmark: bench_editor.cpp $(EDITOR_CORE_SRCS)
 	$(CXX) $(CXXFLAGS) -O2 -o test_bench_editor $^

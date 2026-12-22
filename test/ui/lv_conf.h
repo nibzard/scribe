@@ -31,9 +31,6 @@
 #define LV_FONT_MONTSERRAT_26 1
 #define LV_FONT_MONTSERRAT_28 1
 #define LV_FONT_DEFAULT &lv_font_montserrat_14
-#define LV_USE_TINY_TTF 1
-#define LV_TINY_TTF_CACHE_GLYPH_CNT 256
-#define LV_TINY_TTF_CACHE_KERNING_CNT 256
 #define LV_CACHE_DEF_SIZE 0
 /* 1 is LV_TXT_ENC_UTF8, a name that only the private headers of LVGL have. */
 #define LV_TXT_ENC 1
