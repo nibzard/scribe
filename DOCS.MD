@@ -33,6 +33,7 @@ For local agent workflow rules, see `AGENTS.md`.
    3.11 Step 10: Unused and Incomplete Paths
    3.12 Step 11: Tasks, Retry Rules, and Cancellation
    3.13 Step 12: Power, Sleep, and Wake
+   3.14 Step 13: Repository, Patches, and the Configuration Check
 4. Chapter 1: USB Storage + .env Import
 
 ## 1. Introduction
@@ -242,6 +243,11 @@ idf.py -p COM5 build flash
 
 If COM5 is busy, stop any `idf.py monitor` sessions and retry.
 
+An old `sdkconfig` file wins over a change of `sdkconfig.defaults`. After `git pull`, the
+configuration stops with the list of the values that differ (`tools/check_sdkconfig.py`,
+section 3.14). Delete `sdkconfig` and run the build again. The configuration also compares
+the files of `managed_components/` with their manifests (`tools/check_managed_components.py`).
+
 The simulator has its own configuration file. `README.md` has the rules of the configuration.
 
 ```bash
@@ -258,8 +264,15 @@ make -C test run
 
 The CI workflow builds the same tests with CMake. Set `IDF_PATH` to the directory of
 ESP-IDF, or pass the path of `unity.c` with `-D UNITY_SRC=<path>` and the path of `cJSON.c`
-with `-D CJSON_SRC=<path>`. The CI also runs the tests of the tools in `tools/`:
-`python3 -m unittest tools/test_forgejo.py tools/test_unused_code.py`.
+with `-D CJSON_SRC=<path>`.
+
+The CI also runs the tests of the four tools in `tools/` (99 tests) and the check of the managed
+components (section 3.14):
+
+```bash
+python3 -m unittest tools/test_forgejo.py tools/test_unused_code.py tools/test_check_managed_components.py tools/test_check_sdkconfig.py
+python3 tools/check_managed_components.py
+```
 
 ```bash
 cmake -S test -B build-host-tests
@@ -784,19 +797,34 @@ responsibilities and the core files to start with.
 - `tools/generate_editor_fonts.js`: The font generator (Node.js). It needs `lv_font_conv`, which
   it installs into a temporary directory.
 - `tools/generate_editor_fonts.ps1`: Wrapper of the generator for PowerShell.
+- `tools/check_managed_components.py`: Compares the files of `managed_components/` with their
+  manifests, with the table of the local patches, and with `dependencies.lock`.
+- `tools/check_sdkconfig.py`: Compares `sdkconfig` with the files of `SDKCONFIG_DEFAULTS`.
+- `tools/forgejo.py`, `tools/unused_code.py`: The tool of the tracker and the tool that lists
+  the functions without a caller (section 3.10).
+- `docs/patches/managed-components.patch`: The local patches of two managed components
+  (section 3.6.13).
 
 #### 3.6.11 Build, Config, and Integration
-- `CMakeLists.txt`: Project name and version (`PROJECT_VER`).
+- `CMakeLists.txt`: Project name and version (`PROJECT_VER`). After `project()` it runs two
+  checks and stops the build with the lines of the tool when a check finds a problem:
+  `tools/check_managed_components.py` on the files of `managed_components/`, and
+  `tools/check_sdkconfig.py` on the configuration. The environment variable
+  `SCRIBE_SKIP_SDKCONFIG_CHECK` turns the second check off for one command.
 - `main/CMakeLists.txt` + component `CMakeLists.txt`: ESP-IDF component wiring.
 - `sdkconfig.defaults`: The complete configuration of the device. `sdkconfig` is the current
-  configuration of the device build.
+  configuration of the device build. An old `sdkconfig` wins over a change of this file: the
+  check of the configuration stops the build when a value differs (section 3.14).
 - `sdkconfig.hardware`: No override today. The file keeps the build command of a hardware
   variant in use.
-- `sdkconfig.wokwi`: The override for the simulator (`CONFIG_SCRIBE_WOKWI_SIM=y`). The
-  simulator build uses `build-wokwi/sdkconfig`.
+- `sdkconfig.wokwi`: The override for the simulator (`CONFIG_SCRIBE_WOKWI_SIM=y`, and the
+  Bluetooth is off). The simulator build uses `build-wokwi/sdkconfig`.
+- `sdkconfig.ble-probe`: The hardware test of the Bluetooth keyboard (`CONFIG_SCRIBE_BLE_PROBE=y`).
+  It has its own build folder and its own `sdkconfig` (section 3.6.5).
 - `partitions.csv`: Partition layout for flash. The device and the simulator use the same file.
 - `wokwi.toml` + `diagram.json` + `sdkconfig.wokwi`: Wokwi simulation config.
-- `dependencies.lock`: Managed component lockfile.
+- `dependencies.lock`: Managed component lockfile. `tools/check_managed_components.py` compares
+  the hash of each component with it.
 
 #### 3.6.12 Tests + CI + Meta
 - Unit tests live in `test/` (CMake + Makefile included). Run them with `make -C test run`.
@@ -808,12 +836,23 @@ responsibilities and the core files to start with.
   report, the requests of the storage task, and the storage code on a host card.
 - Repo meta: `README.md`, `SPECS.md`, `DEVICE-SPECS.md`, `TODO.md`,
   `CONTRIBUTING.md`, `SECURITY.md`, `CODE_OF_CONDUCT.md`, `LICENSE`.
-- Logs and local build output: `build/`, `idf_*_*.log` (local artifacts).
+- Logs and local build output: `build/`. The logs `idf_*.log` of a build are local artifacts.
+  `.gitignore` has the rule `/idf_*.log` since 2026-12-22. The seven logs at the root of the
+  repository left it on that date.
 
 #### 3.6.13 Managed Components and Vendor Code
-- `managed_components/`: ESP-IDF managed components (3rd-party).
-  Keep edits here minimal; prefer upstream updates if fixes are needed.
-- `M5Tab5-UserDemo/`: Upstream sample/demo code for Tab5 reference.
+- `managed_components/`: The 34 components of the registry in `dependencies.lock`. The
+  repository tracks them: a clean checkout has all the sources of the firmware, and the build
+  needs no download. Keep it so. Do not edit a file of this folder without a patch in
+  `docs/patches/`.
+- Four files of two components have a local patch (section 3.14): `handle()` in
+  `espp__i2c/include/i2c_master.hpp`; the file `i2c_compat.hpp` and the two functions
+  `lcd_io_handle()` and `lcd_panel_handle()` in `espp__m5stack-tab5`; and the clock of the
+  display, 73 MHz for the panel ST7123, in `espp__m5stack-tab5/src/video.cpp`.
+- `tools/check_managed_components.py` compares each file with the manifest of the registry
+  (`CHECKSUMS.json`) and with the hash of the patch. The configuration runs it at each build.
+- `M5Tab5-UserDemo/`: Upstream sample and demo code of the M5Stack Tab5 (459 files, 22 MB).
+  The build does not read it. It is a reference for the board.
 
 ### 3.7 Strings + Localization
 - UI strings live in `assets/strings/en.json`.
@@ -999,7 +1038,8 @@ command, it prints the list of the commands.
 
 **The CI.** Forgejo has no runner for Actions today. `.github/workflows/host-tests.yml` runs
 on the GitHub mirror after each push: it builds the host tests with CMake and runs them
-(section 3.1.1), then it tests the two tools in `tools/`.
+(section 3.1.1), then it tests the four tools in `tools/` and compares the files of
+`managed_components/` with their manifests (section 3.14).
 
 **The loop of the issues.** `loop.ps1` works on the issues without a person. In each turn
 it reads `.PROMPT.md`, `.FLASH.md`, and `.MERGE.md` at the root, in that order, and gives each
@@ -1663,6 +1703,241 @@ The Diagnostics screen shows the temperature of the SoC (System on a Chip), the 
 percent, the state of the charge, and the voltage of the cell. It shows no current. The table in
 `TODO.md` lists the measurements with their conditions. Fill the table before a change of one
 of the five issues.
+
+### 3.14 Step 13: Repository, Patches, and the Configuration Check
+
+Step 13 of `docs/plans/remediation.md` asks that a checkout of `main` builds the same firmware
+on each machine without a manual step. Two files can be out of date without a sign in the build:
+`sdkconfig`, and a file of `managed_components/`. The configuration runs two checks and stops
+with the cause. This section has the checks, the patches, and the fonts. The release scenario at
+the end of the plan needs a Tab5.
+
+#### What a clean checkout has
+
+- `managed_components/` is in the repository: the 34 components of `dependencies.lock`, 8165
+  files, 213 MB on the disk. A clean checkout downloads nothing. The folder stays in the
+  repository because four files of it have a local patch.
+- `sdkconfig` is not in the repository. The first `idf.py build` makes it from
+  `sdkconfig.defaults`. The simulator makes `build-wokwi/sdkconfig` from `sdkconfig.defaults`
+  and `sdkconfig.wokwi`.
+- Python 3 runs the two checks. They need no module.
+
+#### The check of `sdkconfig`
+
+ESP-IDF reads `sdkconfig.defaults` at each configuration, and `sdkconfig` after them. A value in
+`sdkconfig` wins. Thus a change of `sdkconfig.defaults` has no effect on a checkout with an old
+`sdkconfig`: after `git pull`, the firmware can have values that the repository does not have.
+
+`tools/check_sdkconfig.py` compares each value of the defaults with the value in `sdkconfig`. It
+counts 70 values for the device and 71 for the simulator.
+
+- A symbol that `sdkconfig` does not have is not a difference. ESP-IDF gives it the value of the
+  defaults at the configuration. The simulator has no Bluetooth, thus its file does not have the
+  symbols of the Bluetooth.
+- A number is the same in the decimal form and in the hexadecimal form.
+- `CONFIG_X=n`, `CONFIG_X=`, and `# CONFIG_X is not set` are one value.
+- A file of the defaults that does not exist is not read. ESP-IDF ignores it too.
+
+The tool found eight values in a `sdkconfig` that kconfgen made from the `sdkconfig.defaults` of
+`b9d9956` (2026-01-30). The next table has the values of that file and the values of 2026-12-22.
+
+| Symbol | The file of January | `sdkconfig.defaults` |
+|--------|---------------------|----------------------|
+| `CONFIG_LV_USE_FONT_COMPRESSED` | not set | `y` |
+| `CONFIG_LV_USE_TINY_TTF` | `y` | not set |
+| `CONFIG_ESP_HOSTED_SDIO_CLOCK_FREQ_KHZ` | `40000` | `20000` |
+| `CONFIG_ESP_HOSTED_SDIO_OPTIMIZATION_RX_NONE` | not set | `y` |
+| `CONFIG_ESP_HOSTED_SDIO_OPTIMIZATION_RX_STREAMING_MODE` | `y` | not set |
+| `CONFIG_BT_ENABLED` | not set | `y` |
+| `CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL` | `16384` | `512` |
+| `CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP` | not set | `y` |
+
+The Latin fonts of the editor are compressed bitmaps. They need `CONFIG_LV_USE_FONT_COMPRESSED=y`,
+and the first line of the table turns it off.
+
+The repair has two steps:
+
+1. Delete `sdkconfig`.
+2. Run the build again. The build makes the file from the defaults.
+
+A value that must stay goes in `sdkconfig.defaults`. Put the line in the file, delete `sdkconfig`,
+and run the build again.
+
+`SCRIBE_SKIP_SDKCONFIG_CHECK=1 idf.py build` turns the check off for one command. Use it for a
+test with `menuconfig`: the values of `menuconfig` are in `sdkconfig` only.
+
+#### The check of the managed components
+
+The component manager puts a component back without the patch in two cases:
+
+- A folder of the lock is not in the checkout. The manager makes it from the cache or from the
+  registry.
+- `.component_hash` of a folder is not the hash in `dependencies.lock`. The manager reads the
+  component again.
+
+The manager does not write a missing `.component_hash` again. ESP-IDF stops the configuration on
+that file, and on a missing `CHECKSUMS.json`, before the tool of this repository runs. Its message
+starts with `ERROR: File .component_hash or CHECKSUMS.json for component`. The repair is the same.
+
+`tools/check_managed_components.py` runs at each configuration. It compares each file of each
+component with the manifest of the registry (`CHECKSUMS.json`) and with the table of the patch in
+the tool. It also compares `.component_hash` of each component with `dependencies.lock`. The tree
+of 2026-12-22 has 34 components: 8093 files are as the registry has them, 4 files have the local
+patch, and 143 files of the manifests are not in the checkout. The rules of `.gitignore` keep those
+143 files out: 131 of LVGL, 10 of esp_hosted, one of esp_codec_dev, and one of espp__format. The
+build needs none of them. The 34 hashes agree with the lock.
+
+The build stops with the lines of the tool. CMake wraps each line at about 78 characters, thus a
+command can continue on the next line.
+
+| The start of the line | The cause | The repair |
+|-----------------------|-----------|------------|
+| `<component>/<file>: the patch is not applied.` | The manager made the component again. | `git restore managed_components/<component>` |
+| `<component>/<file>: the file of the patch is missing.` | The same, for the new file of the patch. | The same. |
+| `<component>: dependencies.lock has <name>, but the folder has no such component.` | The folder is not in the checkout. | `idf.py reconfigure`, then the repair of the line that comes. |
+| `<component>: .component_hash is <hash>, but dependencies.lock has <hash>.` | The folder has another version than the lock. | The same. |
+| `<component> has no .component_hash.` | The file is not in the folder. | `git restore managed_components/<component>` |
+| `<component>/<file>: the file is not as the patch made it.` | An edit of a patched file, or an update of the component. | See "A change of a patched file". |
+| `<component>/<file>: the file differs from CHECKSUMS.json.` | An edit of another file of the component. | `git restore managed_components/<component>` |
+| `<component>/<file>: the file is not in CHECKSUMS.json and not in the table.` | A file that neither the registry nor the patch has. | Remove the file. |
+| `<component>: the folder is not in dependencies.lock.` | The project does not need the component. | Remove the folder. |
+| `<name> is a file. The folder holds the components only.` | A file at the root of the folder of the components. | Remove the file. |
+
+In a tree with git, `git restore managed_components/<component>` puts the patched files back.
+
+A tree without git (a download of a ZIP archive) applies the patch to the component, from the root
+of the tree:
+
+```bash
+git apply --include='managed_components/<component>/*' --ignore-whitespace docs/patches/managed-components.patch
+```
+
+The complete patch without `--include` refuses to apply when the other component has the patch
+already. `git apply` works in a folder without a repository. `--ignore-whitespace` is necessary
+when the line ends of the patch differ from the line ends of the files.
+
+#### The four local patches
+
+The patches came with the commits `389f2d8` and `07302de` of 2026-01-28. Their message is "Work
+in progress", thus the reason of each patch is not in the history of git. The next table has what
+each patch does and who uses it.
+
+| File | The change | The user in the firmware |
+|------|-----------|--------------------------|
+| `espp__i2c/include/i2c_master.hpp` | `handle()` gives the bus of the driver. | `tab5_i2c.cpp`, `audio_manager.cpp`, `imu_manager.cpp`, `touch_gt911.cpp`, `touch_st7123.cpp`, `app_main.cpp` |
+| `espp__m5stack-tab5/include/i2c_compat.hpp` (a new file) | The class `I2c` of the old driver of espp, on the new driver of ESP-IDF. | `rtc.cpp`, `audio.cpp`, and `power.cpp` of the component |
+| `espp__m5stack-tab5/include/m5stack-tab5.hpp` | The include of `i2c_compat.hpp` replaces the include of `i2c.hpp`. The functions `lcd_io_handle()` and `lcd_panel_handle()` give the panel to esp_lvgl_port. | `mipi_dsi_display.cpp` |
+| `espp__m5stack-tab5/src/video.cpp` | `dpi_clock_freq_mhz = 73` for the panel ST7123. The registry has 100. | The branch `ST7123` of `M5StackTab5::initialize_lcd()` |
+
+#### A change of a patched file
+
+1. Make the change in the file of `managed_components/`.
+2. Make the patch again. The folder `a` gets the two components as the registry has them, and the
+   folder `b` gets them with the change:
+
+   ```bash
+   R=$PWD
+   D=$(mktemp -d)
+   mkdir -p "$D/a/managed_components" "$D/b/managed_components"
+   cp -a managed_components/espp__i2c managed_components/espp__m5stack-tab5 "$D/b/managed_components/"
+   cp -a "$D/b/managed_components/." "$D/a/managed_components/"
+   (cd "$D/a" && git apply -R -p1 --ignore-whitespace "$R/docs/patches/managed-components.patch")
+   (cd "$D" && git diff --no-index --no-prefix a/managed_components b/managed_components) > "$D/new.patch"
+   cp "$D/new.patch" docs/patches/managed-components.patch
+   ```
+
+   `git diff --no-index` exits with code 1 because the two folders differ.
+3. Put the SHA-256 of the changed file in `PATCHED_FILES` or in `NEW_FILES` of the tool
+   (`sha256sum <file>`).
+4. Run `python3 -m unittest tools/test_check_managed_components.py` and
+   `python3 tools/check_managed_components.py`.
+
+#### An update of a component
+
+A new version of a patched component has no patch, and the configuration stops on its files. Do
+not restore the folder: that puts the old version back.
+
+1. Change the version of the component in `main/idf_component.yml` and run `idf.py reconfigure`.
+   The manager extracts the new version and changes `dependencies.lock`. (`espp/i2c` is not in
+   the file: it is a dependency of `espp/m5stack-tab5`.)
+2. Apply the patch to the new files: the command for a tree without git, with the name of the
+   component.
+3. When git refuses the patch, the new version changed the lines near the change. Make the change
+   by hand.
+4. Make the patch again ("A change of a patched file") and put the new hashes in the two tables.
+5. Run the tests of the tool, then build the two targets.
+
+#### The licenses
+
+14 components of Espressif and LVGL have a license file in their folder. The 20 components of espp
+state `license: MIT` in `idf_component.yml` and have no license text. `TODO.md` has the question
+for the owner.
+
+#### The fonts: the glyph tests and the flash map
+
+`test_fonts` reads the sources of the five keyboard layouts and the generated fonts. It proves
+that DejaVu Sans has each character that the layouts type, in each size, and that each font of the
+editor has its Latin font at the nearest size. The firmware has 92 generated font files: 15 sizes
+in three families. The sizes 12 and 26 are the built-in fonts of LVGL (Montserrat), and they have
+only the Latin file.
+
+`riscv32-esp-elf-size -A` on the 92 objects of the build of 2026-12-22 gives the next table. The
+fonts cost 3,197,332 bytes (3.05 MiB) of the 5,668,448 bytes of the application of the device:
+56 percent. The three sizes 56, 64, and 72 cost 1,361,347 bytes together.
+
+| Size | DejaVu Sans | Montserrat | Ubuntu |
+|-----:|------------:|-----------:|-------:|
+| 12 | – | 13,086 | – |
+| 14 | 16,539 | 22,205 | 20,738 |
+| 16 | 19,379 | 25,312 | 24,222 |
+| 18 | 22,693 | 28,708 | 27,053 |
+| 20 | 25,623 | 31,598 | 30,539 |
+| 22 | 29,394 | 35,684 | 34,233 |
+| 24 | 34,732 | 39,645 | 38,157 |
+| 26 | – | 28,354 | – |
+| 28 | 44,173 | 48,309 | 45,408 |
+| 32 | 52,791 | 57,369 | 54,551 |
+| 36 | 63,344 | 66,979 | 64,668 |
+| 40 | 75,788 | 80,057 | 75,689 |
+| 44 | 87,035 | 89,748 | 86,117 |
+| 48 | 97,444 | 100,963 | 97,658 |
+| 56 | 123,041 | 125,855 | 120,334 |
+| 64 | 151,580 | 153,339 | 146,059 |
+| 72 | 179,005 | 184,686 | 177,448 |
+| Sum | 1,022,561 | 1,131,897 | 1,042,874 |
+
+#### The logs of a build
+
+Seven files `idf_*.log` at the root of the repository were tracked from 2026-01-28 to 2026-12-22:
+the output of `idf.py build`, `flash`, and `monitor`. They are local artifacts now. `.gitignore`
+has the rule `/idf_*.log`, and `FLASH.md` has the step for a checkout that still has the files.
+
+#### What the host verified and what the device must do
+
+The next tests ran in a clone of the repository with ESP-IDF v5.5.2 on 2026-12-22. "Exit 2" is the
+stop of the configuration.
+
+| The test | The result |
+|---------|-----------|
+| A fresh configure without `sdkconfig` | Exit 0. The build makes the file from the defaults. |
+| `sdkconfig` with two changed values, and one in the hexadecimal form | Exit 2. The stop lists the two values. |
+| The same file with `SCRIBE_SKIP_SDKCONFIG_CHECK=1` | Exit 0. |
+| The simulator, a fresh configure | Exit 0. |
+| A file of a component as the registry has it | Exit 2 with "the patch is not applied". `git restore managed_components/<component>` makes the configure pass. |
+| A folder of a component removed | `idf.py reconfigure` makes the folder again, without the patch. Exit 2. `git restore` makes the configure pass. |
+| A wrong `.component_hash` | The manager reads the component again. Exit 2. `git restore` makes the configure pass. |
+| No `.component_hash` | ESP-IDF stops with its own message. `git restore` makes the configure pass. |
+| A tree without git | The command with `--include` puts the patch on each component, and the tool passes. |
+| The patch made again with the steps above | The result is the same file, byte for byte. |
+
+The host suites pass: 22 programs with 521 tests, the 50 tests of the screens, and the 99 tests of
+the tools. The checks do not run on Windows. A checkout with CRLF line ends has no test.
+
+The device has two checks. The fonts must show each letter of the five keyboard layouts on the
+display (`TODO.md` has the line). The Tab5 must run the release scenario at the end of
+`docs/plans/remediation.md`: two projects on a spare card, an interrupted save, a reopen and a
+restore, an edit during an autosave, an export, USB drive mode, a disconnect of the Wi-Fi during a
+backup, sleep and wake, and a reboot.
 
 ## 4. Chapter 1: USB Storage + .env Import
 

@@ -19,6 +19,12 @@ Thanks for your interest in contributing to Scribe.
 - Add or update tests when behavior changes are non-trivial.
 - Run `python3 -m unittest tools/test_forgejo.py` after a change of `tools/forgejo.py`, and
   `python3 -m unittest tools/test_unused_code.py` after a change of `tools/unused_code.py`.
+- The configuration of the build compares `sdkconfig` with `sdkconfig.defaults` and the files of
+  `managed_components/` with their manifests. Run the two commands by hand after a change of
+  `tools/check_sdkconfig.py` or `tools/check_managed_components.py`:
+  `python3 -m unittest tools/test_check_sdkconfig.py tools/test_check_managed_components.py`.
+- Do not edit a file of `managed_components/` without a change of `docs/patches/managed-components.patch`.
+  `DOCS.MD` section 3.14 has the steps.
 
 ## Issues and pull requests
 - The host is Forgejo: `https://git.aor.fyi/nibzard/scribe`. Open issues and pull requests there. The host needs an account: ask the owner of the repository.

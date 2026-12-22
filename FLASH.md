@@ -25,6 +25,22 @@ $env:PATH="C:\Users\korisnik\.espressif\python_env\idf5.5_py3.11_env\Scripts;$en
 ```
 
 ## Build
+
+Before `git pull`: the repository does not track the logs `idf_*.log` at the root after
+2026-12-22. When the files are still there, move them out. Git stops the pull when a log has
+local changes:
+```powershell
+Move-Item idf_*.log ..\ -ErrorAction SilentlyContinue
+```
+
+After `git pull`: delete `sdkconfig` when `sdkconfig.defaults` changed since the last build. An
+old file wins over the new defaults. When you forget this step, the build stops with the list of
+the values that differ:
+```powershell
+Remove-Item sdkconfig
+```
+
+Build:
 ```powershell
 idf.py build
 ```

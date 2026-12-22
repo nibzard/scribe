@@ -581,6 +581,38 @@ Bluetooth keyboard needs a check on the device.
   open issue.
 - Step 12 waits for the measurements on the device. The commit has no change of the code.
 
+### Added: the checks of the configuration (docs/plans/remediation.md, step 13)
+- `tools/check_sdkconfig.py` compares `sdkconfig` with the files of `SDKCONFIG_DEFAULTS`. The
+  configuration runs it and stops with the values that differ. Before, an old `sdkconfig`
+  stayed after `git pull`, and the firmware had values that the repository does not have. A
+  file from January gives eight values. Delete `sdkconfig` and build again. The environment
+  variable `SCRIBE_SKIP_SDKCONFIG_CHECK` turns the check off for one command.
+- `docs/patches/managed-components.patch` has the four local patches of two managed
+  components: `handle()` in `espp__i2c`, the class `I2c` of the old driver
+  (`i2c_compat.hpp`), the two functions that give the panel of the display to esp_lvgl_port,
+  and the clock of 73 MHz of the panel ST7123. The patches had no document before.
+- `tools/check_managed_components.py` compares each file of `managed_components/` with the
+  manifest of the registry and with the patch. The configuration runs it. Before, a restore
+  of a component by the component manager put the component back without the patch, and the
+  build stopped on a function that the firmware needs, with no cause. `DOCS.MD` section 3.14
+  has the lines of the tool, the repair of each line, and the procedure after an update of a
+  component.
+- The CI runs `tools/check_managed_components.py` and the tests of the four tools in
+  `tools/` (99 tests).
+
+### Removed: the tracked logs (docs/plans/remediation.md, step 13)
+- The seven files `idf_*.log` at the root of the repository are not in the repository anymore.
+  `.gitignore` has the rule `/idf_*.log`. A checkout that still has the files moves them out
+  of the repository before `git pull` (`FLASH.md`).
+
+### Changed: the facts of the repository (docs/plans/remediation.md, step 13)
+- `DOCS.MD` 3.14 has the facts of step 13: the two checks, the four local patches and their
+  users, the commands to make the patch again, the licenses of the components, and the flash
+  map of the 92 generated font files (3,197,332 bytes of the 5,668,448 bytes of the
+  application).
+- `TODO.md` has the checks that need the device for this step and the questions for the
+  owner: the demo folder of the Tab5, the line ends, the large font sizes, and the licenses.
+
 ## v0.2.0 - 2026-01-30
 ### Changed
 - Tightened the automation workflow to require PRs to link issues and close them after merge.

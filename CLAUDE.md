@@ -36,7 +36,14 @@ wokwi-cli .
 - An existing `sdkconfig` file wins over every file in `SDKCONFIG_DEFAULTS`. Delete `sdkconfig` when you change a value in `sdkconfig.defaults`.
 - The simulator has its own file, `build-wokwi/sdkconfig`. Without `-D SDKCONFIG`, the simulator build reads the configuration of the device and runs the device code.
 - The build stops with a message when the configuration file and `SDKCONFIG_DEFAULTS` do not agree.
+- The build also stops when `sdkconfig` has a value that differs from the defaults, and it lists the values. An old `sdkconfig` stays after `git pull`. Delete `sdkconfig` and build again. `SCRIBE_SKIP_SDKCONFIG_CHECK=1` turns this check off for one command.
 - A build directory keeps the `-D` values of its first configuration. `idf.py -B build-wokwi build` alone gives the same firmware.
+
+**Rules of the managed components:**
+- The repository tracks `managed_components/`. A clean checkout needs no download.
+- Four files of two components have a local patch: `docs/patches/managed-components.patch`. A change of one of these files goes in the patch and in the table of `tools/check_managed_components.py`.
+- Do not edit another file of `managed_components/`. The configuration compares each file with the manifest of the registry (`CHECKSUMS.json`) and stops the build at a difference.
+- After a restore of a component without the patch, the build stops. Run `git restore managed_components/<component>` and build again. `DOCS.MD` section 3.14 has the details and the command for a tree without git.
 
 **Tests:**
 ```bash
@@ -45,7 +52,7 @@ cmake -S test -B build-host-tests && cmake --build build-host-tests   # the same
 ctest --test-dir build-host-tests --output-on-failure
 make -C test ui                 # the tests of the screens, on LVGL without a display. They need managed_components/ (after `idf.py reconfigure`), or LVGL_DIR=<path>.
 make -C test benchmark          # the benchmark of the editor. `run` and the CI do not build it: run it after a change to `EditorCore`.
-python3 -m unittest tools/test_forgejo.py tools/test_unused_code.py   # the tests of the tools in `tools/`.
+python3 -m unittest tools/test_forgejo.py tools/test_unused_code.py tools/test_check_managed_components.py tools/test_check_sdkconfig.py   # the tests of the tools in `tools/`.
 ```
 Add a new host test to `test/Makefile` and to the host branch of `test/CMakeLists.txt`. The CI workflow builds the tests with CMake. A test that reads files of the repository gets the root path from `SCRIBE_ROOT`; the working directory of a test changes.
 

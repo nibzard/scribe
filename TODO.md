@@ -39,6 +39,12 @@ show.
   two orientations. Up, Down, and Tab change the choice, Enter runs it, and Esc keeps the
   text of the card.
 - [ ] Wi-Fi: a scan shows the networks. A connection ends well. The status changes.
+- [ ] The editor shows each letter of the five keyboard layouts (US, UK, German, French, and
+  Croatian), at the smallest and the largest font size. `test_fonts` proves the files. The
+  display proves the glyphs.
+- [ ] The release scenario at the end of `docs/plans/remediation.md`: two projects on a spare
+  card, an interrupted save, a reopen and a restore, an edit during an autosave, an export,
+  USB drive mode, a disconnect of the Wi-Fi during a backup, sleep and wake, and a reboot.
 
 ### The table of the power measurements (issue #32)
 
@@ -112,9 +118,21 @@ Each line has the file or the document with the details.
 - **The toast after USB drive mode.** The toast "No .env found" comes after each USB drive
   mode without a `.env` file on the card. The message is right. A user who never uses `.env`
   sees it each time. Keep it, or show it only when the card had a file?
-- **The files of the Codex loop.** `loop.ps1`, `.PROMPT.md`, `.FLASH.md`, and `.MERGE.md` are in
-  the repository. They are the automation of a Windows machine. Keep them, or move them out of
-  the repository?
+- **The loop of the Windows machine.** `loop.ps1`, `.PROMPT.md`, `.FLASH.md`, and `.MERGE.md`
+  are the documented automation of the Windows machine (`DOCS.MD` section 3.10). The flash
+  step builds the checkout as it is: it does not pull. Pull, then start the loop.
+- **`M5Tab5-UserDemo/`.** The folder has the sample and demo code of the M5Stack Tab5 (459
+  files, 22 MB). The build does not read it. Keep it in the repository as a reference, or
+  move it out?
+- **The line ends.** The repository has no `.gitattributes`. 55 tracked files have CRLF line
+  ends, and the other files have LF. A file `.gitattributes` with `* text=auto` gives the
+  same line ends to each checkout. The change touches many files. Add it?
+- **The large font sizes.** The sizes 56, 64, and 72 cost 1,361,347 bytes of flash together:
+  43 percent of the fonts and 24 percent of the application (`DOCS.MD` 3.14). Keep them, or
+  stop the font size at 48?
+- **The licenses of the components.** The 20 components of espp state `license: MIT` in
+  `idf_component.yml` and have no license text in their folder. A release of the firmware
+  needs the license texts and the names of the authors. Add a file with the notices?
 - **`REMEDIATION_PLAN.md`.** It is a link to `docs/plans/remediation.md`. Keep the link, or use
   the path in the documents?
 - **The CI.** The workflow fetches ESP-IDF v5.5.1. The development machine has v5.5.2.
