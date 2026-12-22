@@ -640,6 +640,11 @@ Bluetooth keyboard needs a check on the device.
   tests of the tools in `tools/` are 102 tests. The host tests with CMake pass 23 of 23.
 - Each check that needs the device is in `TODO.md`. The sections 3.11 to 3.14 of `DOCS.MD`
   have the checks of their step.
+- The benchmark of the editor (`make -C test benchmark`) ran after the change of `EditorCore`
+  (`fb10fd8`), with five matched runs of the sources before and after. The rows of typing are
+  equal or faster. Two rows with copies of 4,000,000 bytes read slower on the host. The cause
+  is the count of the page faults of the host: the rows do the same work. `DOCS.MD` section
+  3.1.1 has the numbers and the commands to count the faults and the instructions.
 
 ## v0.2.0 - 2026-01-30
 ### Changed

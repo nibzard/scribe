@@ -493,6 +493,34 @@ After many small edits the cache grew with the edits, thus the append copies not
 numbers come from the host. The Tab5 is slower. Measure the latency of typing on the device
 (UX12) before a change of the design of the snapshots.
 
+Two rows of these tables read slower on the host at `a1c9614` (2026-12-22, the program of
+`a1c9614`, five matched runs with the editor sources of `4fce4eb` and of `a1c9614`, one after
+the other): "a save holds a snapshot" for 4,000,000 bytes at 8,267–13,965 µs (4,767–8,485 µs
+at `4fce4eb`), and "one edit of 4,000,000 bytes" at 3,026–4,814 µs (1,771–2,826 µs). The rows
+do the same work. In a program that runs the row alone, callgrind counts 4,843,465 and
+4,831,580 instructions for the first row, and 893,849 and 893,822 for the second. The
+difference is in the page faults of the host. The measured part makes 4,825 faults against
+1,923 before, and 1,980 against 1,004 before. One fault costs 1 to 2 µs.
+
+The second row shows the cause. `fb10fd8` removed the copy of the text of an edit that is
+too large for the undo stack. The copy left 4 MB of the heap that the next edit used for one
+of its two buffers, thus that buffer made no page fault. Now both buffers come from new
+pages, and the kernel maps a page at its first write. In one process, a variant of `a1c9614`
+with the copy again reads 2,247–2,473 µs and makes 1,004 faults. `4fce4eb` reads
+2,358–2,506 µs with 1,004 faults, and `a1c9614` reads 3,341–3,688 µs with 1,981 faults. The
+first row has the same cause at the scale of the whole program. Alone, each source tree
+makes 977 to 1,923 faults and reads 4.5–6.6 ms. The device has no lazy pages, thus the
+difference does not reach the device.
+
+The other rows are equal or faster, with two exceptions. The rows "line down" read 48–52 µs
+against 41–49 µs in two comparisons, and 36–38 µs against 46–49 µs in a third build of the
+program: the row moves with the placement of the code. The rows with the view read up to 5 %
+more. The placement of the code moves these rows by more than 10 % (see above), and the
+machine had a load of 4 to 7. When a row with large copies changes, count the page faults of
+the measured part (`getrusage(RUSAGE_SELF).ru_minflt`) and its instructions
+(`valgrind --tool=callgrind --collect-atstart=no`, with `CALLGRIND_TOGGLE_COLLECT` at the
+start and at the end of the part).
+
 ### 3.2 AI Prompt + Magic Bar Flow (Jan 2026)
 Refactor summary:
 - Removed the always-visible AI input field from the Magic Bar UI.

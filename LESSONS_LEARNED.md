@@ -688,6 +688,28 @@ Notes of step 11 (the responsibilities of the tasks):
 - **A file with an uppercase extension is outside `--include='*.md'`.** A search for
   `--include='*.md'` did not read `DOCS.MD`. Use `git grep`, or name the file.
 
+### 2026-12-22 — The benchmark of the editor after the change of the undo copies
+
+- **A row with large copies measures the page faults of the host.** The time of two rows of
+  the benchmark is 1.5 to 1.9 times the time before `fb10fd8`, and the work of the rows is
+  the same (callgrind: 893,849 and 893,822 instructions). The rows made 1,980 page faults
+  against 1,004, and 4,825 against 1,923. In the row "after one edit of 4,000,000 bytes",
+  the old code made a copy of 4 MB for the undo command and threw it away. The next edit put
+  one of its buffers in the memory of that copy. Count the faults (`getrusage`) and the
+  instructions of the measured part before you read a time.
+- **`valgrind --tool=callgrind` counts the whole process, the setup included.** The count of
+  the process said "7.7 % fewer instructions", but the measured part had the same count. The
+  difference was in the setup. Start with `--collect-atstart=no` and put
+  `CALLGRIND_TOGGLE_COLLECT` at the start and at the end of the measured part.
+- **A variant with one change finds the line.** Four variants of the same sources (`main`,
+  `main` without the rule of 1 MB, `main` without the new move assignment, and `main` with
+  the old copy again) separated the cause in one run. The first two hypotheses were wrong.
+- **A row that runs alone can differ from the same row in the whole program.** The row "a save
+  holds a snapshot" for 4,000,000 bytes reads the same in a process that runs it alone. In
+  the whole program its time is 1.65 to 1.85 times the time of the old sources, because the
+  rows before it leave another free memory. Run the row alone when a row of the whole program
+  changes.
+
 ## 2026-12-22 — Deep review of Dec 20–21 remediation work (steps 1–9, UX1, BLE, Wi-Fi)
 
 - **`mbedtls_base64_encode` always needs `+ 1` byte for its NUL terminator.** `writeBase64()` in `github_backup.cpp` sized `out` to `768 / 3 * 4 = 1024`, causing every repository backup ≥ 766 bytes to fail with `MBEDTLS_ERR_BASE64_BUFFER_TOO_SMALL`. Always allocate `4/3 * chunk + 1`.
