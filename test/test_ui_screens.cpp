@@ -574,12 +574,39 @@ void test_settings_the_list_of_three_options_has_five_rows(void) {
     TEST_ASSERT_EQUAL_INT(9, lv_obj_get_height(roller) / rowPitch(roller));
 }
 
-// The list of the font sizes is the longest list: 114 options. It must have its rows on the
-// first open of a screen, as on the next opens. (The device once showed a vertical line
-// only.) On the device the list has nine rows, and the size of the device is in the middle.
+// The options of the list of the font sizes, as the table of the fonts has them.
+std::string fontSizeOptions() {
+    std::string options;
+    for (size_t i = 0; i < Theme::getEditorFontSizeCount(); ++i) {
+        if (i > 0) {
+            options += "\n";
+        }
+        options += std::to_string(Theme::getEditorFontSize(i)) + " px";
+    }
+    return options;
+}
+
+// The place of a size in the table of the fonts, or -1 when the fonts do not have the size.
+int fontSizeIndex(int size) {
+    for (size_t i = 0; i < Theme::getEditorFontSizeCount(); ++i) {
+        if (Theme::getEditorFontSize(i) == size) {
+            return static_cast<int>(i);
+        }
+    }
+    return -1;
+}
+
+// The list of the font sizes has the sizes of the fonts and no other size. Before, it had each
+// even number from 14 to 240 (114 options), and a text showed in the nearest font: most options
+// did nothing. The list must have its rows on the first open of a screen, as on the next opens.
+// (The device once showed a vertical line only.) On the device the list has nine rows.
 void test_settings_the_list_of_the_font_sizes_opens_on_the_first_open(void) {
     const int sizes[][2] = {{ui_test::kDeviceWidth, ui_test::kDeviceHeight},
                             {ui_test::kSimulatorWidth, ui_test::kSimulatorHeight}};
+    // The table of the fonts starts at 14 and has 16 after it.
+    TEST_ASSERT_EQUAL_INT(14, Theme::getEditorFontSize(0));
+    TEST_ASSERT_EQUAL_INT(16, Theme::getEditorFontSize(1));
+    TEST_ASSERT_TRUE(Theme::getEditorFontSizeCount() >= 10);
     for (const auto& size : sizes) {
         ui_test::begin(size[0], size[1]);
         AppSettings settings;
@@ -593,9 +620,9 @@ void test_settings_the_list_of_the_font_sizes_opens_on_the_first_open(void) {
         if (size[0] == ui_test::kDeviceWidth) {
             TEST_ASSERT_EQUAL_INT(9, rows);
         }
-        // The options are 14, 16, ...: 40 is the third option after the start.
-        TEST_ASSERT_EQUAL_UINT32(static_cast<uint32_t>((40 - Theme::FONT_SIZE_MIN) / Theme::FONT_SIZE_STEP),
-                                 probe.listPosition());
+        TEST_ASSERT_EQUAL_STRING(fontSizeOptions().c_str(), lv_roller_get_options(roller));
+        // 40 is a size of the fonts: the list is on it.
+        TEST_ASSERT_EQUAL_INT(fontSizeIndex(40), static_cast<int>(probe.listPosition()));
         TEST_ASSERT_TRUE(isOnTheDisplay(lv_obj_get_parent(roller)));
         // The list is a rectangle, not a vertical line.
         TEST_ASSERT_TRUE(lv_obj_get_width(roller) > 3 * rowPitch(roller));
@@ -609,9 +636,68 @@ void test_settings_the_list_of_the_font_sizes_opens_on_the_first_open(void) {
         roller = probe.screen.pickerRoller();
         TEST_ASSERT_EQUAL_INT(height, lv_obj_get_height(roller));
         TEST_ASSERT_EQUAL_INT(width, lv_obj_get_width(roller));
-        TEST_ASSERT_EQUAL_UINT32(static_cast<uint32_t>((40 - Theme::FONT_SIZE_MIN) / Theme::FONT_SIZE_STEP),
-                                 probe.listPosition());
+        TEST_ASSERT_EQUAL_INT(fontSizeIndex(40), static_cast<int>(probe.listPosition()));
     }
+}
+
+// A settings file of an older firmware can have a size that the fonts do not have. The list
+// opens on the size that the editor shows, and Enter gives a size of the fonts.
+void test_settings_the_list_of_the_font_sizes_opens_on_the_nearest_size(void) {
+    // The stored size and the size that the editor shows. 26 is between 24 and 28: the nearest
+    // size is the smaller one.
+    const int cases[][2] = {{100, 72}, {26, 24}, {27, 28}, {240, 72}, {-5, 14}, {17, 16}};
+    for (const auto& item : cases) {
+        ui_test::begin(ui_test::kDeviceWidth, ui_test::kDeviceHeight);
+        AppSettings settings;
+        settings.font_size = item[0];
+        SettingsProbe probe(settings);
+        probe.screen.openPicker("font_size");
+        TEST_ASSERT_EQUAL_INT(fontSizeIndex(item[1]), static_cast<int>(probe.listPosition()));
+        probe.screen.selectCurrent();
+        TEST_ASSERT_FALSE(probe.screen.pickerActive());
+        TEST_ASSERT_EQUAL_INT(1, static_cast<int>(probe.changes.size()));
+        TEST_ASSERT_EQUAL_STRING("font_size", probe.changes[0].setting.c_str());
+        TEST_ASSERT_TRUE(probe.changes[0].absolute);
+        TEST_ASSERT_EQUAL_INT(item[1], probe.changes[0].value);
+    }
+}
+
+// Left and Right on the row of the font size give the next size of the fonts, through
+// Theme::stepEditorFontSize(). No step gives a size that the fonts do not have, also from a
+// size of an older firmware.
+void test_the_font_size_steps_through_the_sizes_of_the_fonts(void) {
+    const int count = static_cast<int>(Theme::getEditorFontSizeCount());
+    TEST_ASSERT_TRUE(count >= 10);
+    const int smallest = Theme::getEditorFontSize(0);
+    const int largest = Theme::getEditorFontSize(static_cast<size_t>(count - 1));
+    for (int i = 0; i < count; ++i) {
+        const int size = Theme::getEditorFontSize(static_cast<size_t>(i));
+        TEST_ASSERT_EQUAL_INT(size, Theme::nearestEditorFontSize(size));
+        TEST_ASSERT_EQUAL_INT(size, Theme::stepEditorFontSize(size, 0));
+        // A step at an end of the list stays at that end.
+        TEST_ASSERT_EQUAL_INT(Theme::getEditorFontSize(static_cast<size_t>(std::min(i + 1, count - 1))),
+                              Theme::stepEditorFontSize(size, 1));
+        TEST_ASSERT_EQUAL_INT(Theme::getEditorFontSize(static_cast<size_t>(std::max(i - 1, 0))),
+                              Theme::stepEditorFontSize(size, -1));
+        if (i + 1 < count) {
+            // A size between two sizes of the fonts goes to the size above and to the size below.
+            const int above = Theme::getEditorFontSize(static_cast<size_t>(i + 1));
+            TEST_ASSERT_EQUAL_INT(above, Theme::stepEditorFontSize(size + 1, 1));
+            TEST_ASSERT_EQUAL_INT(size, Theme::stepEditorFontSize(above - 1, -1));
+        }
+    }
+    TEST_ASSERT_EQUAL_INT(smallest, Theme::stepEditorFontSize(smallest, -1));
+    TEST_ASSERT_EQUAL_INT(largest, Theme::stepEditorFontSize(largest, 1));
+    // A stored size out of the table comes back into the table with each direction.
+    TEST_ASSERT_EQUAL_INT(largest, Theme::stepEditorFontSize(240, 1));
+    TEST_ASSERT_EQUAL_INT(largest, Theme::stepEditorFontSize(240, -1));
+    TEST_ASSERT_EQUAL_INT(smallest, Theme::stepEditorFontSize(0, 1));
+    TEST_ASSERT_EQUAL_INT(smallest, Theme::stepEditorFontSize(0, -1));
+    TEST_ASSERT_EQUAL_INT(smallest, Theme::nearestEditorFontSize(-5));
+    TEST_ASSERT_EQUAL_INT(largest, Theme::nearestEditorFontSize(240));
+    // An index out of range gives the last size.
+    TEST_ASSERT_EQUAL_INT(largest, Theme::getEditorFontSize(static_cast<size_t>(count)));
+    TEST_ASSERT_EQUAL_INT(largest, Theme::getEditorFontSize(static_cast<size_t>(count + 7)));
 }
 
 // A touch on an option of the list accepts that option.
@@ -2546,6 +2632,8 @@ int main(void) {
     RUN_TEST(test_settings_the_list_shows_each_layout_at_each_selection);
     RUN_TEST(test_settings_the_list_of_three_options_has_five_rows);
     RUN_TEST(test_settings_the_list_of_the_font_sizes_opens_on_the_first_open);
+    RUN_TEST(test_settings_the_list_of_the_font_sizes_opens_on_the_nearest_size);
+    RUN_TEST(test_the_font_size_steps_through_the_sizes_of_the_fonts);
     RUN_TEST(test_settings_a_touch_on_an_option_accepts_it);
     RUN_TEST(test_settings_a_drag_in_the_list_accepts_the_option_in_the_middle);
     RUN_TEST(test_menu_starts_at_the_first_item_and_runs_it);

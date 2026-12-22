@@ -616,6 +616,22 @@ Bluetooth keyboard needs a check on the device.
 - `TODO.md` has the checks that need the device for this step and the questions for the
   owner: the demo folder of the Tab5, the line ends, the large font sizes, and the licenses.
 
+### Fixed: the list of the font sizes (docs/plans/remediation.md, UX7)
+- The list of Settings → Font size has the sizes of the generated fonts and no other size: 15
+  sizes from 14 to 72 px today. Before, the list had each even number from 14 to 240 (114
+  options), and most of them did nothing: a text showed in the nearest font.
+- Left and Right on the row go from one size of the fonts to the next. Before, each step was
+  2 px.
+- A settings file of an older firmware can have a size that the fonts do not have, 100 for
+  example. The device uses the nearest size of the fonts: the row, the list, the editor, and
+  the report of the diagnostics say the same size. Before, the row said "100 px" and the editor
+  showed 72 px.
+- `test_fonts` proves that the three families have the same sizes from the smallest, and the
+  tests of the screens prove the list, its start on the nearest size, and the steps.
+  `make -C test run` has 22 test programs with 522 tests, and `make -C test ui` has 52 tests.
+- **Check on the device:** the list has its rows on the first open, Left and Right go from one
+  size to the next, and the editor shows each size (`TODO.md`, "Screens and strings").
+
 ## v0.2.0 - 2026-01-30
 ### Changed
 - Tightened the automation workflow to require PRs to link issues and close them after merge.

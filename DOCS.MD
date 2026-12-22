@@ -256,7 +256,7 @@ idf.py -B build-wokwi -D SDKCONFIG=build-wokwi/sdkconfig -D SDKCONFIG_DEFAULTS="
 
 ### 3.1.1 Host Tests and Host Benchmark
 
-Host tests need no device. Twenty-two test programs with 521 tests run in about one minute.
+Host tests need no device. Twenty-two test programs with 522 tests run in about one minute.
 
 ```bash
 make -C test run
@@ -306,7 +306,7 @@ a glyph in each font at each scale), the memory that each screen
 needs, and the lists of the interface (no source makes a temporary layer, and no list clips its
 children at the corners), and the text rows (`Theme::createTextRow()`): the look of a row next to
 a row from `lv_list_add_button()`, the memory that each needs, and the colors after a change of
-the theme. `test/test_ui_screens.cpp` has 50 tests.
+the theme. `test/test_ui_screens.cpp` has 52 tests.
 
 `ui_test::pixel(x, y)` and `ui_test::pixels(area)` read the color of the pixels of the screen
 after a draw (`test/ui/ui_test_support.h`).
@@ -1163,10 +1163,13 @@ that no code read. Step 10 removed these:
   the strings only.
 
 The TrueType files stay in `assets/fonts/`: the generator reads them. The fonts that LVGL
-builds in and the generated fonts draw each text of the firmware. A font size above 72 px shows
-at 72 px, the largest generated size: UX7 makes the list of the sizes honest. UX2 evaluates a
-new family with the generator. A return to TinyTTF needs a fix of the fault on a device first;
-its code is in the history of git.
+builds in and the generated fonts draw each text of the firmware. The list of the setting
+"Font size" has the sizes of the generated fonts and no other size
+(`Theme::getEditorFontSize()` in `fonts.cpp`). Left and Right on the row go from one size to
+the next (`Theme::stepEditorFontSize()`). A settings file of an older firmware can have another
+size, above 72 px for example: the device uses the nearest size of the fonts
+(`Theme::nearestEditorFontSize()`). UX2 evaluates a new family with the generator. A return to
+TinyTTF needs a fix of the fault on a device first; its code is in the history of git.
 
 **The result.** The two builds have no warning.
 
@@ -1932,7 +1935,7 @@ stop of the configuration.
 | A tree without git | The command with `--include` puts the patch on each component, and the tool passes. |
 | The patch made again with the steps above | The result is the same file, byte for byte. |
 
-The host suites pass: 22 programs with 521 tests, the 50 tests of the screens, and the 102 tests of
+The host suites pass: 22 programs with 522 tests, the 52 tests of the screens, and the 102 tests of
 the tools. The checks do not run on Windows. A checkout with CRLF line ends has no test.
 
 The device has two checks. The fonts must show each letter of the five keyboard layouts on the

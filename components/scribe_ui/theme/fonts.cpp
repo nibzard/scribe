@@ -416,6 +416,49 @@ int clampEditorFontSize(int size_px) {
     return size_px;
 }
 
+size_t getEditorFontSizeCount() {
+    return kEditorFontFamilies[0].count;
+}
+
+int getEditorFontSize(size_t index) {
+    const EditorFontFamilyMap& family = kEditorFontFamilies[0];
+    if (family.count == 0) {
+        return FONT_SIZE_DEFAULT;
+    }
+    if (index >= family.count) {
+        index = family.count - 1;
+    }
+    return family.fonts[index].size_px;
+}
+
+int nearestEditorFontSize(int size_px) {
+    const ScribeFontEntry* entry = nearestFont(kEditorFontFamilies[0], size_px);
+    return entry ? entry->size_px : FONT_SIZE_DEFAULT;
+}
+
+int stepEditorFontSize(int size_px, int direction) {
+    const size_t count = getEditorFontSizeCount();
+    if (count == 0 || direction == 0) {
+        return nearestEditorFontSize(size_px);
+    }
+    if (direction > 0) {
+        // The first size above `size_px`, or the largest size.
+        for (size_t i = 0; i < count; ++i) {
+            if (kEditorFontFamilies[0].fonts[i].size_px > size_px) {
+                return kEditorFontFamilies[0].fonts[i].size_px;
+            }
+        }
+        return kEditorFontFamilies[0].fonts[count - 1].size_px;
+    }
+    // The last size below `size_px`, or the smallest size.
+    for (size_t i = count; i > 0; --i) {
+        if (kEditorFontFamilies[0].fonts[i - 1].size_px < size_px) {
+            return kEditorFontFamilies[0].fonts[i - 1].size_px;
+        }
+    }
+    return kEditorFontFamilies[0].fonts[0].size_px;
+}
+
 const lv_font_t* getBuiltinFont(int size_px) {
     const BuiltinFont* builtin = nearestBuiltinFont(size_px);
     return builtin ? fontChain().withLatinFallback(builtin->font) : LV_FONT_DEFAULT;

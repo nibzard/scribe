@@ -420,9 +420,14 @@ void ScreenSettings::showPicker(const std::string& key) {
 
     Strings& strings = Strings::getInstance();
     if (picker_key_ == "font_size") {
-        for (int size = Theme::FONT_SIZE_MIN; size <= Theme::FONT_SIZE_MAX; size += Theme::FONT_SIZE_STEP) {
+        // The sizes of the fonts, and no other size: a text shows in one of these sizes only.
+        // A stored size that the fonts do not have puts the list on the nearest size, the size
+        // that the editor shows.
+        const int current = Theme::nearestEditorFontSize(settings_.font_size);
+        for (size_t i = 0; i < Theme::getEditorFontSizeCount(); ++i) {
+            const int size = Theme::getEditorFontSize(i);
             picker_options_.push_back({fontSizeLabel(size), size, ""});
-            if (size == settings_.font_size) {
+            if (size == current) {
                 picker_index_ = static_cast<int>(picker_options_.size() - 1);
             }
         }

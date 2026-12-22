@@ -164,6 +164,7 @@ Rules of the string table. `make -C test ui` checks both:
 
 - The generated fonts are in `components/scribe_ui/theme/generated/`. A file `scribe_font_<family>_<size>.c` has the characters of ASCII. A file `scribe_font_<family>_<size>_latin.c` has the other characters that a document can have.
 - `fonts.cpp` gives each font a fallback chain: the Latin font of the same family at the nearest size, then the Latin font of DejaVu Sans. Always get a font through `Theme::getEditorFont()` or `Theme::getUIFont()`. The copy with the chain comes from there.
+- The list of the setting "Font size" and the steps of Left and Right come from the generated table: `Theme::getEditorFontSizeCount()` and `Theme::getEditorFontSize()`. Do not write the sizes in a second table. Each family has the same sizes, from the smallest: `test_fonts` proves it.
 - The Latin fonts have compressed bitmaps. `sdkconfig.defaults` sets `CONFIG_LV_USE_FONT_COMPRESSED=y`.
 - The TrueType files in `assets/fonts/` are the source of the generator. The firmware does not embed them and has no engine for TrueType fonts: TinyTTF is off.
 - `tools/generate_editor_fonts.js` makes the fonts: `node tools/generate_editor_fonts.js`. It needs Node.js and npm. Run it when a keyboard layout types a new character, when a size changes, or when `sdkconfig.defaults` enables another size of the font that LVGL builds in.

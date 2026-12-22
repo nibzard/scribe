@@ -12,6 +12,7 @@
 #include <cctype>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <fstream>
 #include <set>
@@ -30,6 +31,7 @@ namespace {
 
 const char* const kKeymapFile = "components/scribe_input/keymap.cpp";
 const char* const kFontsHeader = "components/scribe_ui/theme/generated/scribe_fonts.h";
+const char* const kFontsManifest = "components/scribe_ui/theme/generated/scribe_fonts_manifest.c";
 const char* const kGenerate = "Run: node tools/generate_editor_fonts.js";
 
 // Latin-1 Supplement and Latin Extended-A. Each Latin font has these two blocks.
@@ -159,6 +161,28 @@ std::vector<std::string> fontNames(const std::string& header, const char* family
     return names;
 }
 
+// The sizes of the fonts of ASCII of a family, in the order of its table in
+// scribe_fonts_manifest.c: each line of the table is "{ 16, &scribe_font_dejavu_16 },".
+std::vector<int> fontSizes(const std::string& manifest, const char* family) {
+    const std::string declaration = "const ScribeFontEntry scribe_" + std::string(family) + "_fonts[] = {";
+    std::vector<int> sizes;
+    size_t pos = manifest.find(declaration);
+    TEST_ASSERT_TRUE_MESSAGE(pos != std::string::npos, "scribe_fonts_manifest.c has no table of the family");
+    pos += declaration.size();
+    const size_t end = manifest.find("};", pos);
+    TEST_ASSERT_TRUE(end != std::string::npos);
+    while (pos < end) {
+        const size_t open = manifest.find('{', pos);
+        if (open == std::string::npos || open > end) {
+            break;
+        }
+        const size_t comma = manifest.find(',', open);
+        sizes.push_back(std::atoi(manifest.substr(open + 1, comma - open - 1).c_str()));
+        pos = comma;
+    }
+    return sizes;
+}
+
 // The characters in the option -r of a font file, for example "-r 0xA0-0x17F,0x2010". The
 // comment at the start of the file has the options of the generation.
 std::set<uint32_t> fontCharacters(const std::string& name) {
@@ -259,11 +283,33 @@ void test_each_latin_font_has_the_latin_letters(void) {
     }
 }
 
+// The list of the setting "Font size" and Left and Right on its row give the sizes of the table
+// of the first family (Theme::getEditorFontSize() and Theme::stepEditorFontSize() in fonts.cpp).
+// Each family must have the same sizes from the smallest, or a text of another family shows in
+// another size than the setting says.
+void test_each_family_has_the_sizes_of_the_editor_from_the_smallest(void) {
+    const std::string manifest = readFile(kFontsManifest);
+    std::vector<int> sizes_of_the_editor;
+    for (const char* family : {"montserrat", "dejavu", "ubuntu"}) {
+        const std::vector<int> sizes = fontSizes(manifest, family);
+        TEST_ASSERT_TRUE_MESSAGE(sizes.size() >= 15, "scribe_fonts_manifest.c has too few fonts of a family");
+        for (size_t i = 1; i < sizes.size(); ++i) {
+            TEST_ASSERT_TRUE_MESSAGE(sizes[i - 1] < sizes[i], "the table of a family does not start at the smallest size");
+        }
+        if (sizes_of_the_editor.empty()) {
+            sizes_of_the_editor = sizes;
+        } else {
+            TEST_ASSERT_TRUE_MESSAGE(sizes == sizes_of_the_editor, "the families do not have the same sizes");
+        }
+    }
+}
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_the_keyboard_layouts_type_characters_outside_ascii);
     RUN_TEST(test_each_typed_character_is_in_the_latin_fonts_of_dejavu_sans);
     RUN_TEST(test_each_editor_font_has_a_latin_font);
     RUN_TEST(test_each_latin_font_has_the_latin_letters);
+    RUN_TEST(test_each_family_has_the_sizes_of_the_editor_from_the_smallest);
     return UNITY_END();
 }

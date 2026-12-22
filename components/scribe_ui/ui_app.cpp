@@ -398,6 +398,10 @@ esp_err_t UIApp::init() {
     SettingsStore& settings_store = SettingsStore::getInstance();
     settings_store.init();
     settings_store.load(settings_);
+    // A settings file of an older firmware can have a size that the fonts do not have. The
+    // editor shows the nearest size: the setting, the row of the setting, and the report of the
+    // diagnostics say that size.
+    settings_.font_size = Theme::nearestEditorFontSize(settings_.font_size);
     PowerManager::getInstance().setWakeCallback([this]() {
         MIPIDSI::setBacklight(settings_.brightness);
     });
@@ -839,8 +843,7 @@ void UIApp::changeSetting(const std::string& setting, int value, bool absolute,
         if (absolute) {
             settings_.font_size = Theme::clampEditorFontSize(value);
         } else {
-            int next = settings_.font_size + (value * Theme::FONT_SIZE_STEP);
-            settings_.font_size = Theme::clampEditorFontSize(next);
+            settings_.font_size = Theme::stepEditorFontSize(settings_.font_size, value);
         }
     } else if (setting == "editor_font") {
         if (absolute && !value_str.empty()) {

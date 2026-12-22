@@ -34,10 +34,12 @@ struct ThemeDefinition {
     lv_color_t secondary;
 };
 
-// Editor font sizes (pixels)
+// The size of the editor font, in pixels. A text shows in one of the sizes of the generated
+// fonts, from `FONT_SIZE_MIN` up to the largest size of the fonts. `getEditorFontSizeCount()`
+// and `getEditorFontSize()` give those sizes. A settings file of an older firmware can hold
+// another size, up to `FONT_SIZE_MAX`: the text shows in the nearest size of the fonts then.
 constexpr int FONT_SIZE_MIN = 14;
 constexpr int FONT_SIZE_MAX = 240;
-constexpr int FONT_SIZE_STEP = 2;
 constexpr int FONT_SIZE_DEFAULT = 16;
 
 // UI scale (percent). Current UI is calibrated at 50%.
@@ -121,5 +123,19 @@ const char* getEditorFontIdByIndex(size_t index);
 const lv_font_t* getEditorFont(const char* font_id, int size_px);
 const lv_font_t* getUIFont(UiFontRole role);
 int clampEditorFontSize(int size_px);
+
+// The sizes of the editor fonts, from the smallest to the largest. Each family has each size.
+// The list of the setting shows these sizes and no other. An index out of range gives the last
+// size.
+size_t getEditorFontSizeCount();
+int getEditorFontSize(size_t index);
+
+// The size of the fonts that shows a text of `size_px` pixels: the size itself, or the nearest
+// size of the fonts.
+int nearestEditorFontSize(int size_px);
+
+// The size after one step of the list: the first size above `size_px` for a positive `direction`,
+// the last size below it for a negative one. At an end of the list, the step gives that end.
+int stepEditorFontSize(int size_px, int direction);
 
 } // namespace Theme

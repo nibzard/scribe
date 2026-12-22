@@ -151,7 +151,10 @@ Export screen always includes: “Nothing leaves your device unless you choose.�
 The rows of the Settings screen, in order:
 - Theme: Light / Dark / Scribe Light / Scribe Dark / Dracula / Catppuccin Latte / Catppuccin Mocha / Solarized Light / Solarized Dark
 - Orientation: Auto (IMU, Inertial Measurement Unit) / Landscape / Portrait / Landscape (inverted) / Portrait (inverted)
-- Font size: Small / Medium / Large
+- Font size: the sizes of the fonts of the editor in pixels, from 14 px to the largest font. Enter
+  opens the list of these sizes, and no other size is in the list. ← and → on the row go from one
+  size of the fonts to the next. A settings file of an older firmware can hold another size. The
+  device uses the nearest size of the fonts then.
 - UI scale (percent)
 - Writing font: Montserrat / DejaVu Sans / Ubuntu. Each font shows the accented letters of the
   languages that use the Latin alphabet.
@@ -1027,7 +1030,7 @@ interface (each list comes from `Theme::createList()`, no list clips its childre
 corners, and no draw asks LVGL for a temporary buffer), the text rows (`Theme::createTextRow()`:
 the look, the memory, and the colors after a change of the theme), and the strings of the user
 interface (each key of the sources is in the file, no key of the file appears twice, and each key
-of the file has a reader). `test/test_ui_screens.cpp` has 50 tests.
+of the file has a reader). `test/test_ui_screens.cpp` has 52 tests.
 
 The target needs the LVGL of the component manager, which is in the tree after
 `idf.py reconfigure`. The CI (continuous integration) has a checkout of the tag `v9.4.0`:

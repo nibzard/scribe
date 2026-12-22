@@ -30,8 +30,10 @@ show.
 - [ ] Settings → Diagnostics: the rows move with the keys and with touch. The row "LVGL" shows
   a number.
 - [ ] Each screen with a list at the scale of the device, and at the scales 100 and 150.
-- [ ] Settings → Font size: the picker opens with the list on the first open (the old note
-  said "only a vertical line").
+- [ ] Settings → Font size: the list opens on the first open (the old note said "only a vertical
+  line"). It has the sizes of the fonts only, 14 px to 72 px today. Left and Right on the row go
+  from one size of the fonts to the next, and the editor shows each size. A settings file of an
+  older firmware with another size (for example 100) shows the nearest size in the row.
 - [ ] The box of the Esc menu: its height must be the height of its rows.
 - [ ] The cursor of the editor stays on its character after a paragraph with many spaces and
   accented letters.
@@ -103,14 +105,14 @@ Each line has the file or the document with the details.
 
 ## Questions for the owner
 
-- **The font size picker.** It offers sizes from 14 to 240 in steps of 2, but the firmware has
-  fonts in 15 sizes from 14 to 72 px (`fonts.cpp`). A size above 72 shows the text at 72 px.
-  A list with only the 15 sizes is honest, and it has 99 rows less.
 - **A serif font.** Issue #5 is closed, but the three families are sans-serif: Montserrat,
   DejaVu Sans, and Ubuntu. A serif family needs a new set of generated fonts.
 - **The way out with touch.** Help and the close of some screens need a key today: Help ("Press
   Esc to close"), the Menu, Projects, New Project, USB storage, and the first-run screen. A
-  user with touch only cannot leave them.
+  user with touch only cannot leave them. A read of the six screens on 2026-12-22 confirms it:
+  Help, Projects, New Project, and USB storage have no click handler; the Menu has one on each
+  item; the first-run screen has two, on the arrows of the layout. Each screen needs a row or a
+  button that runs the function of Esc, with a string in `en.json` and a test of the touch.
 - **"Projects" and the model of the projects.** The menu entry is "Projects". The archive of a
   project is Ctrl+D, Delete, or Cmd/Win+D with a confirmation. The device never deletes a
   manuscript. The plan has rename, duplicate, and restore in UX6. The model of projects and
@@ -154,9 +156,12 @@ The file had these entries before 2026-12-22. Each one has its state.
   five layouts: US, UK, German, French, and Croatian. US is the default.
 - The box of the Esc menu is taller than its rows. **Needs a check on the device** (above).
 - The font size picker shows a vertical line at the first open. **Needs a check on the device**
-  (above). See the question on the picker.
+  (above).
+- The font size picker has 114 options. **Done.** The list has the sizes of the generated fonts
+  only, 15 sizes from 14 to 72 px today. Left and Right on the row go from one of these sizes to
+  the next. A stored size that the fonts do not have shows as the nearest size.
 - The font size stops at 24 to 28 px. **Done, with a limit.** The editor has fonts in 15 sizes
-  from 14 to 72 px in three families. Above 72 px the text stays at 72 px.
+  from 14 to 72 px in three families. The largest size is the end of the list.
 - The "Saved" toast shows a box. **Done.** The text is `hud.saved`: "Saved".
 - Margins with 3 sizes. **Done.** Settings → Margins: Small, Medium, Large.
 - "Switch project" is "Projects". **Done.** The key is `menu.switch_project`. A hard delete is
