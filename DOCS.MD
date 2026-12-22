@@ -1887,8 +1887,9 @@ in three families. The sizes 12 and 26 are the built-in fonts of LVGL (Montserra
 only the Latin file.
 
 `riscv32-esp-elf-size -A` on the 92 objects of the build of 2026-12-22 gives the next table. The
-fonts cost 3,197,332 bytes (3.05 MiB) of the 5,668,448 bytes of the application of the device:
-56 percent. The three sizes 56, 64, and 72 cost 1,361,347 bytes together.
+fonts cost 3,197,332 bytes (3.05 MiB) of the 5,668,624 bytes of the application of the device:
+56 percent. The three sizes 56, 64, and 72 cost 1,361,347 bytes together: 24 percent of the
+application.
 
 | Size | DejaVu Sans | Montserrat | Ubuntu |
 |-----:|------------:|-----------:|-------:|
@@ -1934,6 +1935,22 @@ stop of the configuration.
 | No `.component_hash` | ESP-IDF stops with its own message. `git restore` makes the configure pass. |
 | A tree without git | The command with `--include` puts the patch on each component, and the tool passes. |
 | The patch made again with the steps above | The result is the same file, byte for byte. |
+
+#### A clean clone
+
+A clone has no `sdkconfig` and no build folder, like the checkout of a new machine. The table has
+the results of the clone of `7f6ad91`, the last commit of the branch with a change of the code
+(2026-12-22). The build of each target took under two minutes on the host.
+
+| The step | The result |
+|---------|-----------|
+| `idf.py build` | Exit 0, 0 warnings. The build makes `sdkconfig` from the defaults. `scribe.bin` is 5,668,624 bytes. |
+| The command of the simulator (`CLAUDE.md`) | Exit 0, 0 warnings. `scribe.bin` is 5,552,784 bytes. |
+| `python3 tools/check_managed_components.py` | Exit 0: 34 components, and 4 files with the local patch. |
+| The tests of the tools | 102 tests pass before the builds and after them. One test is skipped before the first build, because it needs `sdkconfig`. |
+| The host tests with CMake (`ctest`) | 23 of 23 pass. |
+| The build and the run of `test_ui_screens` (the target `ui`) | 52 tests, 0 failures. |
+| `git status` at the end | The build changes no tracked file. |
 
 The host suites pass: 22 programs with 522 tests, the 52 tests of the screens, and the 102 tests of
 the tools. The checks do not run on Windows. A checkout with CRLF line ends has no test.

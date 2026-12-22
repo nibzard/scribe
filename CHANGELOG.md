@@ -611,7 +611,7 @@ Bluetooth keyboard needs a check on the device.
 ### Changed: the facts of the repository (docs/plans/remediation.md, step 13)
 - `DOCS.MD` 3.14 has the facts of step 13: the two checks, the four local patches and their
   users, the commands to make the patch again, the licenses of the components, and the flash
-  map of the 92 generated font files (3,197,332 bytes of the 5,668,448 bytes of the
+  map of the 92 generated font files (3,197,332 bytes of the 5,668,624 bytes of the
   application).
 - `TODO.md` has the checks that need the device for this step and the questions for the
   owner: the demo folder of the Tab5, the line ends, the large font sizes, and the licenses.
@@ -631,6 +631,15 @@ Bluetooth keyboard needs a check on the device.
   `make -C test run` has 22 test programs with 522 tests, and `make -C test ui` has 52 tests.
 - **Check on the device:** the list has its rows on the first open, Left and Right go from one
   size to the next, and the editor shows each size (`TODO.md`, "Screens and strings").
+
+### Verified: the tree without a device (2026-12-22)
+- A clean clone builds the two targets with 0 warnings. `scribe.bin` is 5,668,624 bytes for the
+  device and 5,552,784 bytes for the simulator. `DOCS.MD` section 3.14 has the table of the
+  clone.
+- `make -C test run` has 22 test programs with 522 tests. `make -C test ui` has 52 tests. The
+  tests of the tools in `tools/` are 102 tests. The host tests with CMake pass 23 of 23.
+- Each check that needs the device is in `TODO.md`. The sections 3.11 to 3.14 of `DOCS.MD`
+  have the checks of their step.
 
 ## v0.2.0 - 2026-01-30
 ### Changed

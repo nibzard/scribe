@@ -76,9 +76,9 @@ idf.py -p COM5 build flash
 - Menu navigation: HID arrow keys require mapping usages 0x4F-0x52 (right/left/down/up) plus home/end/page/insert; without this, ESC works but arrows don't. Menu list items also need LVGL click handlers on list buttons; otherwise touch taps on menu items do nothing.
 - UI ghosting lines: avoid semi-transparent screen backgrounds (for menu/new-project/dialog screens). Use `LV_OPA_COVER` unless LVGL screen transparency is explicitly enabled; otherwise faint horizontal banding can appear on Tab5.
 - Theme settings now use `theme_id` with a registry of named themes (Scribe, Dracula, Catppuccin, Solarized); settings load migrates legacy `dark_theme` to the closest match.
-- Default theme is Dracula, backlight defaults to 50%, and editor font sizing uses pixel sizes (14-240 in 2px steps).
-- Fonts/UI scale: editor fonts now use embedded TTFs via LVGL TinyTTF (Montserrat/DejaVu/Ubuntu) with sizes 14-240px; UI scale is user-configurable (50-150%) and most UI layout uses `Theme::scalePx` for consistent scaling.
-- If TinyTTF is disabled (`CONFIG_LV_USE_TINY_TTF` off), font sizes beyond the built-in Montserrat range collapse and checkmark glyphs render as tofu; enable TinyTTF to restore large sizes and glyph coverage.
+- Default theme is Dracula, backlight defaults to 50%, and editor font sizing uses pixel sizes (14-240 in 2px steps). Correction of 2026-12-22: the list of the setting has the sizes of the generated fonts, 14 to 72 px, and a step goes from one size to the next.
+- Fonts/UI scale: editor fonts now use embedded TTFs via LVGL TinyTTF (Montserrat/DejaVu/Ubuntu) with sizes 14-240px; UI scale is user-configurable (50-150%) and most UI layout uses `Theme::scalePx` for consistent scaling. Correction of 2026-12-22: TinyTTF is off. The firmware has generated fonts in 15 sizes from 14 to 72 px in the three families.
+- If TinyTTF is disabled (`CONFIG_LV_USE_TINY_TTF` off), font sizes beyond the built-in Montserrat range collapse and checkmark glyphs render as tofu; enable TinyTTF to restore large sizes and glyph coverage. Correction of 2026-12-22: the generated fonts cover each size of the list.
 - TextView is a custom draw widget and does not honor LVGL padding automatically; margins must be applied as explicit content insets.
 - Storage UX: after SD format, the UI must show explicit progress + completion and then verify mount + do a quick write/read test; showing "SD card ready" without validation can still leave saves failing.
 - SD format flow should be modal (disable inputs) and must allow ESC/Back once finished or failed; otherwise users can get stuck in the storage screen.
@@ -635,6 +635,58 @@ Notes of step 11 (the responsibilities of the tasks):
   work on the card runs on `storage_task`. A search for `readWholeFile`, `createProject`, and
   `.save(` in `scribe_ui` found eight functions that use the card on the UI task. The rule
   and its exceptions are now both in the documentation (`DOCS.MD` section 3.12).
+
+### 2026-12-22 — Step 13, the checks of the configuration, and the list of the font sizes
+
+- **A copy in the repository can hold a patch that no document names.** Four files of two
+  components in `managed_components/` had local changes since 2026-01-28. `CHECKSUMS.json` of
+  each component has the hash of the registry. A comparison of the hashes finds a patch and an
+  edit in a minute (`tools/check_managed_components.py`). Compare a file with its manifest
+  before you update its component.
+- **The component manager puts a component back without the local patch.** When
+  `.component_hash` differs from `dependencies.lock`, the manager reads the component again,
+  and the folder is as the registry has it. The build then stops on a function that the firmware
+  needs, with no cause. The configuration runs the check of the components now.
+- **ESP-IDF stops by itself when `.component_hash` is missing.** It stops at `project()`, before
+  a tool of the repository runs, and the manager does not write the file again. The repair is
+  `git restore managed_components/<component>`.
+- **kconfgen loads the defaults at each configuration and puts `sdkconfig` on top.** Thus only
+  a value that is present in `sdkconfig` can be stale. A symbol that is absent gets the value of
+  the defaults. `tools/check_sdkconfig.py` compares the values of the defaults only: 70 for the
+  device, 71 for the simulator.
+- **An incremental build does not run the configure step.** `idf.py build` with no change in
+  the inputs of CMake ended in 3 seconds and did not run the tools of the configuration. Run
+  `idf.py reconfigure` to test a tool of the configuration.
+- **Test the command of an error message with the real tool.** The message of the tool of the
+  components said to run `idf.py reconfigure` for a missing `.component_hash`. That command
+  did not repair the file. The negative tests with the real component manager found it.
+- **Test a documented recipe as written.** The commands that make the patch again were first
+  proven with commands that differed from the text. The recipe of `DOCS.MD` section 3.14 ran
+  as written in a copy, and the result is the same file.
+- **`cp -a source destination` copies into `destination` when it exists.** The copy of a
+  component went to `destination/<component>` in a folder that had the component already. Use
+  a destination that does not exist, or copy `source/.`.
+- **`git apply --include` matches the path after `--directory`.** A pattern relative to
+  `managed_components/` matched nothing with `--directory=managed_components`. A patch in the
+  form relative to the root of the repository is what `git apply` reads there.
+- **A commit with paths takes each named file from the working tree.** `git rm --cached` put a
+  deletion in the index and kept the file on the disk. `git commit -- <path>` did not commit
+  the deletion. Commit a staged deletion from the index, without paths.
+- **A clean clone is a test of the tests.** A test ran the tool in the checkout of the test and
+  expected the remote of a development machine. It failed in a clone of a folder, and the CI on
+  the GitHub mirror has a remote on `github.com`. A test that needs a remote makes its own
+  repository.
+- **A string with a placeholder and no `f` prints the placeholder.** The message of a
+  repository without a remote printed `{host}`. A test of a message compares the values in it,
+  not one word of the context.
+- **`mock.patch.dict(os.environ, env, clear=True)` replaces the whole environment.** A test of
+  the default of a variable must leave that variable out of the dictionary. The test of the
+  remote passed `FORGEJO_REPO`, so the tool did not read the remote.
+- **A list of options comes from the thing that does the work.** The list of the font size had
+  114 even numbers, and 15 fonts existed. The list reads the table of the generated fonts now,
+  and `test_fonts` proves that the three families have the same sizes.
+- **A file with an uppercase extension is outside `--include='*.md'`.** A search for
+  `--include='*.md'` did not read `DOCS.MD`. Use `git grep`, or name the file.
 
 ## 2026-12-22 — Deep review of Dec 20–21 remediation work (steps 1–9, UX1, BLE, Wi-Fi)
 
