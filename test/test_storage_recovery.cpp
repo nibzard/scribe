@@ -855,6 +855,21 @@ void test_identical_candidate_allows_the_next_save_only_after_complete_compariso
     TEST_ASSERT_EQUAL_STRING(kNewText.c_str(), readFile(inProject("manuscript.md")).c_str());
 }
 
+void test_transient_rename_failure_keeps_staged_snapshot_when_snap1_missing(void) {
+    writeFile(inProject("manuscript.md"), "current");
+    const std::string staged = inProject("snapshots/manuscript.md.new");
+    const std::string snap1 = inProject("snapshots/manuscript.md.~1");
+    writeFile(staged, "interrupted snapshot");
+
+    // Fail the rename of staged -> snap1.
+    failCall(Op::Rename, "manuscript.md.new", 1, EIO);
+    TEST_ASSERT_EQUAL(ESP_OK, saveNow("current"));
+
+    // staged must not be unlinked when snap1 is still absent.
+    TEST_ASSERT_TRUE(fileExists(staged));
+    TEST_ASSERT_FALSE(fileExists(snap1));
+}
+
 int main() {
     UNITY_BEGIN();
     RUN_TEST(test_verified_restore_rolls_back_failed_promotion);
@@ -910,5 +925,6 @@ int main() {
     RUN_TEST(test_a_failed_snapshot_copy_costs_no_snapshot);
     RUN_TEST(test_a_rotation_that_cannot_move_keeps_every_snapshot);
     RUN_TEST(test_the_copy_of_a_stopped_save_takes_its_place);
+    RUN_TEST(test_transient_rename_failure_keeps_staged_snapshot_when_snap1_missing);
     return UNITY_END();
 }

@@ -62,6 +62,12 @@ esp_err_t SettingsStore::load(AppSettings& settings) {
         }
     }
     if (read_ret == ESP_ERR_NOT_FOUND) {
+        if (scribe::pathExists(SCRIBE_SETTINGS_JSON ".old") ||
+            scribe::pathExists(SCRIBE_SETTINGS_JSON ".tmp")) {
+            ESP_LOGE(TAG, "settings.json is missing and its recovery copy could not be restored");
+            settings = AppSettings();
+            return ESP_FAIL;
+        }
         ESP_LOGW(TAG, "settings.json not found, creating defaults");
         settings = AppSettings();
         save(settings);
@@ -77,8 +83,17 @@ esp_err_t SettingsStore::load(AppSettings& settings) {
     if (!root) {
         ESP_LOGE(TAG, "Failed to parse settings.json");
         // Keep the damaged file. The user can look at it on a computer.
-        scribe::ioUnlink(SCRIBE_SETTINGS_JSON ".bak");
-        scribe::ioRename(SCRIBE_SETTINGS_JSON, SCRIBE_SETTINGS_JSON ".bak");
+        std::string backup = SCRIBE_SETTINGS_JSON ".bak";
+        scribe::ioUnlink(backup.c_str());
+        bool moved = scribe::ioRename(SCRIBE_SETTINGS_JSON, backup.c_str()) == 0;
+        if (!moved && scribe::findNewFilePath(SCRIBE_SETTINGS_JSON ".bak", "", backup)) {
+            moved = scribe::ioRename(SCRIBE_SETTINGS_JSON, backup.c_str()) == 0;
+        }
+        if (!moved) {
+            ESP_LOGE(TAG, "Cannot move damaged settings.json aside; keeping recovery files intact");
+            settings = AppSettings();
+            return ESP_FAIL;
+        }
         // The file of a stopped write can be there: the complete temporary file, or the
         // previous file. The device uses that file before it makes the defaults.
         content.clear();

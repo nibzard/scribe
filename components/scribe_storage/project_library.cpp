@@ -147,6 +147,10 @@ esp_err_t ProjectLibrary::load() {
         }
     }
     if (ret == ESP_ERR_NOT_FOUND) {
+        if (scribe::pathExists(filepath_ + ".old") || scribe::pathExists(filepath_ + ".tmp")) {
+            ESP_LOGE(TAG, "library.json is missing and its recovery copy could not be restored");
+            return ESP_FAIL;
+        }
         ESP_LOGW(TAG, "library.json not found, creating new");
         addProjectsFromCard();
         return save();
@@ -159,9 +163,16 @@ esp_err_t ProjectLibrary::load() {
     if (!root) {
         // Keep the damaged file. The user can repair it on a computer.
         ESP_LOGE(TAG, "Failed to parse library.json");
-        const std::string backup = filepath_ + ".bak";
+        std::string backup = filepath_ + ".bak";
         scribe::ioUnlink(backup.c_str());
-        scribe::ioRename(filepath_.c_str(), backup.c_str());
+        bool moved = scribe::ioRename(filepath_.c_str(), backup.c_str()) == 0;
+        if (!moved && scribe::findNewFilePath(filepath_ + ".bak", "", backup)) {
+            moved = scribe::ioRename(filepath_.c_str(), backup.c_str()) == 0;
+        }
+        if (!moved) {
+            ESP_LOGE(TAG, "Cannot move damaged library.json aside; keeping recovery files intact");
+            return ESP_FAIL;
+        }
 
         // The file of a stopped write can be there: the complete temporary file, or the
         // previous file. The device uses that file before it makes the list from the card.
@@ -218,6 +229,7 @@ esp_err_t ProjectLibrary::load() {
             } else {
                 info.path = std::string("Projects/") + info.id + "/";
             }
+            const bool had_nonempty_path = !info.path.empty();
             {
                 const std::string base = std::string(SCRIBE_BASE_PATH) + "/";
                 if (info.path.rfind(base, 0) == 0) {
@@ -237,7 +249,7 @@ esp_err_t ProjectLibrary::load() {
             }
             // The entry must name the folder of its id. An entry that names another folder
             // is a conflict: it stays in the file, and nothing reads or writes for it.
-            info.path_conflict = pathConflicts(info);
+            info.path_conflict = (had_nonempty_path && info.path.empty()) || pathConflicts(info);
             if (info.path_conflict) {
                 ESP_LOGW(TAG, "The project %s says that its folder is %s. The device uses no folder for it until the entry says the folder of its id.",
                          info.id.c_str(), info.path.c_str());
@@ -249,8 +261,9 @@ esp_err_t ProjectLibrary::load() {
                                        : "";
 
             cJSON* total_words = cJSON_GetObjectItem(proj, "total_words");
-            info.total_words = cJSON_IsNumber(total_words) ? static_cast<size_t>(total_words->valuedouble)
-                                                           : 0;
+            info.total_words = (cJSON_IsNumber(total_words) && total_words->valuedouble > 0)
+                                   ? static_cast<size_t>(total_words->valuedouble)
+                                   : 0;
 
             library_.projects.push_back(info);
         }
@@ -332,7 +345,7 @@ esp_err_t ProjectLibrary::save() {
         return ESP_ERR_INVALID_STATE;
     }
     StorageManager& storage = StorageManager::getInstance();
-    if (!storage.isMounted()) {
+    if (!storage.isMounted() || storage.isSuspended()) {
         return ESP_ERR_INVALID_STATE;
     }
     esp_err_t dir_ret = storage.ensureDirectories();
@@ -556,7 +569,8 @@ esp_err_t ProjectLibrary::createProject(const std::string& name, std::string& ou
         }
     }
 
-    if (!StorageManager::getInstance().isMounted()) {
+    StorageManager& storage = StorageManager::getInstance();
+    if (!storage.isMounted() || storage.isSuspended()) {
         return ESP_ERR_INVALID_STATE;
     }
 
@@ -674,6 +688,10 @@ esp_err_t ProjectLibrary::archiveProject(const std::string& id) {
         // The id is a part of a path. No folder moves for an id that is not valid.
         return ESP_ERR_INVALID_ARG;
     }
+    StorageManager& storage = StorageManager::getInstance();
+    if (!storage.isMounted() || storage.isSuspended()) {
+        return ESP_ERR_INVALID_STATE;
+    }
     ProjectInfo* info = findProject(id);
     if (!info) {
         return ESP_ERR_NOT_FOUND;
@@ -694,6 +712,9 @@ esp_err_t ProjectLibrary::archiveProject(const std::string& id) {
         return ESP_FAIL;
     }
 
+    const ProjectInfo saved_info = *info;
+    const std::string previous_last_open = library_.last_open_project_id;
+    const bool was_dirty = dirty_;
     library_.projects.erase(std::remove_if(library_.projects.begin(), library_.projects.end(),
                                            [&id](const ProjectInfo& p) { return p.id == id; }),
                             library_.projects.end());
@@ -701,7 +722,16 @@ esp_err_t ProjectLibrary::archiveProject(const std::string& id) {
         library_.last_open_project_id.clear();
     }
     dirty_ = true;
-    return save();
+    esp_err_t ret = save();
+    if (ret != ESP_OK) {
+        if (scribe::ioRename(new_path.c_str(), old_path.c_str()) == 0) {
+            library_.projects.push_back(saved_info);
+            sortProjects();
+            library_.last_open_project_id = previous_last_open;
+            dirty_ = was_dirty;
+        }
+    }
+    return ret;
 }
 
 void ProjectLibrary::sortProjects() {

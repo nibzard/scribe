@@ -214,7 +214,12 @@ esp_err_t AutosaveManager::createSnapshot(const std::string& project_path) {
     // save. When "~1" is free, the copy takes its place. Else the rotation did not start and
     // the copy is a copy of the manuscript that is still there: it goes.
     if (scribe::pathExists(staged)) {
-        if (!scribe::pathExists(snap1) && scribe::ioRename(staged.c_str(), snap1.c_str()) == 0) {
+        if (!scribe::pathExists(snap1)) {
+            if (scribe::ioRename(staged.c_str(), snap1.c_str()) != 0) {
+                ESP_LOGW(TAG, "Cannot place staged snapshot %s; keeping it for next attempt",
+                         staged.c_str());
+                return ESP_FAIL;
+            }
             ESP_LOGW(TAG, "The snapshot copy of a stopped save is in its place: %s",
                      snap1.c_str());
         } else {

@@ -23,7 +23,7 @@ esp_err_t readWholeFile(const std::string& path, std::string& out, size_t max_by
     }
 
     struct stat st;
-    if (ioFstat(fileno(f), &st) != 0) {
+    if (ioFstat(fileno(f), &st) != 0 || st.st_size < 0) {
         ioClose(f);
         return ESP_FAIL;
     }
@@ -40,7 +40,7 @@ esp_err_t readWholeFile(const std::string& path, std::string& out, size_t max_by
     // The firmware has no C++ exceptions: an allocation that cannot succeed stops the
     // device. The reader asks for the memory before it takes it.
     const size_t available = ioAvailableBytes();
-    if (size + 1 > available) {
+    if (size >= available) {
         ioClose(f);
         ESP_LOGE(TAG, "%s has %u bytes. The largest free block of memory is %u bytes.",
                  path.c_str(), static_cast<unsigned>(size), static_cast<unsigned>(available));
@@ -345,11 +345,23 @@ bool filesAreEqual(const std::string& a, const std::string& b) {
     struct stat sa, sb;
     bool equal = ioFstat(fileno(fa), &sa) == 0 && ioFstat(fileno(fb), &sb) == 0 &&
                  sa.st_size >= 0 && sa.st_size == sb.st_size;
-    char buf_a[512], buf_b[512];
-    for (off_t pos = 0; equal && pos < sa.st_size; pos += sizeof(buf_a)) {
-        const size_t count = std::min(sizeof(buf_a), static_cast<size_t>(sa.st_size - pos));
-        equal = ioRead(buf_a, 1, count, fa) == count &&
-                ioRead(buf_b, 1, count, fb) == count && memcmp(buf_a, buf_b, count) == 0;
+    if (equal) {
+        const size_t size = static_cast<size_t>(sa.st_size);
+        char buf_a[512], buf_b[512];
+        const size_t compared = TransferBudget{}.transfer(size, [&](size_t, size_t count) {
+            size_t done = 0;
+            while (done < count) {
+                const size_t bytes = std::min(sizeof(buf_a), count - done);
+                if (ioRead(buf_a, 1, bytes, fa) != bytes ||
+                    ioRead(buf_b, 1, bytes, fb) != bytes ||
+                    memcmp(buf_a, buf_b, bytes) != 0) {
+                    break;
+                }
+                done += bytes;
+            }
+            return done;
+        });
+        equal = (compared == size);
     }
     if (ioClose(fa) != 0) equal = false;
     if (ioClose(fb) != 0) equal = false;
