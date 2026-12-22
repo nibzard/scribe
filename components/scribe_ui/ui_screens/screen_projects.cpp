@@ -61,7 +61,7 @@ void ScreenProjects::createWidgets() {
     lv_obj_set_style_text_font(search_bar_, Theme::getUIFont(Theme::UiFontRole::Body), 0);
 
     // Project list
-    list_ = lv_list_create(screen_);
+    list_ = Theme::createList(screen_);
     lv_obj_set_size(list_, Theme::fitWidth(350, 40), Theme::fitHeight(350, 200));
     lv_obj_align(list_, LV_ALIGN_TOP_MID, 0, Theme::scalePx(120));
     lv_obj_set_style_bg_color(list_, colors.fg, 0);
@@ -112,13 +112,6 @@ void ScreenProjects::show() {
         if (search_bar_) {
             lv_obj_add_state(search_bar_, LV_STATE_FOCUSED);
         }
-    }
-}
-
-void ScreenProjects::hide() {
-    hideArchiveDialog();
-    if (close_callback_) {
-        close_callback_();
     }
 }
 

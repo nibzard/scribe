@@ -74,14 +74,10 @@ public:
 
     // Put the text of a project in the queue. The new text replaces the text of that project
     // that waits for an upload. The function does nothing when the backup is off or when the
-    // text did not change since the last upload.
+    // text did not change since the last upload. The text must not change after the call.
     //  - ESP_ERR_INVALID_ARG: the project id is not valid.
     //  - ESP_ERR_INVALID_SIZE: the text is above `kMaxContentBytes`.
-    //  - ESP_ERR_NO_MEM: the device has no memory for the text.
-    esp_err_t queueBackup(const std::string& project_id, const std::string& content);
-    // The same, without a copy of the text. The text must not change after the call.
-    esp_err_t queueBackup(const std::string& project_id,
-                          std::shared_ptr<const std::string> content);
+    esp_err_t queueBackup(const std::string& project_id, std::shared_ptr<const std::string> content);
 
     // Upload the text that waits now, without the quiet period and without the wait after a
     // failure.  - ESP_ERR_INVALID_STATE: the backup is off or the target is not complete.

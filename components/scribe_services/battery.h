@@ -13,9 +13,6 @@ public:
     // Initialize battery monitoring
     esp_err_t init();
 
-    // Clean up resources
-    void deinit();
-
     // Get battery percentage (0-100)
     int getPercentage() const;
 
@@ -25,9 +22,6 @@ public:
     // Check if battery is low (20% or less). The value is false when the battery monitor
     // gave no value.
     bool isLow() const;
-
-    // Check if battery is critical (5% or less)
-    bool isCritical() const;
 
     // Check if device is charging. The value is false when the read fails.
     bool isCharging() const;

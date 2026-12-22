@@ -15,7 +15,6 @@ public:
 
     void init();
     void show();
-    void hide();
 
     void setCreateCallback(CreateCallback cb) { create_cb_ = cb; }
     void setCancelCallback(CancelCallback cb) { cancel_cb_ = cb; }

@@ -6,6 +6,11 @@
 namespace SettingsDefaults {
 inline constexpr int kAutosaveIntervalDefault = 1;
 inline constexpr int kAutosaveIntervalOptions[] = {1, 2, 3, 5, 10, 15, 30, 60};
+
+// The keyboard layouts. The numbers are those of KeyboardLayout (scribe_input/keymap.h):
+// 0 US, 1 UK, 2 German, 3 French, 4 Croatian.
+inline constexpr int kKeyboardLayoutDefault = 0;
+inline constexpr int kKeyboardLayoutCount = 5;
 }  // namespace SettingsDefaults
 
 // The mode of the WiFi. Off: the device connects only for a request (Sync now, an AI command,
@@ -34,8 +39,8 @@ struct AppSettings {
     // UI scale in percent (50 = current baseline)
     int ui_scale = 50;
 
-    // Keyboard layout (future expansion)
-    int keyboard_layout = 0;  // 0=US
+    // Keyboard layout: the number of the layout (see SettingsDefaults). The default is US.
+    int keyboard_layout = SettingsDefaults::kKeyboardLayoutDefault;
 
     // Auto-sleep: 0=off, 1=5min, 2=15min, 3=30min
     int auto_sleep = 2;  // Default 15 minutes

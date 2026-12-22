@@ -1,5 +1,4 @@
 #include "mipi_dsi_display.h"
-#include "../scribe_hw/tab5_io_expander.h"
 #include "sdkconfig.h"
 #include <driver/ledc.h>
 #include <esp_err.h>
@@ -66,21 +65,8 @@ static struct {
 // Panel-specific commands
 namespace PanelCommands {
 
-// ST7789 commands
-constexpr uint8_t ST7789_SWRESET = 0x01;
-constexpr uint8_t ST7789_SLPOUT = 0x11;
-constexpr uint8_t ST7789_NORON = 0x13;
-constexpr uint8_t ST7789_INVOFF = 0x20;
-constexpr uint8_t ST7789_INVON = 0x21;
-constexpr uint8_t ST7789_DISPOFF = 0x28;
-constexpr uint8_t ST7789_DISPON = 0x29;
-constexpr uint8_t ST7789_CASET = 0x2A;
-constexpr uint8_t ST7789_RASET = 0x2B;
-constexpr uint8_t ST7789_RAMWR = 0x2C;
-constexpr uint8_t ST7789_MADCTL = 0x36;
-constexpr uint8_t ST7789_COLMOD = 0x3A;
+// Commands of the ILI9341 panel
 
-// ILI9341 commands
 constexpr uint8_t ILI9341_SWRESET = 0x01;
 constexpr uint8_t ILI9341_SLPOUT = 0x11;
 constexpr uint8_t ILI9341_DISPOFF = 0x28;
@@ -91,14 +77,6 @@ constexpr uint8_t ILI9341_RAMWR = 0x2C;
 constexpr uint8_t ILI9341_MADCTL = 0x36;
 constexpr uint8_t ILI9341_COLMOD = 0x3A;
 
-// DSI generic commands
-constexpr uint8_t DSI_SLPIN = 0x10;
-constexpr uint8_t DSI_SLPOUT = 0x11;
-constexpr uint8_t DSI_DISPOFF = 0x28;
-constexpr uint8_t DSI_DISPON = 0x29;
-constexpr uint8_t DSI_MADCTL = 0x36;
-constexpr uint8_t DSI_COLMOD = 0x3A;
-
 } // namespace PanelCommands
 
 namespace {
@@ -108,80 +86,6 @@ constexpr ledc_mode_t kBacklightSpeedMode = LEDC_LOW_SPEED_MODE;
 constexpr uint32_t kBacklightFreqHz = 5000;
 constexpr ledc_timer_bit_t kBacklightDutyRes = LEDC_TIMER_13_BIT;
 constexpr int kBacklightMaxDuty = (1 << kBacklightDutyRes) - 1;
-
-static const uint8_t st7123_init_list0[] = {
-    4,  0x60,  0x71, 0x23, 0xa2,
-    4,  0x60,  0x71, 0x23, 0xa3,
-    4,  0x60,  0x71, 0x23, 0xa4,
-    2,  0xA4,  0x31,
-
-    7,  0xD7,  0x10, 0x0A, 0x10, 0x2A, 0x80,  0x80,
-    8,  0x90,  0x71, 0x23, 0x5A, 0x20, 0x24,  0x09, 0x09,
-
-    40, 0xA3,  0x80, 0x01, 0x88, 0x30, 0x05,  0x00, 0x00, 0x00, 0x00, 0x00,
-               0x46, 0x00, 0x00, 0x1E, 0x5C,  0x1E, 0x80, 0x00, 0x4F, 0x05,
-               0x00, 0x00, 0x00, 0x00, 0x00,  0x46, 0x00, 0x00, 0x1E, 0x5C,
-               0x1E, 0x80, 0x00, 0x6F, 0x58,  0x00, 0x00, 0x00, 0xFF,
-
-    56, 0xA6,  0x03, 0x00, 0x24, 0x55, 0x36,  0x00, 0x39, 0x00, 0x6E, 0x6E,
-               0x91, 0xFF, 0x00, 0x24, 0x55,  0x38, 0x00, 0x37, 0x00, 0x6E,
-               0x6E, 0x91, 0xFF, 0x00, 0x24,  0x11, 0x00, 0x00, 0x00, 0x00,
-               0x6E, 0x6E, 0x91, 0xFF, 0x00,  0xEC, 0x11, 0x00, 0x03, 0x00,
-               0x03, 0x6E, 0x6E, 0xFF, 0xFF,  0x00, 0x08, 0x80, 0x08, 0x80,
-               0x06, 0x00, 0x00, 0x00, 0x00,
-
-    61, 0xA7,  0x19, 0x19, 0x80, 0x64, 0x40,  0x07, 0x16, 0x40, 0x00, 0x44,
-               0x03, 0x6E, 0x6E, 0x91, 0xFF,  0x08, 0x80, 0x64, 0x40, 0x25,
-               0x34, 0x40, 0x00, 0x02, 0x01,  0x6E, 0x6E, 0x91, 0xFF, 0x08,
-               0x80, 0x64, 0x40, 0x00, 0x00,  0x40, 0x00, 0x00, 0x00, 0x6E,
-               0x6E, 0x91, 0xFF, 0x08, 0x80,  0x64, 0x40, 0x00, 0x00, 0x00,
-               0x00, 0x20, 0x00, 0x6E, 0x6E,  0x84, 0xFF, 0x08, 0x80, 0x44,
-
-    45, 0xAC,  0x03, 0x19, 0x19, 0x18, 0x18,  0x06, 0x13, 0x13, 0x11, 0x11,
-               0x08, 0x08, 0x0A, 0x0A, 0x1C,  0x1C, 0x07, 0x07, 0x00, 0x00,
-               0x02, 0x02, 0x01, 0x19, 0x19,  0x18, 0x18, 0x06, 0x12, 0x12,
-               0x10, 0x10, 0x09, 0x09, 0x0B,  0x0B, 0x1C, 0x1C, 0x07, 0x07,
-               0x03, 0x03, 0x01, 0x01,
-
-    26, 0xAD,  0xF0, 0x00, 0x46, 0x00, 0x03,  0x50, 0x50, 0xFF, 0xFF, 0xF0,
-               0x40, 0x06, 0x01, 0x07, 0x42,  0x42, 0xFF, 0xFF, 0x01, 0x00,
-               0x00, 0xFF, 0xFF, 0xFF, 0xFF,
-
-     8, 0xAE,  0xFE, 0x3F, 0x3F, 0xFE, 0x3F, 0x3F, 0x00,
-    18, 0xB2,  0x15, 0x19, 0x05, 0x23, 0x49,  0xAF, 0x03, 0x2E, 0x5C, 0xD2,
-               0xFF, 0x10, 0x20, 0xFD, 0x20,  0xC0, 0x00,
-
-    15, 0xE8,  0x20, 0x6F, 0x04, 0x97, 0x97,  0x3E, 0x04, 0xDC, 0xDC, 0x3E,
-               0x06, 0xFA, 0x26, 0x3E,
-
-     3, 0x75,  0x03, 0x04,
-    37, 0xE7,  0x3B, 0x00, 0x00, 0x7C, 0xA1,  0x8C, 0x20, 0x1A, 0xF0, 0xB1,
-               0x50, 0x00, 0x50, 0xB1, 0x50,  0xB1, 0x50, 0xD8, 0x00, 0x55,
-               0x00, 0xB1, 0x00, 0x45, 0xC9,  0x6A, 0xFF, 0x5A, 0xD8, 0x18,
-               0x88, 0x15, 0xB1, 0x01, 0x01,  0x77,
-
-     9, 0xEA,  0x13, 0x00, 0x04, 0x00, 0x00,  0x00, 0x00, 0x2C,
-     8, 0xB0,  0x22, 0x43, 0x11, 0x61, 0x25,  0x43, 0x43,
-     5, 0xB7,  0x00, 0x00, 0x73, 0x73,
-     3, 0xBF,  0xA6, 0xAA,
-    11, 0xA9,  0x00, 0x00, 0x73, 0xFF, 0x00,  0x00, 0x03, 0x00, 0x00, 0x03,
-    38, 0xC8,  0x00, 0x00, 0x10, 0x1F, 0x36,  0x00, 0x5D, 0x04, 0x9D, 0x05,
-               0x10, 0xF2, 0x06, 0x60, 0x03,  0x11, 0xAD, 0x00, 0xEF, 0x01,
-               0x22, 0x2E, 0x0E, 0x74, 0x08,  0x32, 0xDC, 0x09, 0x33, 0x0F,
-               0xF3, 0x77, 0x0D, 0xB0, 0xDC,  0x03, 0xFF,
-    38, 0xC9,  0x00, 0x00, 0x10, 0x1F, 0x36,  0x00, 0x5D, 0x04, 0x9D, 0x05,
-               0x10, 0xF2, 0x06, 0x60, 0x03,  0x11, 0xAD, 0x00, 0xEF, 0x01,
-               0x22, 0x2E, 0x0E, 0x74, 0x08,  0x32, 0xDC, 0x09, 0x33, 0x0F,
-               0xF3, 0x77, 0x0D, 0xB0, 0xDC,  0x03, 0xFF,
-     0,
-};
-
-static const uint8_t st7123_init_list1[] = {
-     1,  PanelCommands::DSI_DISPON,
-     2,  0x35,  0x00,
-     1,  PanelCommands::DSI_SLPOUT,
-     0,
-};
 
 static esp_err_t initBacklightPwm() {
     if (state.backlight_pwm_ready || state.config.backlight_pin == GPIO_NUM_NC) {
@@ -280,53 +184,6 @@ static esp_err_t writeData16(uint16_t data) {
     return writeData(buf, 2);
 }
 
-// Initialize ST7789 panel
-static esp_err_t initST7789() {
-    ESP_LOGI(TAG, "Initializing ST7789 panel");
-
-    // Software reset
-    writeCommand(PanelCommands::ST7789_SWRESET);
-    vTaskDelay(pdMS_TO_TICKS(150));
-
-    // Sleep out
-    writeCommand(PanelCommands::ST7789_SLPOUT);
-    vTaskDelay(pdMS_TO_TICKS(10));
-
-    // Color mode: RGB565
-    writeCommand(PanelCommands::ST7789_COLMOD);
-    writeData8(0x55);  // 16-bit color
-    vTaskDelay(pdMS_TO_TICKS(10));
-
-    // Memory Access Control (orientation)
-    writeCommand(PanelCommands::ST7789_MADCTL);
-    uint8_t madctl = 0x00;
-    switch (state.current_orientation) {
-        case Orientation::PORTRAIT:
-            madctl = 0x00;
-            break;
-        case Orientation::LANDSCAPE:
-            madctl = 0x60;
-            break;
-        case Orientation::PORTRAIT_INVERTED:
-            madctl = 0xC0;
-            break;
-        case Orientation::LANDSCAPE_INVERTED:
-            madctl = 0xA0;
-            break;
-    }
-    writeData8(madctl);
-
-    // Normal display mode
-    writeCommand(PanelCommands::ST7789_NORON);
-
-    // Turn on display
-    writeCommand(PanelCommands::ST7789_DISPON);
-    vTaskDelay(pdMS_TO_TICKS(10));
-
-    ESP_LOGI(TAG, "ST7789 initialization complete");
-    return ESP_OK;
-}
-
 // Initialize ILI9341 panel
 static esp_err_t initILI9341() {
     ESP_LOGI(TAG, "Initializing ILI9341 panel");
@@ -368,21 +225,6 @@ static esp_err_t initILI9341() {
     vTaskDelay(pdMS_TO_TICKS(10));
 
     ESP_LOGI(TAG, "ILI9341 initialization complete");
-    return ESP_OK;
-}
-
-static esp_err_t sendDsiInitList(const uint8_t* list) {
-    const uint8_t* params = list;
-    while (params && params[0] != 0) {
-        size_t len = params[0];
-        uint8_t cmd = params[1];
-        const uint8_t* data = &params[2];
-        esp_err_t ret = esp_lcd_panel_io_tx_param(state.dsi_io, cmd, data, len - 1);
-        if (ret != ESP_OK) {
-            return ret;
-        }
-        params += len + 1;
-    }
     return ESP_OK;
 }
 
@@ -472,7 +314,7 @@ static esp_err_t setWindow(int x1, int y1, int x2, int y2) {
     uint8_t buf[4];
 
     // Column address set
-    writeCommand(PanelCommands::ST7789_CASET);
+    writeCommand(PanelCommands::ILI9341_CASET);
     buf[0] = x1 >> 8;
     buf[1] = x1 & 0xFF;
     buf[2] = x2 >> 8;
@@ -480,7 +322,7 @@ static esp_err_t setWindow(int x1, int y1, int x2, int y2) {
     writeData(buf, 4);
 
     // Row address set
-    writeCommand(PanelCommands::ST7789_RASET);
+    writeCommand(PanelCommands::ILI9341_RASET);
     buf[0] = y1 >> 8;
     buf[1] = y1 & 0xFF;
     buf[2] = y2 >> 8;
@@ -488,22 +330,13 @@ static esp_err_t setWindow(int x1, int y1, int x2, int y2) {
     writeData(buf, 4);
 
     // Memory write
-    writeCommand(PanelCommands::ST7789_RAMWR);
+    writeCommand(PanelCommands::ILI9341_RAMWR);
 
     return ESP_OK;
 }
 
 // LVGL flush callback
 static void lvglFlushCallback(lv_display_t* display, const lv_area_t* area, uint8_t* px_map) {
-    if (!state.use_spi && state.dsi_panel) {
-        esp_lcd_panel_draw_bitmap(state.dsi_panel,
-                                  area->x1, area->y1,
-                                  area->x2 + 1, area->y2 + 1,
-                                  px_map);
-        lv_display_flush_ready(display);
-        return;
-    }
-
     int x1 = area->x1;
     int y1 = area->y1;
     int x2 = area->x2;
@@ -607,11 +440,6 @@ esp_err_t MIPIDSI::init(const DisplayConfig& config) {
     s_tab5 = nullptr;
     s_use_lvgl_port = false;
 
-    if (!state.use_spi && config.panel == PanelType::ST7123) {
-        s_use_tab5_bsp = false;
-        s_tab5 = nullptr;
-    }
-
     if (state.use_spi) {
         state.buffer_size = static_cast<size_t>(config.width) * 40 * 2;  // 40 lines buffer
         esp_err_t ret = initSPI();
@@ -629,9 +457,6 @@ esp_err_t MIPIDSI::init(const DisplayConfig& config) {
         }
 
         switch (config.panel) {
-            case PanelType::ST7789:
-                initST7789();
-                break;
             case PanelType::ILI9341:
                 initILI9341();
                 break;
@@ -731,30 +556,8 @@ esp_err_t MIPIDSI::setOrientation(Orientation orientation) {
         lv_display_set_resolution(state.lvgl_display, width, height);
     }
 
-    if (!state.use_spi && state.dsi_io) {
-        uint8_t madctl = 0x00;
-        switch (orientation) {
-            case Orientation::PORTRAIT:
-                madctl = 0x00;
-                break;
-            case Orientation::LANDSCAPE:
-                madctl = 0x60;
-                break;
-            case Orientation::PORTRAIT_INVERTED:
-                madctl = 0xC0;
-                break;
-            case Orientation::LANDSCAPE_INVERTED:
-                madctl = 0xA0;
-                break;
-        }
-        return esp_lcd_panel_io_tx_param(state.dsi_io, PanelCommands::DSI_MADCTL, &madctl, 1);
-    }
-
-    // Re-initialize panel with new orientation
+    // The panel gets the orientation with its memory access control register
     switch (state.config.panel) {
-        case PanelType::ST7789:
-            writeCommand(PanelCommands::ST7789_MADCTL);
-            break;
         case PanelType::ILI9341:
             writeCommand(PanelCommands::ILI9341_MADCTL);
             break;
@@ -786,13 +589,6 @@ MIPIDSI::Orientation MIPIDSI::getOrientation() {
     return state.current_orientation;
 }
 
-void MIPIDSI::writePixels(const uint16_t* pixels, size_t len) {
-    if (!state.use_spi) {
-        return;
-    }
-    writeData((const uint8_t*)pixels, len * 2);
-}
-
 void MIPIDSI::fillRect(int x1, int y1, int x2, int y2, uint16_t color) {
     if (!state.use_spi) {
         return;
@@ -811,65 +607,13 @@ void MIPIDSI::clear(uint16_t color) {
     fillRect(0, 0, state.config.width - 1, state.config.height - 1, color);
 }
 
-esp_err_t MIPIDSI::reset() {
-    if (!state.use_spi) {
-        tab5::IOExpander::getInstance().resetDisplayAndTouch();
-        sendDsiInitList(st7123_init_list0);
-        sendDsiInitList(st7123_init_list1);
-        vTaskDelay(pdMS_TO_TICKS(120));
-        uint8_t madctl = 0x00;
-        uint8_t colmod = 0x55;
-        esp_lcd_panel_io_tx_param(state.dsi_io, PanelCommands::DSI_MADCTL, &madctl, 1);
-        esp_lcd_panel_io_tx_param(state.dsi_io, PanelCommands::DSI_COLMOD, &colmod, 1);
-        return esp_lcd_panel_init(state.dsi_panel);
-    }
-
-    if (state.config.reset_pin != GPIO_NUM_NC) {
-        gpio_set_level(state.config.reset_pin, 0);
-        vTaskDelay(pdMS_TO_TICKS(50));
-        gpio_set_level(state.config.reset_pin, 1);
-        vTaskDelay(pdMS_TO_TICKS(150));
-
-        // Re-initialize panel
-        switch (state.config.panel) {
-            case PanelType::ST7789:
-                return initST7789();
-            case PanelType::ILI9341:
-                return initILI9341();
-            default:
-                break;
-        }
-    }
-    return ESP_ERR_NOT_SUPPORTED;
-}
-
 esp_err_t MIPIDSI::sleep(bool enter) {
     if (s_use_tab5_bsp && s_tab5) {
         s_tab5->set_backlight_enabled(!enter);
         return ESP_OK;
     }
 
-    if (!state.use_spi && state.dsi_io) {
-        uint8_t cmd = enter ? PanelCommands::DSI_DISPOFF : PanelCommands::DSI_DISPON;
-        esp_err_t ret = esp_lcd_panel_io_tx_param(state.dsi_io, cmd, nullptr, 0);
-        if (!enter) {
-            uint8_t slpout = PanelCommands::DSI_SLPOUT;
-            esp_lcd_panel_io_tx_param(state.dsi_io, slpout, nullptr, 0);
-            vTaskDelay(pdMS_TO_TICKS(10));
-        }
-        return ret;
-    }
-
     switch (state.config.panel) {
-        case PanelType::ST7789:
-            if (enter) {
-                writeCommand(PanelCommands::ST7789_DISPOFF);
-            } else {
-                writeCommand(PanelCommands::ST7789_SLPOUT);
-                vTaskDelay(pdMS_TO_TICKS(10));
-                writeCommand(PanelCommands::ST7789_DISPON);
-            }
-            return ESP_OK;
         case PanelType::ILI9341:
             if (enter) {
                 writeCommand(PanelCommands::ILI9341_DISPOFF);
@@ -915,10 +659,6 @@ lv_display_t* MIPIDSI::getLVGLDisplay() {
     return state.lvgl_display;
 }
 
-const DisplayConfig& MIPIDSI::getConfig() {
-    return state.config;
-}
-
 bool MIPIDSI::usesLvglPort() {
     return s_use_lvgl_port;
 }
@@ -933,40 +673,3 @@ void MIPIDSI::deinitLvglPort() {
     s_lvgl_port_inited = false;
 }
 
-void MIPIDSI::deinit() {
-    if (!state.initialized) {
-        return;
-    }
-
-    if (s_use_lvgl_port && state.lvgl_display) {
-        lvgl_port_remove_disp(state.lvgl_display);
-        state.lvgl_display = nullptr;
-        s_use_lvgl_port = false;
-    } else if (state.lvgl_display) {
-        lv_display_delete(state.lvgl_display);
-        state.lvgl_display = nullptr;
-    }
-
-    if (state.draw_buffer) {
-        heap_caps_free(state.draw_buffer);
-        state.draw_buffer = nullptr;
-    }
-
-    if (state.spi_handle) {
-        spi_bus_remove_device(state.spi_handle);
-        spi_bus_free(state.spi_host);
-        state.spi_handle = nullptr;
-    }
-
-    if (state.dsi_panel) {
-        esp_lcd_panel_del(state.dsi_panel);
-        state.dsi_panel = nullptr;
-    }
-    if (state.dsi_io) {
-        esp_lcd_panel_io_del(state.dsi_io);
-        state.dsi_io = nullptr;
-    }
-
-    state.initialized = false;
-    ESP_LOGI(TAG, "Display deinitialized");
-}

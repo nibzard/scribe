@@ -16,6 +16,8 @@ compile_commands.json
 # Tooling
 .vscode/
 .idea/
+__pycache__/
+*.pyc
 
 # Artifacts
 *.bin
@@ -30,5 +32,8 @@ test/test_*
 
 # OS
 .DS_Store
+
+# The logs of a build at the root are local artifacts.
+/idf_*.log
 
 /.claude/worktrees/

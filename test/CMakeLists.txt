@@ -121,7 +121,10 @@ else()
     # The test compares the complete text after each of 80,000 steps. Without optimization it
     # takes four times longer.
     target_compile_options(test_editor_agreement PRIVATE -O1)
+    # test_keymap reads the defaults of the settings file: the default layout and the number of
+    # the layouts are the same in the key map and in the settings.
     add_scribe_test(test_keymap "${CMAKE_CURRENT_LIST_DIR}/test_keymap.cpp" ${INPUT_SRCS})
+    target_include_directories(test_keymap PRIVATE "${SCRIBE_STORAGE_DIR}" "${SCRIBE_HOST_DIR}")
     add_scribe_test(test_key_report_tracker
                     "${CMAKE_CURRENT_LIST_DIR}/test_key_report_tracker.cpp"
                     "${SCRIBE_INPUT_DIR}/key_report_tracker.cpp"
@@ -147,6 +150,16 @@ else()
     add_scribe_test(test_save_coordinator "${CMAKE_CURRENT_LIST_DIR}/test_save_coordinator.cpp"
                     "${CMAKE_CURRENT_LIST_DIR}/../main/save_coordinator.cpp")
     target_include_directories(test_save_coordinator PRIVATE "${CMAKE_CURRENT_LIST_DIR}/../main")
+    # test_diagnostics_report builds the text of the diagnostics report, which has no I/O.
+    add_scribe_test(test_diagnostics_report "${CMAKE_CURRENT_LIST_DIR}/test_diagnostics_report.cpp"
+                    "${CMAKE_CURRENT_LIST_DIR}/../main/diagnostics_text.cpp")
+    target_include_directories(test_diagnostics_report PRIVATE "${CMAKE_CURRENT_LIST_DIR}/../main")
+    # test_storage_request builds the types of the requests of the storage task and the numbers
+    # in the results, which have no I/O. The UI task and the storage task agree on them.
+    add_scribe_test(test_storage_request "${CMAKE_CURRENT_LIST_DIR}/test_storage_request.cpp"
+                    "${CMAKE_CURRENT_LIST_DIR}/../main/storage_request.cpp"
+                    "${SCRIBE_EDITOR_DIR}/piece_table.cpp")
+    target_include_directories(test_storage_request PRIVATE "${CMAKE_CURRENT_LIST_DIR}/../main")
     # test_fonts reads files of the repository: the sources of the keyboard layouts and the
     # generated fonts. Thus it is a test of the host only. SCRIBE_ROOT is the root of the
     # repository.
@@ -162,8 +175,99 @@ else()
     endfunction()
 
     add_scribe_test(test_ai_context "${CMAKE_CURRENT_LIST_DIR}/test_ai_context.cpp")
+    # test_ai_request reads the number of the AI request from a thread, as the task of the
+    # request does on the device. The state has no I/O.
+    add_scribe_test(test_ai_request "${CMAKE_CURRENT_LIST_DIR}/test_ai_request.cpp")
+    target_link_libraries(test_ai_request PRIVATE Threads::Threads)
     add_storage_test(test_file_utils "${CMAKE_CURRENT_LIST_DIR}/test_file_utils.cpp")
     target_sources(test_file_utils PRIVATE "${SCRIBE_COMPONENTS_DIR}/scribe_export/export_sd.cpp")
     add_storage_test(test_storage_recovery "${CMAKE_CURRENT_LIST_DIR}/test_storage_recovery.cpp")
     add_storage_test(test_storage_metadata "${CMAKE_CURRENT_LIST_DIR}/test_storage_metadata.cpp")
+
+    # The tests of the screens (test_ui_screens) run the screens of the firmware on LVGL, without
+    # a display: LVGL draws in the memory, and a pointer stands in for the touch screen
+    # (ui/ui_test_support.h). They need LVGL v9.4.0, the version of dependencies.lock. The default
+    # is the LVGL of the component manager (managed_components/lvgl__lvgl), which is in the tree
+    # after `idf.py reconfigure`. A checkout of the sources has no managed components: give the
+    # directory of a checkout of the tag v9.4.0 of LVGL.
+    #
+    #     cmake -S test -B build-host-tests -DLVGL_DIR=/path/to/lvgl
+    #
+    # Without LVGL, the build makes the other tests and prints a message.
+    if (NOT LVGL_DIR)
+        set(LVGL_DIR "${CMAKE_CURRENT_LIST_DIR}/../managed_components/lvgl__lvgl")
+    endif()
+    if (EXISTS "${LVGL_DIR}/lvgl.h")
+        set(SCRIBE_UI_COMPONENT_DIR "${SCRIBE_COMPONENTS_DIR}/scribe_ui")
+        set(SCRIBE_UI_TEST_DIR "${CMAKE_CURRENT_LIST_DIR}/ui")
+        set(SCRIBE_ROOT_DIR "${CMAKE_CURRENT_LIST_DIR}/..")
+
+        enable_language(ASM)
+        file(GLOB_RECURSE LVGL_HOST_SRCS "${LVGL_DIR}/src/*.c")
+        file(GLOB SCRIBE_UI_FONT_SRCS "${SCRIBE_UI_COMPONENT_DIR}/theme/generated/*.c")
+        set(LVGL_HOST_INCLUDE_DIRS "${LVGL_DIR}" "${LVGL_DIR}/src")
+        # The build of the firmware makes lv_version.h from lv_version.h.in. A checkout of the
+        # sources has the template only: the build makes the header of v9.4.0 here.
+        if (NOT EXISTS "${LVGL_DIR}/lv_version.h")
+            set(SCRIBE_LVGL_VERSION_DIR "${CMAKE_CURRENT_BINARY_DIR}/lvgl-version")
+            set(LVGL_VERSION_MAJOR 9)
+            set(LVGL_VERSION_MINOR 4)
+            set(LVGL_VERSION_PATCH 0)
+            set(LVGL_VERSION_INFO "")
+            file(MAKE_DIRECTORY "${SCRIBE_LVGL_VERSION_DIR}")
+            configure_file("${LVGL_DIR}/lv_version.h.in" "${SCRIBE_LVGL_VERSION_DIR}/lv_version.h" @ONLY)
+            list(APPEND LVGL_HOST_INCLUDE_DIRS "${SCRIBE_LVGL_VERSION_DIR}")
+        endif()
+
+        # LVGL and the generated fonts are not sources of the repository: the build shows no
+        # warning of them. LV_CONF_INCLUDE_SIMPLE makes each source read ui/lv_conf.h.
+        add_library(lvgl_host STATIC ${LVGL_HOST_SRCS} ${SCRIBE_UI_FONT_SRCS})
+        target_compile_options(lvgl_host PRIVATE -w)
+        target_compile_definitions(lvgl_host PUBLIC LV_CONF_INCLUDE_SIMPLE)
+        target_include_directories(lvgl_host PUBLIC ${LVGL_HOST_INCLUDE_DIRS} "${SCRIBE_UI_TEST_DIR}")
+
+        # The screens that need no device service. The list is the list UI_SCREEN_NAMES of the
+        # Makefile: change the two together.
+        set(SCRIBE_UI_SCREEN_NAMES confirm_dialog dialog_power_off screen_advanced screen_ai_prompt
+            screen_diagnostics screen_editor screen_export screen_find screen_first_run screen_help screen_menu
+            screen_new_project screen_projects screen_recovery screen_settings screen_usb_storage)
+        set(SCRIBE_UI_SCREEN_SRCS)
+        foreach (screen ${SCRIBE_UI_SCREEN_NAMES})
+            list(APPEND SCRIBE_UI_SCREEN_SRCS "${SCRIBE_UI_COMPONENT_DIR}/ui_screens/${screen}.cpp")
+        endforeach()
+        set(SCRIBE_UI_OWN_SRCS ${SCRIBE_UI_SCREEN_SRCS}
+            "${SCRIBE_UI_COMPONENT_DIR}/key_input.cpp"
+            "${SCRIBE_UI_COMPONENT_DIR}/ui_dialog.cpp"
+            "${SCRIBE_UI_COMPONENT_DIR}/theme/theme.cpp"
+            "${SCRIBE_UI_COMPONENT_DIR}/theme/fonts.cpp"
+            "${SCRIBE_UI_COMPONENT_DIR}/widgets/toast.cpp"
+            "${SCRIBE_UI_COMPONENT_DIR}/widgets/text_view.cpp"
+            "${SCRIBE_UTILS_DIR}/strings.cpp"
+            "${SCRIBE_INPUT_DIR}/key_event.cpp"
+            "${SCRIBE_INPUT_DIR}/keymap.cpp"
+            ${EDITOR_CORE_SRCS}
+            "${SCRIBE_HOST_DIR}/host_stubs.cpp")
+        # The strings of the user interface, with the names of the build of the firmware (see
+        # embedded.S).
+        set(SCRIBE_UI_EMBEDDED_FILES "${SCRIBE_ROOT_DIR}/assets/strings/en.json")
+        set_source_files_properties("${SCRIBE_UI_TEST_DIR}/embedded.S" PROPERTIES
+            COMPILE_OPTIONS "-I${SCRIBE_ROOT_DIR}/assets/strings"
+            OBJECT_DEPENDS "${SCRIBE_UI_EMBEDDED_FILES}")
+
+        # The test reads files of the repository when it runs (the strings): SCRIBE_ROOT is the
+        # root of the repository.
+        add_executable(test_ui_screens "${CMAKE_CURRENT_LIST_DIR}/test_ui_screens.cpp"
+            "${SCRIBE_UI_TEST_DIR}/ui_test_support.cpp"
+            "${SCRIBE_UI_TEST_DIR}/embedded.S"
+            ${SCRIBE_UI_OWN_SRCS} ${UNITY_SRC} ${CJSON_SRC})
+        target_include_directories(test_ui_screens PRIVATE ${EDITOR_INCLUDE_DIRS} "${UNITY_DIR}"
+            "${SCRIBE_UI_COMPONENT_DIR}" "${SCRIBE_UI_COMPONENT_DIR}/theme"
+            "${SCRIBE_UI_COMPONENT_DIR}/ui_screens" "${SCRIBE_STORAGE_DIR}" "${SCRIBE_HOST_DIR}"
+            "${CJSON_DIR}")
+        target_compile_definitions(test_ui_screens PRIVATE SCRIBE_ROOT="${SCRIBE_ROOT_DIR}")
+        target_link_libraries(test_ui_screens PRIVATE lvgl_host m)
+        add_test(NAME test_ui_screens COMMAND test_ui_screens)
+    else()
+        message(STATUS "LVGL is not in ${LVGL_DIR}: the build makes no test of the screens. Run 'idf.py reconfigure' in the root of the repository, or give the directory of a checkout of LVGL v9.4.0 with -DLVGL_DIR=<path>.")
+    endif()
 endif()

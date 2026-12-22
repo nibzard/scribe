@@ -44,10 +44,14 @@ public:
         dispatcher.setSelectDownCallback([this](int) { actions.push_back("select_down"); });
         dispatcher.setMoveWordLeftCallback(action("word_left"));
         dispatcher.setMoveWordRightCallback(action("word_right"));
+        dispatcher.setSelectWordLeftCallback(action("select_word_left"));
+        dispatcher.setSelectWordRightCallback(action("select_word_right"));
         dispatcher.setMoveHomeCallback(action("home"));
         dispatcher.setMoveEndCallback(action("end"));
         dispatcher.setMovePageUpCallback(action("page_up"));
         dispatcher.setMovePageDownCallback(action("page_down"));
+        dispatcher.setSelectPageUpCallback(action("select_page_up"));
+        dispatcher.setSelectPageDownCallback(action("select_page_down"));
         dispatcher.setMoveDocStartCallback(action("doc_start"));
         dispatcher.setMoveDocEndCallback(action("doc_end"));
         dispatcher.setDeleteCharCallback([this](int) { actions.push_back("delete_char"); });
@@ -211,6 +215,48 @@ void test_editor_shortcuts_two(void) {
                              r.sequence().c_str());
 }
 
+// Shift+Page Up and Shift+Page Down extend the selection by a page. Ctrl+Shift+Page Up does the
+// same: Ctrl has no meaning for the page keys. Without a callback for the selection, the key
+// moves the cursor by a page.
+void test_editor_shift_page_keys_extend_the_selection(void) {
+    Recorder r;
+    TEST_ASSERT_TRUE(r.dispatcher.processEvent(Recorder::press(K::PAGE_UP, false, true)));
+    TEST_ASSERT_TRUE(r.dispatcher.processEvent(Recorder::press(K::PAGE_DOWN, false, true)));
+    TEST_ASSERT_TRUE(r.dispatcher.processEvent(Recorder::press(K::PAGE_UP, true, true)));
+    TEST_ASSERT_EQUAL_STRING("select_page_up select_page_down select_page_up", r.sequence().c_str());
+
+    KeybindingDispatcher plain;
+    std::string plain_actions;
+    plain.setMovePageUpCallback([&plain_actions] { plain_actions += "page_up "; });
+    plain.setMovePageDownCallback([&plain_actions] { plain_actions += "page_down "; });
+    TEST_ASSERT_TRUE(plain.processEvent(Recorder::press(K::PAGE_UP, false, true)));
+    TEST_ASSERT_TRUE(plain.processEvent(Recorder::press(K::PAGE_DOWN, false, true)));
+    TEST_ASSERT_EQUAL_STRING("page_up page_down ", plain_actions.c_str());
+}
+
+// Ctrl+Shift+Left and Ctrl+Shift+Right select the text word by word (issue #29). A held key
+// repeats: each repeat selects one more word. Without a callback for the word, the key
+// selects one character: Ctrl has no meaning then.
+void test_ctrl_shift_arrows_select_word_by_word(void) {
+    Recorder r;
+    TEST_ASSERT_TRUE(r.dispatcher.processEvent(Recorder::press(K::LEFT, true, true)));
+    TEST_ASSERT_TRUE(r.dispatcher.processEvent(Recorder::press(K::RIGHT, true, true)));
+    KeyEvent held = Recorder::press(K::LEFT, true, true);
+    held.repeat = true;
+    TEST_ASSERT_TRUE(r.dispatcher.processEvent(held));
+    TEST_ASSERT_EQUAL_STRING("select_word_left select_word_right select_word_left",
+                             r.sequence().c_str());
+
+    KeybindingDispatcher plain;
+    std::string plain_actions;
+    plain.setSelectLeftCallback([&plain_actions](int) { plain_actions += "select_left "; });
+    plain.setSelectRightCallback([&plain_actions](int) { plain_actions += "select_right "; });
+    plain.setMoveWordLeftCallback([&plain_actions] { plain_actions += "word_left "; });
+    TEST_ASSERT_TRUE(plain.processEvent(Recorder::press(K::LEFT, true, true)));
+    TEST_ASSERT_TRUE(plain.processEvent(Recorder::press(K::RIGHT, true, true)));
+    TEST_ASSERT_EQUAL_STRING("select_left select_right ", plain_actions.c_str());
+}
+
 void test_editing_shortcuts(void) {
     Recorder r;
     TEST_ASSERT_TRUE(r.dispatcher.processEvent(Recorder::press(K::Z, true)));
@@ -334,6 +380,8 @@ int main(void) {
     RUN_TEST(test_global_shortcuts_need_ctrl_only);
     RUN_TEST(test_editor_shortcuts);
     RUN_TEST(test_editor_shortcuts_two);
+    RUN_TEST(test_editor_shift_page_keys_extend_the_selection);
+    RUN_TEST(test_ctrl_shift_arrows_select_word_by_word);
     RUN_TEST(test_editing_shortcuts);
     RUN_TEST(test_undo_redo_variants);
     RUN_TEST(test_clipboard_shortcuts);

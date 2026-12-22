@@ -111,6 +111,42 @@ void test_pipeline_repeats_a_held_key(void) {
     TEST_ASSERT_FALSE(p.poll(first + 100 * KeyRepeater::kPeriodUs));
 }
 
+// A held arrow key repeats with its modifiers (issue #29). Ctrl+Shift+Left selects word by
+// word: each repeat carries Ctrl and Shift, and it is handled like the press.
+void test_pipeline_repeats_a_held_arrow_with_its_modifiers(void) {
+    Pipeline p;
+    constexpr uint8_t kLeft = 0x50;  // HID usage of the Left arrow
+    constexpr uint8_t kCtrlShift = HidModifier::kLeftCtrl | HidModifier::kLeftShift;
+    constexpr int64_t press = 0;
+    TEST_ASSERT_TRUE(p.feed(Report({kLeft}, kCtrlShift), press));
+    TEST_ASSERT_EQUAL(1, p.events.size());
+    TEST_ASSERT_EQUAL(static_cast<int>(KeyEvent::Key::LEFT), static_cast<int>(p.events[0].key));
+    TEST_ASSERT_TRUE(p.events[0].ctrl);
+    TEST_ASSERT_TRUE(p.events[0].shift);
+    TEST_ASSERT_FALSE(p.events[0].repeat);
+    TEST_ASSERT_TRUE(p.events[0].canRepeat());
+
+    // The first repeat comes after the delay, then one for each period. Each repeat keeps
+    // the modifiers of the press.
+    TEST_ASSERT_FALSE(p.poll(press + KeyRepeater::kDelayUs - 1));
+    for (int i = 1; i <= 3; ++i) {
+        TEST_ASSERT_TRUE(p.poll(press + KeyRepeater::kDelayUs + i * KeyRepeater::kPeriodUs));
+        TEST_ASSERT_EQUAL(1, p.events.size());
+        TEST_ASSERT_TRUE(p.events[0].repeat);
+        TEST_ASSERT_TRUE(p.events[0].pressed);
+        TEST_ASSERT_EQUAL(static_cast<int>(KeyEvent::Key::LEFT), static_cast<int>(p.events[0].key));
+        TEST_ASSERT_TRUE(p.events[0].ctrl);
+        TEST_ASSERT_TRUE(p.events[0].shift);
+        TEST_ASSERT_TRUE(p.events[0].canRepeat());
+    }
+
+    // The release of the arrow stops the repeat
+    TEST_ASSERT_TRUE(p.feed(Report({}, kCtrlShift), 2000000));
+    TEST_ASSERT_EQUAL(1, p.events.size());
+    TEST_ASSERT_FALSE(p.events[0].pressed);
+    TEST_ASSERT_FALSE(p.pipeline.repeatActive());
+}
+
 void test_pipeline_modifier_changes_the_repeated_text(void) {
     Pipeline p;
     TEST_ASSERT_TRUE(p.feed(Report({kA}), 0));
@@ -231,6 +267,7 @@ int main(void) {
     RUN_TEST(test_pipeline_passes_the_modifiers);
     RUN_TEST(test_pipeline_repeats_a_held_key);
     RUN_TEST(test_pipeline_modifier_changes_the_repeated_text);
+    RUN_TEST(test_pipeline_repeats_a_held_arrow_with_its_modifiers);
     RUN_TEST(test_pipeline_reset_forgets_the_keys_and_the_repeat);
     RUN_TEST(test_pipeline_reset_clears_caps_lock);
     RUN_TEST(test_pipeline_two_pipelines_have_their_own_state);

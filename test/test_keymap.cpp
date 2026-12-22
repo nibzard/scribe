@@ -4,6 +4,7 @@
 #include <unity.h>
 #include "key_event.h"
 #include "keymap.h"
+#include "settings_store.h"
 #include <string>
 
 void setUp(void) {}
@@ -418,6 +419,24 @@ void test_layout_setting(void) {
     setKeyboardLayout(KeyboardLayout::US);
 }
 
+// US is the layout of a new device: the key map starts with it, the settings file has its number
+// as the default, and both agree on the number of the layouts. The names are the short codes
+// that the Settings screen shows.
+void test_us_is_the_default_layout(void) {
+    TEST_ASSERT_EQUAL_INT(0, static_cast<int>(KeyboardLayout::US));
+    TEST_ASSERT_EQUAL_INT(static_cast<int>(KeyboardLayout::US), intToLayout(0));
+    TEST_ASSERT_EQUAL_INT(static_cast<int>(KeyboardLayout::US), AppSettings{}.keyboard_layout);
+    TEST_ASSERT_EQUAL_INT(kKeyboardLayoutCount, SettingsDefaults::kKeyboardLayoutCount);
+    const char* const names[] = {"US", "UK", "DE", "FR", "HR"};
+    static_assert(sizeof(names) / sizeof(names[0]) == kKeyboardLayoutCount, "One name for each layout");
+    for (int layout = 0; layout < kKeyboardLayoutCount; ++layout) {
+        TEST_ASSERT_EQUAL_STRING(names[layout], getLayoutName(static_cast<KeyboardLayout>(layout)));
+    }
+    // An unknown number gives US in each function.
+    TEST_ASSERT_EQUAL_STRING("US", getLayoutName(static_cast<KeyboardLayout>(-7)));
+    TEST_ASSERT_EQUAL_STRING("US", getLayoutName(static_cast<KeyboardLayout>(kKeyboardLayoutCount)));
+}
+
 void test_key_event_character(void) {
     KeyEvent event = KeyEvent::character('x');
     TEST_ASSERT_TRUE(event.pressed);
@@ -449,6 +468,7 @@ int main(void) {
     RUN_TEST(test_repeat_event_does_not_change_dead_key);
     RUN_TEST(test_auto_repeat_keys);
     RUN_TEST(test_layout_setting);
+    RUN_TEST(test_us_is_the_default_layout);
     RUN_TEST(test_key_event_character);
     return UNITY_END();
 }

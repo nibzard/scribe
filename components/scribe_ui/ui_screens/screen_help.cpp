@@ -132,8 +132,3 @@ void ScreenHelp::show() {
     }
 }
 
-void ScreenHelp::hide() {
-    if (close_cb_) {
-        close_cb_();
-    }
-}

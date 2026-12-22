@@ -13,7 +13,6 @@ public:
 
     void init();
     void show();
-    void hide();
 
     void setBackCallback(BackCallback cb) { back_cb_ = cb; }
     void setConnected(bool connected);

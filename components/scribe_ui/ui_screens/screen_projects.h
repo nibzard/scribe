@@ -21,7 +21,6 @@ public:
 
     void init();
     void show();
-    void hide();
 
     // Set project list
     void setProjects(const std::vector<ProjectListItem>& projects);

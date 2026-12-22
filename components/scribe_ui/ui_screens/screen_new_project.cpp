@@ -138,12 +138,6 @@ void ScreenNewProject::show() {
     }
 }
 
-void ScreenNewProject::hide() {
-    if (cancel_cb_) {
-        cancel_cb_();
-    }
-}
-
 std::string ScreenNewProject::getName() const {
     if (!name_input_) return "";
     const char* text = lv_textarea_get_text(name_input_);

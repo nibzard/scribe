@@ -87,7 +87,11 @@ bool KeybindingDispatcher::handleEditorShortcut(const KeyEvent& event) {
 
     // Arrow keys - Navigation
     if (event.key == KeyEvent::Key::LEFT) {
-        if (event.shift && select_left_cb_) {
+        // Ctrl+Shift selects word by word. Without a callback for the word, the key selects
+        // one character: Ctrl has no meaning then.
+        if (event.ctrl && event.shift && select_word_left_cb_) {
+            select_word_left_cb_();
+        } else if (event.shift && select_left_cb_) {
             select_left_cb_(-1);
         } else if (event.ctrl && move_word_left_cb_) {
             move_word_left_cb_();
@@ -98,7 +102,9 @@ bool KeybindingDispatcher::handleEditorShortcut(const KeyEvent& event) {
     }
 
     if (event.key == KeyEvent::Key::RIGHT) {
-        if (event.shift && select_right_cb_) {
+        if (event.ctrl && event.shift && select_word_right_cb_) {
+            select_word_right_cb_();
+        } else if (event.shift && select_right_cb_) {
             select_right_cb_(1);
         } else if (event.ctrl && move_word_right_cb_) {
             move_word_right_cb_();
@@ -147,12 +153,20 @@ bool KeybindingDispatcher::handleEditorShortcut(const KeyEvent& event) {
 
     // Page Up/Down
     if (event.key == KeyEvent::Key::PAGE_UP) {
-        if (move_page_up_cb_) move_page_up_cb_();
+        if (event.shift && select_page_up_cb_) {
+            select_page_up_cb_();
+        } else if (move_page_up_cb_) {
+            move_page_up_cb_();
+        }
         return true;
     }
 
     if (event.key == KeyEvent::Key::PAGE_DOWN) {
-        if (move_page_down_cb_) move_page_down_cb_();
+        if (event.shift && select_page_down_cb_) {
+            select_page_down_cb_();
+        } else if (move_page_down_cb_) {
+            move_page_down_cb_();
+        }
         return true;
     }
 

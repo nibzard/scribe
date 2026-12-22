@@ -292,6 +292,3 @@ void ScreenRecovery::setSelectedRestore(bool restore) {
     }
 }
 
-void ScreenRecovery::hide() {
-    // Screen will be hidden when another is loaded
-}

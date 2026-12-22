@@ -10,6 +10,7 @@ idf_component_register(SRCS
     "audio_manager.cpp"
     "imu_manager.cpp"
     "soc_temperature.cpp"
+    "diagnostics_facts.cpp"
     "env_importer.cpp"
     INCLUDE_DIRS "."
     REQUIRES
@@ -18,6 +19,8 @@ idf_component_register(SRCS
         esp_driver_spi
         esp_driver_tsens
         esp_common
+        esp_timer
+        spi_flash
         esp_driver_i2s
         lvgl
         esp_wifi
@@ -31,4 +34,5 @@ idf_component_register(SRCS
         scribe_hw
         sensor_bmi270
         esp_codec_dev
+        scribe_storage
 )

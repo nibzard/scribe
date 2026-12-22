@@ -5,6 +5,7 @@
 #include "touch_st7123.h"
 #include "../scribe_export/export_sd.h"
 #include "../scribe_export/send_to_computer.h"
+#include "../scribe_export/send_outcome.h"
 #include "../scribe_input/keyboard_host.h"
 #include "../scribe_input/keymap.h"
 #include "../scribe_utils/string_utils.h"
@@ -75,9 +76,6 @@ constexpr bool kImuLandscapePositiveIsUpright = false;
 // The settings file is written this time after the last change of a setting. A key that
 // repeats changes a setting every 35 ms.
 constexpr uint32_t kSettingsWriteDelayMs = 1000;
-// Longest time for one AI request, in milliseconds. The AI service limits each wait for data,
-// but a stream that sends data without an end can run longer.
-constexpr int64_t kAiRequestLimitMs = 120000;
 
 // The message for the user about an error of the AI service
 const char* aiErrorText(AIError error) {
@@ -194,6 +192,26 @@ int stepAutosaveIntervalSetting(int current, int delta) {
     next = next % static_cast<int>(kIntervalCount);
     return SettingsDefaults::kAutosaveIntervalOptions[next];
 }
+
+// The text of the message of a send that ended (`SendMessage` in send_outcome.h)
+std::string sendResultText(SendMessage message, const SendResult& result) {
+    Strings& strings = Strings::getInstance();
+    switch (message) {
+        case SendMessage::Stopped:
+            return strings.format("export.send_stopped", {{"sent", std::to_string(result.sent)},
+                                                          {"total", std::to_string(result.total)}});
+        case SendMessage::DonePartly:
+            return strings.format("export.send_done_partial",
+                                  {{"count", std::to_string(result.unsupported)}});
+        case SendMessage::NoHost:
+            return strings.get("export.send_no_host");
+        case SendMessage::Failed:
+            return strings.get("export.failed");
+        case SendMessage::None:
+            break;
+    }
+    return std::string();
+}
 }  // namespace
 
 struct UIApp::WiFiEvent {
@@ -291,11 +309,16 @@ esp_err_t UIApp::init() {
             lv_indev_set_type(indev, LV_INDEV_TYPE_POINTER);
             lv_indev_set_read_cb(indev, read_cb);
             lv_indev_set_display(indev, MIPIDSI::getLVGLDisplay());
-            // The menu must be reachable before a keyboard is paired.
+            // The menu must be reachable before a keyboard is paired. An arrow of the
+            // first-run screen is a button: a long press on it stays on that screen.
             lv_indev_add_event_cb(indev, [](lv_event_t* event) {
                 auto* app = static_cast<UIApp*>(lv_event_get_user_data(event));
-                if (app->current_screen_ == ScreenType::Editor ||
-                    app->current_screen_ == ScreenType::FirstRun) {
+                const bool on_arrow = app->current_screen_ == ScreenType::FirstRun &&
+                                      app->first_run_screen_ &&
+                                      app->first_run_screen_->isArrow(lv_indev_get_active_obj());
+                if ((app->current_screen_ == ScreenType::Editor ||
+                     app->current_screen_ == ScreenType::FirstRun) &&
+                    !on_arrow) {
                     app->runOnUi([app]() {
                         const bool has_keyboard =
                             app->keyboard_connected_ || KeyboardHost::getInstance().isConnected();
@@ -357,17 +380,17 @@ esp_err_t UIApp::init() {
             .height = 240,
             .rotation = 0,
             .double_buffer = true,
-            .buffer_size = 0,
-            .partial_refresh = false
+            .buffer_size = 0
         };
 
         ret = DisplayDriver::init(disp_config);
         if (ret != ESP_OK) {
-            ESP_LOGW(TAG, "Generic display driver also failed: %s", esp_err_to_name(ret));
-            ESP_LOGW(TAG, "UI will continue but may not display correctly");
-        } else {
-            ESP_LOGI(TAG, "Generic display driver initialized");
+            // Without a display, LVGL has no screen. As on the device, app_main does not
+            // start the UI tasks after this error.
+            ESP_LOGE(TAG, "The display fallback failed: %s", esp_err_to_name(ret));
+            return ESP_FAIL;
         }
+        ESP_LOGI(TAG, "Headless display fallback initialized");
 #endif
     }
 
@@ -375,6 +398,10 @@ esp_err_t UIApp::init() {
     SettingsStore& settings_store = SettingsStore::getInstance();
     settings_store.init();
     settings_store.load(settings_);
+    // A settings file of an older firmware can have a size that the fonts do not have. The
+    // editor shows the nearest size: the setting, the row of the setting, and the report of the
+    // diagnostics say that size.
+    settings_.font_size = Theme::nearestEditorFontSize(settings_.font_size);
     PowerManager::getInstance().setWakeCallback([this]() {
         MIPIDSI::setBacklight(settings_.brightness);
     });
@@ -499,6 +526,9 @@ esp_err_t UIApp::init() {
         {strings.get("menu.find"), [this]() { showFind(); }},
         {strings.get("menu.export"), [this]() { showExport(); }},
         {strings.get("menu.settings"), [this]() { showSettings(); }},
+        // The list of the layouts opens at once: a writer with a keyboard of another country
+        // needs it before the first project.
+        {strings.get("menu.keyboard_layout"), [this]() { showSettingsFor("keyboard_layout"); }},
         {strings.get("menu.help"), [this]() { showHelp(); }},
         {strings.get("menu.sleep"), [this]() {
              // The app saves the document before the device sleeps.
@@ -511,6 +541,7 @@ esp_err_t UIApp::init() {
         {strings.get("menu.power_off"), [this]() { showPowerOffConfirmation(); }},
     };
     if (BleKeyboard::available) {
+        // Bluetooth stays between Settings and Keyboard layout.
         menu_items.insert(menu_items.begin() + 6, MenuItem{strings.get("settings.bluetooth"),
                                                           [this]() { showBluetooth(); }});
     }
@@ -544,74 +575,17 @@ esp_err_t UIApp::init() {
     settings_screen_->setCloseCallback([this]() { showEditor(); });
     settings_screen_->setSettingChangeCallback([this](const std::string& setting, int value, bool absolute,
                                                       const std::string& value_str) {
-        if (setting == "theme") {
-            if (absolute && !value_str.empty()) {
-                settings_.theme_id = value_str;
-            } else {
-                settings_.theme_id = Theme::getNextThemeId(settings_.theme_id.c_str(), value);
-            }
-        } else if (setting == "font_size") {
-            if (absolute) {
-                settings_.font_size = Theme::clampEditorFontSize(value);
-            } else {
-                int next = settings_.font_size + (value * Theme::FONT_SIZE_STEP);
-                settings_.font_size = Theme::clampEditorFontSize(next);
-            }
-        } else if (setting == "editor_font") {
-            if (absolute && !value_str.empty()) {
-                settings_.editor_font_id = value_str;
-            } else {
-                settings_.editor_font_id = Theme::getNextEditorFontId(settings_.editor_font_id.c_str(), value);
-            }
-        } else if (setting == "editor_margin") {
-            if (absolute) {
-                settings_.editor_margin = std::max(0, std::min(2, value));
-            } else {
-                settings_.editor_margin = std::max(0, std::min(2, settings_.editor_margin + value));
-            }
-        } else if (setting == "typewriter_mode") {
-            if (absolute) {
-                settings_.typewriter_mode = (value != 0);
-            } else {
-                settings_.typewriter_mode = !settings_.typewriter_mode;
-            }
-        } else if (setting == "ui_scale") {
-            if (absolute) {
-                settings_.ui_scale = value;
-            } else {
-                int next = settings_.ui_scale + (value * 50);
-                if (next < Theme::UI_SCALE_MIN) next = Theme::UI_SCALE_MIN;
-                if (next > Theme::UI_SCALE_MAX) next = Theme::UI_SCALE_MAX;
-                settings_.ui_scale = next;
-            }
-        } else if (setting == "brightness") {
-            if (absolute) {
-                settings_.brightness = std::max(0, std::min(100, value));
-            } else {
-                int next = settings_.brightness + (value * 10);
-                settings_.brightness = std::max(0, std::min(100, next));
-            }
-        } else if (setting == "autosave_interval") {
-            if (absolute) {
-                settings_.autosave_interval = normalizeAutosaveIntervalSetting(value);
-            } else {
-                settings_.autosave_interval = stepAutosaveIntervalSetting(settings_.autosave_interval, value);
-            }
-        } else if (setting == "keyboard_layout") {
-            settings_.keyboard_layout = (settings_.keyboard_layout + value +
-                                         kKeyboardLayoutCount) % kKeyboardLayoutCount;
-        } else if (setting == "auto_sleep") {
-            settings_.auto_sleep = std::max(0, std::min(3, settings_.auto_sleep + value));
-        } else if (setting == "display_orientation") {
-            settings_.display_orientation = (settings_.display_orientation + value + 5) % 5;
-        }
-        markSettingsDirty();
-        applySettings();
+        changeSetting(setting, value, absolute, value_str);
     });
     settings_screen_->setNavigateCallback([this](const char* destination) {
         if (destination && strcmp(destination, "advanced") == 0) {
             showAdvanced();
         }
+    });
+
+    // The row of the keyboard layout on the first-run screen gives the layout itself.
+    first_run_screen_->setLayoutChangeCallback([this](int layout) {
+        changeSetting("keyboard_layout", layout, true, "");
     });
 
     // Help screen callback is set on first show (lazy init).
@@ -739,6 +713,7 @@ esp_err_t UIApp::init() {
 
     // AI screen callback is set on first show (lazy init).
     diagnostics_screen_->setCloseCallback([this]() { showAdvanced(); });
+    diagnostics_screen_->setExportCallback([this]() { exportDiagnostics(); });
 
     power_off_dialog_->setConfirmCallback([this]() {
         handlePowerOffConfirm();
@@ -758,21 +733,12 @@ esp_err_t UIApp::init() {
 }
 
 esp_err_t UIApp::start() {
-    if (running_) return ESP_OK;
-
-    running_ = true;
-
     // Start LVGL task
     if (lvgl_ready_ && !lvgl_port_enabled_) {
         xTaskCreate(lvgl_tick_task, "lvgl_tick", 16384, nullptr, 5, nullptr);
     }
 
     ESP_LOGI(TAG, "UI started");
-    return ESP_OK;
-}
-
-esp_err_t UIApp::stop() {
-    running_ = false;
     return ESP_OK;
 }
 
@@ -850,6 +816,93 @@ void UIApp::showSettings() {
     current_screen_ = ScreenType::Settings;
 }
 
+void UIApp::showSettingsFor(const char* setting_key) {
+    if (!settings_screen_ || !setting_key) {
+        showSettings();
+        return;
+    }
+    settings_screen_->setSettings(settings_);
+    settings_screen_->show();
+    // The list of the setting is open: Enter accepts, and Esc puts it away.
+    settings_screen_->openPicker(setting_key);
+    current_screen_ = ScreenType::Settings;
+}
+
+// A screen changed one setting. `value` is a step when `absolute` is false, and the new value
+// when it is true. `value_str` is the new value of a setting that has an identifier (the theme,
+// the writing font).
+void UIApp::changeSetting(const std::string& setting, int value, bool absolute,
+                          const std::string& value_str) {
+    if (setting == "theme") {
+        if (absolute && !value_str.empty()) {
+            settings_.theme_id = value_str;
+        } else {
+            settings_.theme_id = Theme::getNextThemeId(settings_.theme_id.c_str(), value);
+        }
+    } else if (setting == "font_size") {
+        if (absolute) {
+            settings_.font_size = Theme::clampEditorFontSize(value);
+        } else {
+            settings_.font_size = Theme::stepEditorFontSize(settings_.font_size, value);
+        }
+    } else if (setting == "editor_font") {
+        if (absolute && !value_str.empty()) {
+            settings_.editor_font_id = value_str;
+        } else {
+            settings_.editor_font_id = Theme::getNextEditorFontId(settings_.editor_font_id.c_str(), value);
+        }
+    } else if (setting == "editor_margin") {
+        if (absolute) {
+            settings_.editor_margin = std::max(0, std::min(2, value));
+        } else {
+            settings_.editor_margin = std::max(0, std::min(2, settings_.editor_margin + value));
+        }
+    } else if (setting == "typewriter_mode") {
+        if (absolute) {
+            settings_.typewriter_mode = (value != 0);
+        } else {
+            settings_.typewriter_mode = !settings_.typewriter_mode;
+        }
+    } else if (setting == "ui_scale") {
+        if (absolute) {
+            settings_.ui_scale = value;
+        } else {
+            int next = settings_.ui_scale + (value * 50);
+            if (next < Theme::UI_SCALE_MIN) next = Theme::UI_SCALE_MIN;
+            if (next > Theme::UI_SCALE_MAX) next = Theme::UI_SCALE_MAX;
+            settings_.ui_scale = next;
+        }
+    } else if (setting == "brightness") {
+        if (absolute) {
+            settings_.brightness = std::max(0, std::min(100, value));
+        } else {
+            int next = settings_.brightness + (value * 10);
+            settings_.brightness = std::max(0, std::min(100, next));
+        }
+    } else if (setting == "autosave_interval") {
+        if (absolute) {
+            settings_.autosave_interval = normalizeAutosaveIntervalSetting(value);
+        } else {
+            settings_.autosave_interval = stepAutosaveIntervalSetting(settings_.autosave_interval, value);
+        }
+    } else if (setting == "keyboard_layout") {
+        // The list of the settings screen and the row of the first-run screen give the layout
+        // itself. The Left and Right keys give a step of one.
+        if (absolute) {
+            settings_.keyboard_layout = static_cast<int>(intToLayout(value));
+        } else {
+            settings_.keyboard_layout =
+                (settings_.keyboard_layout + value + kKeyboardLayoutCount) % kKeyboardLayoutCount;
+        }
+    } else if (setting == "auto_sleep") {
+        settings_.auto_sleep = std::max(0, std::min(3, settings_.auto_sleep + value));
+    } else if (setting == "display_orientation") {
+        settings_.display_orientation = (settings_.display_orientation + value + 5) % 5;
+    }
+    markSettingsDirty();
+    applySettings();
+}
+
 void UIApp::showHelp() {
     if (!help_screen_) {
         help_screen_ = new ScreenHelp();
@@ -879,6 +932,7 @@ void UIApp::showRecovery() {
 
 void UIApp::showFirstRun() {
     if (first_run_screen_) {
+        first_run_screen_->setKeyboardLayout(settings_.keyboard_layout);
         first_run_screen_->show();
     }
     current_screen_ = ScreenType::FirstRun;
@@ -889,6 +943,13 @@ void UIApp::showDiagnostics() {
         diagnostics_screen_->show();
     }
     current_screen_ = ScreenType::Diagnostics;
+}
+
+void UIApp::exportDiagnostics() {
+    // The storage task writes the report. The result comes with LOGS_EXPORT_DONE.
+    if (!logs_export_request_cb_ || !logs_export_request_cb_()) {
+        showToast(Strings::getInstance().get("diagnostics.export_failed"));
+    }
 }
 
 void UIApp::showBluetooth() {
@@ -1355,8 +1416,7 @@ void UIApp::hideMagicBar() {
 void UIApp::cancelAIRequest() {
     // The new number makes the UI task discard the events that are on the way.
     AIAssist::getInstance().cancel();
-    ++ai_request_id_;
-    ai_request_start_ms_ = 0;
+    ai_request_.cancel();
     clearAIEventQueue();
 }
 
@@ -1485,7 +1545,7 @@ void UIApp::startAIPromptRequest(std::string input) {
     AIAssist& ai = AIAssist::getInstance();
     // The new request replaces the request that runs, if there is one.
     cancelAIRequest();
-    const uint32_t request_id = ai_request_id_.load();
+    const uint32_t request_id = ai_request_.current();
 
     // The functions of the request run on the task of the request. The number of the request
     // is in each event, so that the UI task can discard the events of an old request.
@@ -1515,7 +1575,8 @@ void UIApp::startAIPromptRequest(std::string input) {
 
     magic_bar_->show();
     magic_bar_->startGenerating();
-    ai_request_start_ms_ = esp_timer_get_time() / 1000;
+    // The time limit of the request starts now
+    ai_request_.started(esp_timer_get_time() / 1000);
 }
 
 void UIApp::processAsyncEvents() {
@@ -1577,19 +1638,19 @@ void UIApp::processAsyncEvents() {
     }
 
     if (ai_event_queue_) {
-        const uint32_t current_request = ai_request_id_.load();
+        const uint32_t current_request = ai_request_.current();
         AIEvent* event = nullptr;
         while (xQueueReceive(ai_event_queue_, &event, 0) == pdTRUE) {
             if (!event) {
                 continue;
             }
             // The user cancelled an old request, or a new request replaced it.
-            const bool stale = event->request_id != current_request;
+            const bool stale = !ai_request_.isCurrent(event->request_id);
             if (!stale && magic_bar_ && magic_bar_->isVisible()) {
                 if (event->type == AIEvent::Type::Delta) {
                     magic_bar_->onStreamDelta(event->text.c_str());
                 } else {
-                    ai_request_start_ms_ = 0;
+                    ai_request_.ended();
                     magic_bar_->onComplete(event->error == AIError::NONE, aiErrorText(event->error));
                 }
             }
@@ -1597,8 +1658,8 @@ void UIApp::processAsyncEvents() {
         }
 
         // A request must end, also when the service sends data without an end.
-        if (ai_request_start_ms_ != 0 && magic_bar_ && magic_bar_->isVisible() &&
-            esp_timer_get_time() / 1000 - ai_request_start_ms_ >= kAiRequestLimitMs) {
+        if (ai_request_.running() && magic_bar_ && magic_bar_->isVisible() &&
+            ai_request_.timedOut(esp_timer_get_time() / 1000)) {
             ESP_LOGW(TAG, "The AI request %lu did not end in time",
                      static_cast<unsigned long>(current_request));
             cancelAIRequest();
@@ -1693,7 +1754,7 @@ void UIApp::enqueueAIEvent(uint32_t request_id, AIEvent* event) {
         return;
     }
 
-    if (request_id != ai_request_id_.load() || !ai_event_queue_) {
+    if (!ai_request_.isCurrent(request_id) || !ai_event_queue_) {
         // The user cancelled the request, or a new request replaced it.
         delete event;
         return;
@@ -1704,7 +1765,7 @@ void UIApp::enqueueAIEvent(uint32_t request_id, AIEvent* event) {
     const TickType_t limit = pdMS_TO_TICKS(event->type == AIEvent::Type::Complete ? 2000 : 100);
     TickType_t waited = 0;
     while (xQueueSend(ai_event_queue_, &event, 0) != pdTRUE) {
-        if (request_id != ai_request_id_.load() || waited >= limit) {
+        if (!ai_request_.isCurrent(request_id) || waited >= limit) {
             delete event;
             ESP_LOGW(TAG, "The AI event queue stays full. One event is not delivered.");
             return;
@@ -2329,10 +2390,7 @@ void UIApp::updateSendProgress(uint32_t session, size_t sent, size_t total) {
         return;
     }
     Strings& strings = Strings::getInstance();
-    int percent = 0;
-    if (total > 0) {
-        percent = static_cast<int>((sent * 100) / total);
-    }
+    const int percent = sendPercent(sent, total);
     export_screen_->showProgress(strings.format("export.send_progress",
                                                 {{"percent", std::to_string(percent)}})
                                      .c_str());
@@ -2346,40 +2404,28 @@ void UIApp::handleSendResult(uint32_t session, const SendResult& result) {
     const bool active = export_in_progress_;
     export_in_progress_ = false;
 
-    Strings& strings = Strings::getInstance();
-    if (result.error == SendError::Stopped) {
+    // The rules are in `decideSendEnd()` (send_outcome.h)
+    const SendEndDecision decision = decideSendEnd(active, result);
+    if (decision.screen == SendEnding::ShowList) {
         // The user stopped the send with Esc or **Stop**. The list is open already
-        if (active) {
-            export_screen_->show();
-        }
-        showToast(strings.format("export.send_stopped", {{"sent", std::to_string(result.sent)},
-                                                        {"total", std::to_string(result.total)}})
-                      .c_str());
-        return;
+        export_screen_->show();
     }
-    if (!active) {
-        // The user stopped this send already. The list is open
+    if (decision.screen == SendEnding::Done) {
+        export_screen_->showSendDone();
+    }
+    if (decision.message == SendMessage::None) {
         return;
     }
 
-    if (result.complete) {
-        if (result.unsupported > 0) {
-            // A USB keyboard has no key for these characters, for example "ae" as one
-            // character or an emoji.
-            export_screen_->showSendEnded(strings.format("export.send_done_partial",
-                                                        {{"count", std::to_string(result.unsupported)}})
-                                             .c_str());
-        } else {
-            export_screen_->showSendDone();
-        }
+    const std::string text = sendResultText(decision.message, result);
+    if (decision.message == SendMessage::Stopped) {
+        // A toast: the list is open
+        showToast(text.c_str());
         return;
     }
-
-    const char* key = (result.error == SendError::NoHost) ? "export.send_no_host"
-                                                          : "export.failed";
     // The screen stays in the sending mode. The keyboard can be off, thus the screen shows a
     // **Back** button. Enter or Esc also goes back to the list.
-    export_screen_->showSendEnded(strings.get(key));
+    export_screen_->showSendEnded(text.c_str());
 }
 
 // Put the decision of the user in the queue of the storage task. The function returns false
@@ -2816,6 +2862,15 @@ bool UIApp::handleKeyEvent(const KeyEvent& event) {
                 showEditor();
                 return true;
             }
+            // The row of the keyboard layout is the one control of the screen.
+            if (event.key == KeyEvent::Key::LEFT) {
+                first_run_screen_->adjustLayout(-1);
+                return true;
+            }
+            if (event.key == KeyEvent::Key::RIGHT) {
+                first_run_screen_->adjustLayout(1);
+                return true;
+            }
             return true;
         case ScreenType::PowerOff:
             if (event.key == KeyEvent::Key::ESC) {
@@ -2885,11 +2940,17 @@ bool UIApp::handleKeyEvent(const KeyEvent& event) {
                 showAdvanced();
                 return true;
             }
+            if (event.key == KeyEvent::Key::UP || (event.key == KeyEvent::Key::TAB && event.shift)) {
+                diagnostics_screen_->moveSelection(-1);
+                return true;
+            }
+            if (event.key == KeyEvent::Key::DOWN || (event.key == KeyEvent::Key::TAB && !event.shift)) {
+                diagnostics_screen_->moveSelection(1);
+                return true;
+            }
             if (event.key == KeyEvent::Key::ENTER) {
-                // The storage task writes the report. The result comes with LOGS_EXPORT_DONE.
-                if (!logs_export_request_cb_ || !logs_export_request_cb_()) {
-                    showToast(Strings::getInstance().get("diagnostics.export_failed"));
-                }
+                // A row with a fact exports the report. The row to go back closes the screen.
+                diagnostics_screen_->selectCurrent();
             }
             return true;
         case ScreenType::AI:

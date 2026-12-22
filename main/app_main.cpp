@@ -6,10 +6,12 @@
  *  - ui_task owns LVGL, the editor, and the commands of the user. It is the only reader of
  *    g_event_queue.
  *  - storage_task does each write to the SD card. It also mounts, formats, and shares the
- *    card with a computer. It receives `StorageRequest` objects from g_storage_queue and
- *    sends the results to g_event_queue.
+ *    card with a computer. It receives `StorageRequest` objects from its queue and sends
+ *    the results to g_event_queue. The task is in `storage_task.cpp`.
  *  - app_main reads the battery.
  *  - kbd_host reads the USB keyboard and sends key events to g_event_queue.
+ *
+ * The functions that put an event in g_event_queue are in `app_event.h`.
  */
 
 #include <memory>
@@ -17,13 +19,13 @@
 #include "app_build_info.h"
 #include "diagnostics_report.h"
 #include "save_coordinator.h"
+#include "storage_request.h"
+#include "storage_task.h"
 #include "ble_probe.h"  // TEST ONLY: BLE keyboard spike, docs/plans/ble-keyboard.md Phase 0
 
 #include "storage_manager.h"
 #include "project_library.h"
 #include "autosave.h"
-#include "file_utils.h"
-#include "recovery.h"
 #include "session_state.h"
 #include "editor_core.h"
 #include "ui_app.h"
@@ -42,7 +44,6 @@
 #include "imu_manager.h"
 #include "tab5_i2c.h"
 #include "env_importer.h"
-#include "export_sd.h"
 
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
@@ -52,21 +53,14 @@
 #include <esp_timer.h>
 #include <lvgl.h>
 #include "esp_lvgl_port.h"
-#include <cerrno>
-#include <ctime>
 #include <memory>
-#include <new>
 #include <string>
-#include <unistd.h>
 #include <nvs_flash.h>
 
 static const char* TAG = "SCRIBE_MAIN";
 
 // Global event queue
 QueueHandle_t g_event_queue = nullptr;
-
-// The UI task is the only writer, and the storage task is the only reader
-static QueueHandle_t g_storage_queue = nullptr;
 
 // Keybinding dispatcher
 static KeybindingDispatcher g_keybindings;
@@ -120,47 +114,7 @@ static void copySelectionToClipboard(bool cut) {
     }
 }
 
-enum class StorageRequestType : uint8_t {
-    Save,
-    Export,
-    ExportLogs,
-    FlushLibrary,
-    Mount,
-    Format,
-    VerifyCard,
-    UsbEnter,
-    UsbExit,
-    // Remove the ".env" file from the card. The user agreed in the dialog
-    DeleteEnvFile,
-    // The user decided about the recovered text of a save that did not end. The manuscript
-    // goes to the snapshots folder, then the recovered text takes its place (Restore), or the
-    // recovered text goes to the snapshots folder (Discard). `project_id` names the project.
-    RestoreRecovered,
-    DiscardRecovered,
-    PowerOff
-};
-
-// A request for the storage task. The UI task makes the request and puts it in the queue.
-struct StorageRequest {
-    StorageRequestType type = StorageRequestType::Save;
-
-    // Save: the text to write
-    EditorSnapshot snapshot;
-    std::shared_ptr<const std::string> recovery_preview;
-    // Save: Ctrl+S, or a save before a command. The user sees the result.
-    bool user_requested = false;
-    // Save: the document of the UI task at the time of the request
-    uint32_t generation = 0;
-
-    // Export: the document and file extension. Resolve the project folder at dispatch.
-    // ExportLogs: the report.
-    std::string text;
-    std::string extension;
-
-    // PowerOff: the position of the cursor goes to the session file
-    std::string project_id;
-    size_t cursor_pos = 0;
-};
+// The requests of the storage task are in `storage_request.h`.
 
 // The state of the commands and of the screens. The save logic is in `g_saves`. Only the UI
 // task reads and writes it.
@@ -189,117 +143,21 @@ static SpaceHoldDetector g_space_hold;
 
 // Forward declarations
 static void ui_task(void* arg);
-static void storage_task(void* arg);
 static void runCommand(SaveCommand action, const std::string& param);
 static void requestAction(SaveCommand action, const std::string& param);
 static bool tryQueueSave(bool user_requested);
 static void resetSaveState();
 
-// ---- Events and requests -------------------------------------------------------------------
+// ---- The toast and the tick of the UI task ------------------------------------------------
 
 static void toastKey(const char* key) {
     g_ui->showToast(Strings::getInstance().get(key));
-}
-
-// Put an event in the queue of the UI task. The function does not wait. Call it from a
-// callback, or from a task that must not wait for the UI task.
-static void postEvent(EventType type, int int_param = 0, uint32_t param2 = 0, uint64_t u64_param = 0) {
-    Event ev{};
-    ev.type = type;
-    ev.int_param = int_param;
-    ev.param2 = param2;
-    ev.u64_param = u64_param;
-    if (xQueueSend(g_event_queue, &ev, 0) != pdTRUE) {
-        ESP_LOGW(TAG, "The UI event queue is full. Event %d is dropped.", static_cast<int>(type));
-    }
-}
-
-// Put an event in the queue that only wakes the UI task. The UI task runs its periodic
-// work and the calls of `runOnUi` after each event, so the event needs no data. A full
-// queue drops the event without a log line: the next tick comes at once, and a queued
-// call runs at the next event.
-static void postWakeEvent(EventType type) {
-    Event ev{};
-    ev.type = type;
-    (void)xQueueSend(g_event_queue, &ev, 0);
 }
 
 // The timer task calls this function
 static void uiTickCallback(void* arg) {
     (void)arg;
     postWakeEvent(EventType::UI_TICK);
-}
-
-// Like `postEvent`, but the function waits for a free place. The UI task must receive the
-// result. Call it from the storage task only: the UI task never waits for the storage task.
-static void postResultEvent(EventType type, int int_param = 0, uint32_t param2 = 0,
-                            uint64_t u64_param = 0) {
-    Event ev{};
-    ev.type = type;
-    ev.int_param = int_param;
-    ev.param2 = param2;
-    ev.u64_param = u64_param;
-    if (xQueueSend(g_event_queue, &ev, portMAX_DELAY) != pdTRUE) {
-        ESP_LOGE(TAG, "The result of event %d is not delivered.", static_cast<int>(type));
-    }
-}
-
-// An event with a `std::string` for the UI task. The UI task deletes the string. The
-// function returns false when the queue is full and it drops the event.
-static bool postStringEvent(EventType type, const std::string& value) {
-    std::string* param = new (std::nothrow) std::string(value);
-    if (!param) {
-        ESP_LOGW(TAG, "No memory for event %d.", static_cast<int>(type));
-        return false;
-    }
-    Event ev{};
-    ev.type = type;
-    ev.data = param;
-    if (xQueueSend(g_event_queue, &ev, 0) != pdTRUE) {
-        delete param;
-        ESP_LOGW(TAG, "The UI event queue is full. Event %d is dropped.", static_cast<int>(type));
-        return false;
-    }
-    return true;
-}
-
-// Take the `std::string` of an event and delete it.
-static bool takeStringParam(const Event& event, std::string& out) {
-    std::string* param = static_cast<std::string*>(event.data);
-    if (!param) {
-        return false;
-    }
-    out = std::move(*param);
-    delete param;
-    return true;
-}
-
-static bool makeRequest(StorageRequestType type, StorageRequest*& out) {
-    out = new (std::nothrow) StorageRequest{};
-    if (!out) {
-        return false;
-    }
-    out->type = type;
-    return true;
-}
-
-// The function returns false and deletes the request when the queue is full.
-static bool queueStorageRequest(StorageRequest* req) {
-    if (xQueueSend(g_storage_queue, &req, 0) != pdTRUE) {
-        delete req;
-        ESP_LOGW(TAG, "The storage queue is full. One request is not executed.");
-        return false;
-    }
-    return true;
-}
-
-// Queue a request that has no data. The function returns false when the request cannot start.
-static bool queueSimpleRequest(StorageRequestType type) {
-    StorageRequest* req = nullptr;
-    if (!makeRequest(type, req)) {
-        return false;
-    }
-    return queueStorageRequest(req);
 }
 
 // ---- The save logic. The functions run on the UI task. --------------------------------------
@@ -471,8 +329,8 @@ static void requestAction(SaveCommand action, const std::string& param) {
 }
 
 static void handleStorageSaveResult(const Event& event) {
-    const bool success = (event.int_param & 1) != 0;
-    const bool user_requested = (event.int_param & 2) != 0;
+    const bool success = saveDoneSucceeded(event.int_param);
+    const bool user_requested = saveDoneUserRequested(event.int_param);
 
     const SaveResult result =
         g_saves.saveResult(event.param2, success, user_requested, event.u64_param,
@@ -548,9 +406,9 @@ static void exitUsbStorage() {
     }
 }
 
-static void showEnvImportToast(uint32_t outcome) {
+static void showEnvImportToast(EnvImportOutcome outcome) {
     const char* key = "usb_storage.env_none";
-    switch (static_cast<EnvImportOutcome>(outcome)) {
+    switch (outcome) {
         case EnvImportOutcome::Imported: key = "usb_storage.env_imported"; break;
         case EnvImportOutcome::ImportedPartly: key = "usb_storage.env_partly"; break;
         case EnvImportOutcome::NoKeyValid: key = "usb_storage.env_invalid"; break;
@@ -729,17 +587,19 @@ static void handleEvent(const Event& event) {
             }
             break;
         case EventType::STORAGE_RECOVERY_RESTORED:
-            if (g_ui->handleRecoveryRestored(event.int_param == 1)) {
+            if (g_ui->handleRecoveryRestored(succeeded(event.int_param))) {
                 resetSaveState();
             }
             break;
         case EventType::STORAGE_RECOVERY_DISCARDED:
-            g_ui->handleRecoveryDiscarded(event.int_param == 1);
+            g_ui->handleRecoveryDiscarded(succeeded(event.int_param));
             break;
-        case EventType::STORAGE_MOUNT_RESULT:
-            g_ui->handleStorageMountResult(event.int_param == 1);
-            if (event.int_param == 1) handleCardMountedAgain();
+        case EventType::STORAGE_MOUNT_RESULT: {
+            const bool mounted = succeeded(event.int_param);
+            g_ui->handleStorageMountResult(mounted);
+            if (mounted) handleCardMountedAgain();
             break;
+        }
         case EventType::STORAGE_FORMAT_STATUS: {
             std::unique_ptr<StorageFormatStatus> status(
                 static_cast<StorageFormatStatus*>(event.data));
@@ -747,8 +607,8 @@ static void handleEvent(const Event& event) {
                 // The storage task could not make the text of the status. The outcome is in
                 // `int_param`: the screen leaves the busy state, and the user hears the
                 // result without the detail.
-                const bool done = (event.int_param & 1) != 0;
-                const bool success = (event.int_param & 2) != 0;
+                const bool done = formatStatusDone(event.int_param);
+                const bool success = formatStatusSucceeded(event.int_param);
                 if (done && success) {
                     resetSaveState();
                 }
@@ -771,10 +631,10 @@ static void handleEvent(const Event& event) {
             break;
         }
         case EventType::EXPORT_DONE:
-            g_ui->handleExportResult(event.int_param == 1);
+            g_ui->handleExportResult(succeeded(event.int_param));
             break;
         case EventType::LOGS_EXPORT_DONE:
-            toastKey(event.int_param == 1 ? "diagnostics.export_done" : "diagnostics.export_failed");
+            toastKey(succeeded(event.int_param) ? "diagnostics.export_done" : "diagnostics.export_failed");
             break;
         case EventType::USB_STORAGE_REQUEST:
             if (event.int_param == 1) {
@@ -800,7 +660,7 @@ static void handleEvent(const Event& event) {
             break;
         }
         case EventType::USB_STORAGE_ENTERED:
-            if (event.int_param == 1) {
+            if (succeeded(event.int_param)) {
                 g_state.usb_storage_connected = false;
                 g_state.usb_storage_exiting = false;
                 g_ui->showUsbStorage();
@@ -818,14 +678,14 @@ static void handleEvent(const Event& event) {
             g_state.usb_storage_connected = false;
             g_ui->setUsbStorageExiting(false);
 
-            if (event.int_param != 1) {
+            if (!succeeded(event.int_param)) {
                 // The card is missing or not readable
                 g_ui->showStoragePrompt();
                 break;
             }
 
-            const uint32_t env_outcome = event.param2;
-            if (env_outcome == static_cast<uint32_t>(EnvImportOutcome::NotFound)) {
+            const auto env_outcome = static_cast<EnvImportOutcome>(event.param2);
+            if (env_outcome == EnvImportOutcome::NotFound) {
                 handleCardMountedAgain();
                 showEnvImportToast(env_outcome);
             } else {
@@ -841,21 +701,26 @@ static void handleEvent(const Event& event) {
 
             // The file shows the keys in plain text. When each key of the file is on the
             // device, the user can delete the file with one command.
-            if (env_outcome == static_cast<uint32_t>(EnvImportOutcome::Imported)) {
+            if (env_outcome == EnvImportOutcome::Imported) {
                 g_ui->askDeleteEnvFile();
             }
             break;
         }
         case EventType::ENV_FILE_DELETED:
             // The storage task removed the ".env" file, or it could not
-            toastKey(event.int_param == 1 ? "usb_storage.env_deleted"
-                                          : "usb_storage.env_delete_failed");
+            toastKey(succeeded(event.int_param) ? "usb_storage.env_deleted"
+                                                : "usb_storage.env_delete_failed");
             break;
         case EventType::CARD_CHECK_RESULT:
-            if (event.int_param == 1) {
-                handleCardMountedAgain();
-            } else if (event.int_param == 2) {
-                toastKey("storage.sd_missing_title");
+            switch (cardCheckResult(event.int_param)) {
+                case CardCheck::MountedAgain:
+                    handleCardMountedAgain();
+                    break;
+                case CardCheck::NoCard:
+                    toastKey("storage.sd_missing_title");
+                    break;
+                case CardCheck::Ok:
+                    break;
             }
             break;
         case EventType::BATTERY_LOW:
@@ -871,11 +736,7 @@ static void handleEvent(const Event& event) {
 // ---- The UI task ---------------------------------------------------------------------------
 
 static TickType_t autosaveDelayFromMinutes(int minutes) {
-    if (minutes <= 0) {
-        minutes = 1;
-    }
-    const uint32_t ms = static_cast<uint32_t>(minutes) * 60U * 1000U;
-    return pdMS_TO_TICKS(ms);
+    return pdMS_TO_TICKS(autosaveDelayMs(minutes));
 }
 
 // True when `later` is at or after `time`. The function is correct when the tick count
@@ -1002,375 +863,6 @@ static void ui_task(void* arg) {
     vTaskDelete(nullptr);
 }
 
-// ---- The storage task ----------------------------------------------------------------------
-
-static std::string getUtcTimestamp() {
-    time_t now = time(nullptr);
-    struct tm tm_info;
-    gmtime_r(&now, &tm_info);
-    char buf[32];
-    strftime(buf, sizeof(buf), "%Y-%m-%dT%H:%M:%SZ", &tm_info);
-    return std::string(buf);
-}
-
-static void handleSaveRequest(const StorageRequest& req) {
-    StorageManager& storage = StorageManager::getInstance();
-
-    bool success = false;
-    bool recovery_pending = false;
-    auto& library = ProjectLibrary::getInstance();
-    // A card can change between enqueue and dispatch. Never recreate a missing
-    // folder or write a stale request through an ambiguous library mapping.
-    if (storage.isMounted() && !storage.isSuspended() &&
-        library.canAccessProject(req.snapshot.project_id)) {
-        AutosaveManager& autosave = AutosaveManager::getInstance();
-        DocSnapshot snap{
-            .project_id = req.snapshot.project_id,
-            .table = req.snapshot.table,
-            .word_count = req.snapshot.word_count,
-            .timestamp = static_cast<uint64_t>(time(nullptr)),
-            .revision = req.snapshot.revision
-        };
-        ESP_LOGI(TAG, "Saving project %s (%zu words)", snap.project_id.c_str(), snap.word_count);
-
-        const esp_err_t ret =
-            req.user_requested ? autosave.saveNow(snap) : autosave.save(snap);
-        if (ret == ESP_ERR_INVALID_STATE && checkRecoveryNeeded(snap.project_id)) {
-            // A complete text of a save that did not end is on the card. The UI task brings
-            // the recovery screen; the next save starts after the decision.
-            recovery_pending = true;
-        } else if (ret == ESP_OK) {
-            ProjectLibrary::getInstance().updateProjectSavedState(
-                snap.project_id, snap.word_count, getUtcTimestamp());
-
-            EditorState state;
-            state.cursor_pos = req.snapshot.cursor_pos;
-            state.scroll_offset = 0;
-            state.last_edit_time = snap.timestamp;
-            SessionState::getInstance().saveEditorState(snap.project_id, state);
-            success = true;
-
-            // The text is on the card. The cloud backup gets the same text. The upload runs
-            // on the task of the backup, thus it does not delay this save.
-            if (GitHubBackup::getInstance().isEnabled()) {
-                auto* text = new (std::nothrow) std::string(scribe::snapshotText(snap.table));
-                const esp_err_t queued = GitHubBackup::getInstance().queueBackup(
-                    snap.project_id, std::shared_ptr<const std::string>(text));
-                if (queued != ESP_OK) {
-                    ESP_LOGW(TAG, "The cloud backup got no text of %s: %s",
-                             snap.project_id.c_str(), esp_err_to_name(queued));
-                }
-            }
-        } else {
-            ESP_LOGE(TAG, "The save of %s failed: %s", snap.project_id.c_str(),
-                     esp_err_to_name(ret));
-        }
-        storage.refreshFreeSpace();
-    } else {
-        ESP_LOGW(TAG, "The save of %s did not start. The project or card is unavailable.",
-                 req.snapshot.project_id.c_str());
-    }
-
-    // The save must report a failure. The UI task then knows that the text is not on the card.
-    postResultEvent(EventType::STORAGE_SAVE_DONE, (success ? 1 : 0) | (req.user_requested ? 2 : 0),
-                    req.generation, req.snapshot.revision);
-    if (recovery_pending) {
-        postResultEvent(EventType::STORAGE_RECOVERY_PENDING, 0, req.generation);
-    }
-}
-
-static void sendFormatStatus(bool done, bool success, const std::string& status,
-                             const std::string& detail) {
-    // The outcome is in `int_param` in both cases. A payload that the device cannot make
-    // must not drop the end of the format: the screen would stay busy.
-    const int outcome = (done ? 1 : 0) | (success ? 2 : 0);
-    StorageFormatStatus* payload = new (std::nothrow) StorageFormatStatus{
-        .done = done,
-        .success = success,
-        .status = status,
-        .detail = detail
-    };
-    if (!payload) {
-        ESP_LOGE(TAG, "No memory for the text of the format status. The outcome goes without text.");
-        postResultEvent(EventType::STORAGE_FORMAT_STATUS, outcome);
-        return;
-    }
-    Event ev{};
-    ev.type = EventType::STORAGE_FORMAT_STATUS;
-    ev.int_param = outcome;
-    ev.data = payload;
-    if (xQueueSend(g_event_queue, &ev, portMAX_DELAY) != pdTRUE) {
-        delete payload;
-    }
-}
-
-static void handleFormatRequest() {
-    StorageManager& storage = StorageManager::getInstance();
-    Strings& strings = Strings::getInstance();
-
-    // A save during the format writes to the old file system
-    storage.setSuspended(true);
-    sendFormatStatus(false, false, strings.get("storage.formatting"),
-                     strings.get("storage.formatting_detail"));
-
-    esp_err_t ret = storage.formatCard();
-    if (ret != ESP_OK) {
-        storage.setSuspended(false);
-        sendFormatStatus(true, false, strings.get("storage.format_failed"),
-                         std::string("Format failed: ") + esp_err_to_name(ret));
-        return;
-    }
-
-    sendFormatStatus(false, false, strings.get("storage.verify"),
-                     strings.get("storage.verify_detail"));
-
-    std::string detail;
-    ret = storage.verifyCard(&detail);
-    if (ret != ESP_OK) {
-        if (detail.empty()) {
-            detail = std::string("Verify failed: ") + esp_err_to_name(ret);
-        }
-        // Do not use a card that failed the write test
-        storage.unmount();
-        storage.setSuspended(false);
-        sendFormatStatus(true, false, strings.get("storage.format_failed"), detail);
-        return;
-    }
-
-    // The card is empty. Read its project list before the UI task learns that the format
-    // ended: the UI task then shows the list of the new card.
-    ProjectLibrary& library = ProjectLibrary::getInstance();
-    library.reset();
-    library.load();
-    storage.refreshFreeSpace();
-    storage.setSuspended(false);
-
-    sendFormatStatus(true, true, strings.get("storage.status_ready"),
-                     strings.get("storage.format_ready_detail"));
-}
-
-// Mount the card, then read the project list. The function returns ESP_OK when the firmware
-// can use the card.
-static esp_err_t mountAndLoadLibrary() {
-    StorageManager& storage = StorageManager::getInstance();
-    esp_err_t ret = storage.mountCard();
-    if (ret == ESP_OK) {
-        // The files on the card can be different from the files in the memory
-        ret = ProjectLibrary::getInstance().load();
-        storage.refreshFreeSpace();
-    } else {
-        ESP_LOGW(TAG, "The mount failed: %s", esp_err_to_name(ret));
-    }
-    return ret;
-}
-
-static void mountAndReport() {
-    postResultEvent(EventType::STORAGE_MOUNT_RESULT,
-                    mountAndLoadLibrary() == ESP_OK ? 1 : 0);
-}
-
-// The device slept. Check that the card answers, and start it again when it does not.
-static void handleVerifyCardRequest() {
-    StorageManager& storage = StorageManager::getInstance();
-    int result = 0;
-
-    if (storage.isMounted()) {
-        if (storage.verifyCard(nullptr) == ESP_OK) {
-            postResultEvent(EventType::CARD_CHECK_RESULT, result);
-            return;
-        }
-        ESP_LOGW(TAG, "The SD card does not answer after the sleep. Start it again.");
-        storage.unmount();
-        storage.invalidateCard();
-    }
-
-    result = mountAndLoadLibrary() == ESP_OK ? 1 : 2;
-    postResultEvent(EventType::CARD_CHECK_RESULT, result);
-}
-
-static uint32_t envImportOutcome(const EnvImportResult& result) {
-    if (result.ai_key_set || result.github_token_set) {
-        // `error` is not empty when a key of the file is not in the storage. The user must
-        // correct the file, thus the file must stay.
-        const bool complete = result.error.empty();
-        return complete ? static_cast<uint32_t>(EnvImportOutcome::Imported)
-                        : static_cast<uint32_t>(EnvImportOutcome::ImportedPartly);
-    }
-    if (!result.found && result.error.empty()) {
-        return static_cast<uint32_t>(EnvImportOutcome::NotFound);
-    }
-    if (!result.error.empty()) {
-        return static_cast<uint32_t>(EnvImportOutcome::Error);
-    }
-    if (result.keys_found > 0) {
-        return static_cast<uint32_t>(EnvImportOutcome::NoKeyValid);
-    }
-    return static_cast<uint32_t>(EnvImportOutcome::Empty);
-}
-
-static void storage_task(void* arg) {
-    (void)arg;
-    ESP_LOGI(TAG, "Storage task started");
-
-    StorageManager& storage = StorageManager::getInstance();
-    ProjectLibrary& library = ProjectLibrary::getInstance();
-    UsbMscDevice& usb_msc = UsbMscDevice::getInstance();
-
-    while (true) {
-        StorageRequest* req = nullptr;
-        if (xQueueReceive(g_storage_queue, &req, portMAX_DELAY) != pdTRUE || !req) {
-            continue;
-        }
-        std::unique_ptr<StorageRequest> request(req);
-
-        switch (req->type) {
-            case StorageRequestType::Save:
-                handleSaveRequest(*req);
-                break;
-
-            case StorageRequestType::Export: {
-                const esp_err_t ret =
-                    storage.isMounted() && !storage.isSuspended() && library.canAccessProject(req->project_id)
-                        ? exportToSD(getProjectDir(req->project_id), req->text, req->extension)
-                        : ESP_ERR_INVALID_STATE;
-                if (ret != ESP_OK) {
-                    ESP_LOGW(TAG, "The export failed: %s", esp_err_to_name(ret));
-                }
-                postResultEvent(EventType::EXPORT_DONE, ret == ESP_OK ? 1 : 0);
-                break;
-            }
-
-            case StorageRequestType::ExportLogs: {
-                const esp_err_t ret = writeDiagnosticsReport(req->text);
-                if (ret != ESP_OK) {
-                    ESP_LOGW(TAG, "The export of the logs failed: %s", esp_err_to_name(ret));
-                }
-                postResultEvent(EventType::LOGS_EXPORT_DONE, ret == ESP_OK ? 1 : 0);
-                break;
-            }
-
-            case StorageRequestType::FlushLibrary:
-                if (storage.isMounted()) {
-                    library.flush();
-                }
-                break;
-
-            case StorageRequestType::Mount:
-                // The card was not in the device at the boot, or the user changed it. This
-                // task does one request at a time, thus no other request uses the card now.
-                mountAndReport();
-                break;
-
-            case StorageRequestType::Format:
-                handleFormatRequest();
-                break;
-
-            case StorageRequestType::VerifyCard:
-                handleVerifyCardRequest();
-                break;
-
-            case StorageRequestType::UsbEnter: {
-                esp_err_t ret = ESP_OK;
-                if (storage.isMounted()) {
-                    // The computer reads the files. They must have the latest data.
-                    library.flush();
-                    ret = storage.unmount();
-                }
-                if (ret == ESP_OK && storage.hasCard()) {
-                    ret = usb_msc.start(storage.getCard());
-                } else if (ret == ESP_OK) {
-                    ret = ESP_ERR_INVALID_STATE;
-                }
-                if (ret != ESP_OK) {
-                    // The firmware uses the card again
-                    storage.setSuspended(false);
-                    storage.mountCard();
-                }
-                postResultEvent(EventType::USB_STORAGE_ENTERED, ret == ESP_OK ? 1 : 0);
-                break;
-            }
-
-            case StorageRequestType::UsbExit: {
-                usb_msc.stop();
-                storage.setSuspended(false);
-
-                uint32_t env_outcome = static_cast<uint32_t>(EnvImportOutcome::NotFound);
-                const bool mounted = mountAndLoadLibrary() == ESP_OK;
-                if (mounted) {
-                    const std::string env_path = std::string(SCRIBE_BASE_PATH) + "/.env";
-                    env_outcome = envImportOutcome(importEnvFile(env_path.c_str()));
-                }
-                postResultEvent(EventType::USB_STORAGE_EXITED, mounted ? 1 : 0, env_outcome);
-                break;
-            }
-
-            case StorageRequestType::DeleteEnvFile: {
-                // The keys of the ".env" file are in the secure storage, and the file shows
-                // them in plain text. The user agreed that the file goes away.
-                esp_err_t ret = ESP_ERR_INVALID_STATE;
-                if (storage.isMounted() && !storage.isSuspended()) {
-                    const std::string env_path = std::string(SCRIBE_BASE_PATH) + "/.env";
-                    // A file that is not there is also gone
-                    ret = (unlink(env_path.c_str()) == 0 || errno == ENOENT) ? ESP_OK : ESP_FAIL;
-                }
-                if (ret != ESP_OK) {
-                    ESP_LOGW(TAG, "The .env file is not deleted: %s", esp_err_to_name(ret));
-                }
-                postResultEvent(EventType::ENV_FILE_DELETED, ret == ESP_OK ? 1 : 0);
-                break;
-            }
-
-            case StorageRequestType::RestoreRecovered: {
-                // The manuscript on the card goes to the snapshots folder, then the recovered
-                // text takes its place. The moves run on this task, one at a time.
-                esp_err_t ret = ESP_ERR_INVALID_STATE;
-                if (storage.isMounted() && !storage.isSuspended() && library.canAccessProject(req->project_id)) {
-                    if (req->recovery_preview) {
-                        ret = restoreVerified(req->project_id, *req->recovery_preview);
-                    }
-                }
-                if (ret != ESP_OK) {
-                    ESP_LOGW(TAG, "The restore of the recovered text of %s did not end: %s",
-                             req->project_id.c_str(), esp_err_to_name(ret));
-                }
-                postResultEvent(EventType::STORAGE_RECOVERY_RESTORED, ret == ESP_OK ? 1 : 0);
-                break;
-            }
-
-            case StorageRequestType::DiscardRecovered: {
-                esp_err_t ret = ESP_ERR_INVALID_STATE;
-                if (storage.isMounted() && !storage.isSuspended() && library.canAccessProject(req->project_id)) {
-                    ret = discardRecoveredContent(req->project_id);
-                }
-                if (ret != ESP_OK) {
-                    ESP_LOGW(TAG, "The recovered text of %s did not go to the snapshots folder: %s",
-                             req->project_id.c_str(), esp_err_to_name(ret));
-                }
-                postResultEvent(EventType::STORAGE_RECOVERY_DISCARDED, ret == ESP_OK ? 1 : 0);
-                break;
-            }
-
-            case StorageRequestType::PowerOff: {
-                if (storage.isMounted()) {
-                    if (library.canAccessProject(req->project_id)) {
-                        EditorState state;
-                        state.cursor_pos = req->cursor_pos;
-                        state.scroll_offset = 0;
-                        state.last_edit_time = static_cast<uint64_t>(time(nullptr));
-                        SessionState::getInstance().saveEditorState(req->project_id, state);
-                    }
-                    library.flush();
-                    storage.setSuspended(true);
-                    // The release of the file system writes the changed data to the card
-                    storage.unmount();
-                }
-                postResultEvent(EventType::POWER_OFF_EXECUTE);
-                break;
-            }
-        }
-    }
-}
-
 // ---- Entry point ---------------------------------------------------------------------------
 
 extern "C" void app_main(void)
@@ -1406,8 +898,7 @@ extern "C" void app_main(void)
 
     // Initialize the queues
     g_event_queue = xQueueCreate(32, sizeof(Event));
-    g_storage_queue = xQueueCreate(8, sizeof(StorageRequest*));
-    if (!g_event_queue || !g_storage_queue) {
+    if (!g_event_queue || !initStorageQueue()) {
         ESP_LOGE(TAG, "Failed to create the queues");
         return;
     }
@@ -1430,10 +921,8 @@ extern "C" void app_main(void)
         ESP_LOGW(TAG, "The project list is not available: %s", esp_err_to_name(ret));
     }
 
-    // Initialize battery monitor. The HUD shows the first value.
-    Battery::getInstance().init();
-
-    // Initialize power manager
+    // Initialize power manager. It also starts the battery monitor: the HUD shows the first
+    // value.
     PowerManager& power = PowerManager::getInstance();
     power.init();
 
@@ -1639,6 +1128,12 @@ extern "C" void app_main(void)
     g_keybindings.setMoveWordRightCallback([]() {
         if (g_editor) g_editor->moveCursorWord(1);
     });
+    g_keybindings.setSelectWordLeftCallback([]() {
+        if (g_editor) g_editor->moveCursorWordSelect(-1);
+    });
+    g_keybindings.setSelectWordRightCallback([]() {
+        if (g_editor) g_editor->moveCursorWordSelect(1);
+    });
     g_keybindings.setMoveDocStartCallback([]() {
         if (g_editor) g_editor->moveCursorDocumentStart();
     });
@@ -1651,6 +1146,12 @@ extern "C" void app_main(void)
     });
     g_keybindings.setMovePageDownCallback([]() {
         if (g_editor) g_editor->moveCursorPage(1);
+    });
+    g_keybindings.setSelectPageUpCallback([]() {
+        if (g_editor) g_editor->moveCursorPageSelect(-1);
+    });
+    g_keybindings.setSelectPageDownCallback([]() {
+        if (g_editor) g_editor->moveCursorPageSelect(1);
     });
     g_keybindings.setUndoCallback([]() {
         if (g_editor) g_editor->undo();

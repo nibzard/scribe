@@ -23,8 +23,6 @@ public:
 
     // True while the audio path is open.
     bool isAvailable() const { return initialized_.load(); }
-    bool hasSpeaker() const { return speaker_ready_.load(); }
-    bool hasMicrophones() const { return mic_ready_.load(); }
 
     esp_err_t setSpeakerVolume(uint8_t volume);
     uint8_t getSpeakerVolume() const { return speaker_volume_; }
@@ -46,7 +44,6 @@ private:
 
     std::atomic<bool> initialized_{false};
     std::atomic<bool> speaker_ready_{false};
-    std::atomic<bool> mic_ready_{false};
     std::atomic<bool> playing_{false};
     uint8_t speaker_volume_ = 60;
 

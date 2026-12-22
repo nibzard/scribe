@@ -282,15 +282,6 @@ void TextView::scrollToCursor() {
     scroll_y_ = target;
 }
 
-void TextView::scrollToLine(size_t line) {
-    if (line >= layout_.rowCount()) {
-        line = layout_.rowCount() > 0 ? layout_.rowCount() - 1 : 0;
-    }
-    const int target = static_cast<int>(line) * std::max(1, line_height_);
-    scroll_y_ = std::min(target, maxScroll());
-    invalidate();
-}
-
 void TextView::setTypewriterMode(bool enabled) {
     if (typewriter_mode_ == enabled) {
         return;
@@ -324,12 +315,6 @@ void TextView::setFont(const lv_font_t* font) {
     invalidate();
 }
 
-void TextView::setLineHeight(int height) {
-    line_height_ = height > 0 ? height : 1;
-    updateLayout();
-    invalidate();
-}
-
 void TextView::setViewportSize(int width, int height) {
     const int new_width = width > 0 ? width : 1;
     const int new_height = height > 0 ? height : 1;
@@ -358,13 +343,6 @@ void TextView::applyTheme() {
     lv_obj_set_style_bg_color(obj_, colors.bg, 0);
     lv_obj_set_style_bg_opa(obj_, LV_OPA_COVER, 0);
     invalidate();
-}
-
-size_t TextView::lineToPos(size_t line) const {
-    if (line < layout_.rowCount()) {
-        return layout_.rows()[line].start;
-    }
-    return text_.length();
 }
 
 size_t TextView::moveByRows(const std::string& text, size_t pos, int rows, int32_t* goal_x) {

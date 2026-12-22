@@ -1,5 +1,5 @@
 // WiFi manager. Three kinds of tasks call this class:
-// - the UI task calls `setEnabled()`, `startScan()`, `connect()` and `disconnect()`,
+// - the UI task calls `setEnabled()`, `startScan()` and `connect()`,
 // - the event task of the system calls `handleWiFiEvent()` and `handleIPEvent()`. They only
 //   change the state and send a message to the worker task,
 // - the worker task of this class runs the logic, the connection attempts, and the callbacks.
@@ -100,14 +100,12 @@ public:
     //  - ESP_ERR_INVALID_ARG: the name or the password has an invalid length
     esp_err_t connect(const std::string& ssid, const std::string& password);
 
-    // Disconnect. The device does not connect again until the user selects a network, or
-    // the driver starts again.
-    esp_err_t disconnect();
-
     // Register status change callback
     void setStatusCallback(WiFiStatusCallback callback);
 
-    // Get WiFi MAC address
+    // The address of the device on a Wi-Fi network (the MAC address). The worker task reads
+    // it from the chip when the driver starts, thus the call does not wait for the chip. The
+    // result is empty while the Wi-Fi is off.
     std::string getMacAddress() const;
 
     // Get IP address (empty if not connected)
@@ -156,7 +154,7 @@ private:
     // The chip has power and the driver is ready
     std::atomic<bool> stack_inited_{false};
 
-    // Guards the eight members that follow
+    // Guards the members that follow
     mutable std::mutex mutex_;
     bool scanning_ = false;
     int64_t scan_started_ms_ = 0;
@@ -166,6 +164,8 @@ private:
     // The network of the current connection or attempt
     std::string target_ssid_;
     WiFiScanCallback scan_callback_;
+    // The MAC address of the device, from the start of the driver. Empty while the Wi-Fi is off.
+    std::string mac_address_;
     WiFiStatusCallback status_callback_;
 
     // The worker task. The members that follow belong to the worker task only, thus they
@@ -198,6 +198,10 @@ private:
 
     // Stop the driver and power the chip off. The worker task calls the function.
     esp_err_t stopWiFi();
+
+    // Reads the MAC address through the driver. The call waits for the chip: only the worker
+    // task makes it, after the start of the driver.
+    std::string readMacAddress() const;
 
     // A connection attempt started less than `kAttemptWindowMs` ago and did not report, or
     // a connection exists

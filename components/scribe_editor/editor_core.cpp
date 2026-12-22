@@ -199,6 +199,19 @@ void EditorCore::moveCursorWord(int direction) {
     moveCursor(wordBoundary(cursor_.pos, direction));
 }
 
+void EditorCore::moveCursorWordSelect(int direction) {
+    // The same boundary as `moveCursorWord`. The start of the selection stays where it was.
+    const size_t origin = cursor_.pos;
+    const size_t pos = wordBoundary(origin, direction);
+    if (!hasSelection()) {
+        selection_.start = origin;
+    }
+    selection_.end = pos;
+    cursor_.pos = pos;
+    goal_x_ = -1;
+    updateCursorLineCol();
+}
+
 void EditorCore::moveCursorLineEnd() {
     const size_t pos = text_cache_.find('\n', cursor_.pos);
     moveCursor(pos == std::string::npos ? text_cache_.length() : pos);
@@ -461,18 +474,6 @@ std::vector<EditorCore::Match> EditorCore::find(const std::string& query) const 
         pos += query.length();
     }
     return matches;
-}
-
-size_t EditorCore::findNext(const std::string& query, size_t from) const {
-    if (query.empty()) return from;
-    const size_t pos = text_cache_.find(query, from);
-    return (pos != std::string::npos) ? pos : from;
-}
-
-size_t EditorCore::findPrev(const std::string& query, size_t from) const {
-    if (query.empty()) return from;
-    const size_t pos = text_cache_.rfind(query, from);
-    return (pos != std::string::npos) ? pos : from;
 }
 
 // ============================================================================

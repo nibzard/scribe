@@ -78,9 +78,6 @@ public:
     // Add or update a project in the library. The function writes the library file.
     esp_err_t updateProject(const ProjectInfo& project);
 
-    // Set the project that was open last. The function does not write to the card.
-    void setLastOpenedProject(const std::string& id);
-
     // Set the open time of a project. The project is then the first in the list. The function
     // does not write to the card.
     esp_err_t touchProjectOpened(const std::string& id, const std::string& opened_utc);

@@ -33,7 +33,7 @@ void ScreenAdvanced::createWidgets() {
     lv_obj_set_style_text_font(title_label_, Theme::getUIFont(Theme::UiFontRole::Title), 0);
 
     // Settings list
-    settings_list_ = lv_list_create(screen_);
+    settings_list_ = Theme::createList(screen_);
     lv_obj_set_size(settings_list_, Theme::fitWidth(350, 40), Theme::fitHeight(350, 180));
     lv_obj_align(settings_list_, LV_ALIGN_TOP_MID, 0, Theme::scalePx(70));
     const Theme::Colors& colors = Theme::getColors();
@@ -104,12 +104,6 @@ void ScreenAdvanced::show() {
         }
         lv_screen_load(screen_);
         updateSelection();
-    }
-}
-
-void ScreenAdvanced::hide() {
-    if (back_cb_) {
-        back_cb_();
     }
 }
 

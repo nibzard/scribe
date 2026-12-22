@@ -32,7 +32,7 @@ void ScreenExport::createWidgets() {
     lv_obj_set_style_text_font(title_label_, Theme::getUIFont(Theme::UiFontRole::Title), 0);
 
     // Export options list
-    btn_list_ = lv_list_create(screen_);
+    btn_list_ = Theme::createList(screen_);
     lv_obj_set_size(btn_list_, Theme::fitWidth(300, 40), Theme::fitHeight(250, 200));
     lv_obj_align(btn_list_, LV_ALIGN_TOP_MID, 0, Theme::scalePx(90));
     const Theme::Colors& colors = Theme::getColors();
@@ -200,12 +200,6 @@ void ScreenExport::show() {
         lv_screen_load(screen_);
         selected_index_ = 0;
         setMode(Mode::List);
-    }
-}
-
-void ScreenExport::hide() {
-    if (close_cb_) {
-        close_cb_();
     }
 }
 

@@ -277,6 +277,370 @@ Lower priority:
 - `CLAUDE.md` gave `idf.py --test-component all` as the command for the tests. `idf.py` of
   ESP-IDF v5.5 has no such option. The file now gives the CMake commands of the CI workflow.
 
+### Added: Forgejo
+- `tools/forgejo.py` opens issues and pull requests, lists them, and comments on Forgejo. The
+  skills, the prompts, and the process documents name Forgejo. `DOCS.MD` section 3.10 has the
+  rules of the host, the commands of the tool, and the loop of the issues.
+
+### Added: the keyboard layout and the tests of the screens
+- The keyboard layout is easy to reach. The menu has "Keyboard layout" after "Settings"; it
+  opens Settings with the list of the layouts open. The list has US (English), UK (English),
+  German (QWERTZ), French (AZERTY), and Croatian (QWERTZ). US is the default, and a test
+  pins it.
+- Settings → Keyboard layout: the row shows the name of the layout. Left and Right step
+  through the layouts. Enter opens the list, which has up to nine rows: each layout is in
+  view at each selection. On the touch screen, the list accepts the option that is in the
+  middle when the finger goes up.
+- The first-run screen has the row of the keyboard layout. Left and Right change the layout,
+  and an arrow on each side of the name is a button for the touch screen. A long press on an
+  arrow stays on the screen. The row fits at each scale of the interface.
+- The diagnostics report has the line `Keyboard layout: <code> (<number>)`.
+- `test_ui_screens` runs the tests of the screens on LVGL without a display
+  (`make -C test ui`). A pointer stands in for the touch screen. The tests cover the keyboard
+  layout, the Settings screen, the menu, the first-run screen, the strings, and the memory
+  that the screens need from the pool of LVGL. `test/CMakeLists.txt` makes the test when
+  LVGL is in the tree; the CI uses a checkout of the tag `v9.4.0`.
+
+### Removed: the reliability plan (docs/plans/remediation.md, step 10, part 1)
+- Step 10 removes the code that no path of the firmware reaches. The linker map is the source
+  of the inventory. `DOCS.MD` section 3.11 has each candidate with its decision: removed, in
+  use by a planned step, or kept with a reason.
+- The firmware no longer has `usbHidSendReport()`, `hide()` on 15 screens, the code of the
+  ST7789 panel and the DSI code without the Board Support Package, the shake detector of the
+  IMU, and the functions without a caller in the editor screen, the text view, the Settings
+  screen, the power manager, the battery monitor, the Wi-Fi manager and its policy, the
+  project library, the session state, the UTF-8 helpers, and the display fallback.
+- `EditorCore::findNext()` and `findPrev()` are gone. The find bar uses `find()`, which gives
+  each match.
+
+### Changed: the reliability plan (docs/plans/remediation.md, step 10, part 1)
+- `Battery::init()` runs one time at boot, in `PowerManager::init()`. Before, `app_main` ran
+  it a second time.
+- The Back key of the Settings screen calls `hide()`. The function `goBack()`, with its TODO
+  for a return to the main settings, is gone.
+- The simulator stops with an error when its panel and the display fallback both fail. Before,
+  the UI tasks started without a display.
+- `SPECS.md` describes the displays again. The device has the panel ST7123 through the Board
+  Support Package of the Tab5, and the simulator has the panel ILI9341 over SPI.
+
+### Added: the inventory of the unused code
+- `tools/unused_code.py` lists the functions that the linker drops, per component, from
+  `build/scribe.map` and from `build-wokwi/scribe.map`. The tests of the tool are in
+  `tools/test_unused_code.py`. The CI runs them.
+- Two tests of the screens cover the Back item of the Advanced settings, with the keys and
+  with the touch screen.
+
+### Removed: the embedded TrueType fonts (docs/plans/remediation.md, step 10, part 2)
+- The binary no longer has the three TrueType files of `assets/fonts/` (Montserrat, DejaVu
+  Sans, Ubuntu: 1,284,718 bytes). No code read them: TinyTTF was off since a store access
+  fault in its font cache on the ESP32-P4. Each binary is 1,284,480 bytes smaller.
+- `fonts.cpp` no longer has the TinyTTF path: `kEnableTinyTtf`, the font caches,
+  `createTinyTtfFont()`, and `refreshUiFonts()`.
+- The host tests of the screens no longer embed the TrueType files.
+
+### Added: the tests of the diagnostics report
+- `main/diagnostics_text.*` makes the text of the diagnostics report from facts
+  (`DiagnosticsFacts`). `main/diagnostics_report.cpp` reads the facts on the device. The text
+  of the report is the same as before.
+- `test_diagnostics_report` compares the text with the text that the report had before the
+  change. `make -C test run` has 20 test programs with 453 tests.
+
+### Changed: the embedded TrueType fonts (docs/plans/remediation.md, step 10, part 2)
+- `sdkconfig.defaults` sets `CONFIG_LV_USE_TINY_TTF` off. Delete the file `sdkconfig` after
+  the update, as after each change of `sdkconfig.defaults`.
+- The TrueType files stay in `assets/fonts/`: `tools/generate_editor_fonts.js` reads them.
+
+### Changed: one reader for the facts of the diagnostics
+- `readDeviceFacts()` (`components/scribe_services/diagnostics_facts.h`) reads the facts of the
+  device for the Diagnostics screen and for the diagnostics report. Before, each had its own
+  code for the chip, the memory, the card and the battery. The report is the same.
+- `WiFiManager::getMacAddress()` gives the address that the worker task read at the start of the
+  driver. Before, the call waited for the Wi-Fi chip on the task of the caller.
+- The Diagnostics screen is in the tests of the screens: it shows the facts that the reader
+  gives, and its row "Back" closes the screen with a touch, at each scale of the interface.
+
+### Changed: the Diagnostics screen (docs/plans/remediation.md, step 10)
+- The Diagnostics screen works with the keys. Up and Down (and Tab and Shift+Tab) move the
+  selection through the rows. Enter selects the row: a row with a fact exports the diagnostics
+  report, and "Back" closes the screen. Before, only a touch could reach the row "Back".
+- The list is wider and taller. At the default scale of the interface it is now 560 by 600 px,
+  before 380 by 350 px. The rows "Internal RAM" and "PSRAM" did not fit before.
+- A touch on a row with a fact moves the selection there. A touch on "Back" closes the screen.
+- The string `diagnostics.instruction` is now "Up/Down: Move  |  Enter: Select  |  Esc: Close".
+  `SPECS.md` section 3.15 has the keys of the screen.
+- The tests of the screens cover the selection with the keys, the touch, and the width of the
+  text of each row at the scales 50 to 150 of the interface.
+
+### Added: the new facts of the diagnostics (docs/plans/remediation.md, step 10, part 3)
+- The diagnostics report and the Diagnostics screen show facts that the device could give but
+  did not show: the state of the clock, the voltage of the battery, the addresses of the device
+  in the network (in the report), the memory for direct memory access (DMA), the memory of LVGL,
+  and the temperature of the chip. The screen shows the time in UTC.
+- The line of the clock says "synchronized by a time server" or "not synchronized since the
+  boot". A clock that no network set makes the connection to GitHub fail. The flag is true only
+  after a time server set the clock in the session: after a boot, the board clock can have the
+  correct time before that.
+- The line of the voltage of the battery says "measured" or "estimate". The screen shows the
+  voltage only when the monitor of the battery measures it.
+- `readDeviceFacts()` reads all the facts in one call, for the screen and for the report.
+  `isTimeSynced()` reads an atomic flag: the callback of the time server sets it on the task of
+  the network.
+- The row "LVGL" of the Diagnostics screen shows the memory that the screens use in the pool of
+  LVGL (128 KiB). When the first number is small, a new screen cannot be made.
+- `test_diagnostics_report` has 12 tests. One compares the complete text of a report where
+  everything is on. `make -C test run` has 20 test programs with 458 tests.
+
+### Removed: the lines without information (docs/plans/remediation.md, step 10, part 3)
+- The lines "Speaker:" and "Microphones:" of the report are gone. The audio path opens when a
+  sound plays, thus the two lines said nothing. The functions `AudioManager::hasSpeaker()`,
+  `AudioManager::hasMicrophones()` and `soc_temperature::isAvailable()` are gone with them.
+- The string `diagnostics.export` ("Export logs") is gone: no code used it.
+
+### Fixed: the lists and the temporary buffer (docs/plans/remediation.md, step 10, part 4)
+- The lists of the interface need no temporary buffer. The default theme of LVGL gives a list
+  a clip at its rounded corners, and LVGL draws the top and the bottom of the list in a
+  temporary buffer from the pool of LVGL. The buffer has `width * radius * 4` bytes: 12,000 to
+  22,400 bytes for a list of Scribe at the default scale of the interface, and up to 47,200
+  bytes for the widest list, at the scale 125. When the largest free block of the pool is
+  smaller, LVGL gives no error and stops in an endless loop. The device then draws nothing
+  more until a reset.
+- `Theme::createList()` makes each list and removes the clip. No row of a list reaches a
+  corner of its list, thus the clip removed no pixel of a row. Eight screens use the function:
+  Menu, Projects, Export, Settings, Advanced, Diagnostics, Wi-Fi, and Storage. The lists keep
+  their radius and their border. In 22 of the 27 images that the tests write, 20 to 425 pixels
+  differ by one step of the 565 format: at the four corners of the border and in the text of a
+  row that the bottom edge of the list cuts.
+- The tests of the screens keep the property. `tearDown` fails a test when one of its draws
+  asks LVGL for a temporary buffer. One test reads the sources of `scribe_ui`: no line outside
+  the theme makes a list with `lv_list_create()` or sets a style that makes a temporary layer.
+  One test reads the property on the six lists that the tests compile.
+- The test of the pool makes all the screens that the tests compile, in three groups, and
+  fails when a screen passes its limit. On the host the pointers have 64 bits: the screens
+  together use 103,768 bytes there. `test/test_ui_screens.cpp` has 45 tests.
+
+### Added: Shift+Page Up and Shift+Page Down
+- The two keys extend the selection by a page in the editor. The page is the page of Page Up
+  and Page Down: one screen of rows less one. `EditorCore::moveCursorPageSelect()` had no
+  caller before. `SPECS.md` section 4.2 has the keys.
+
+### Changed: the rows of the Diagnostics screen (docs/plans/remediation.md, step 10, part 6)
+- Each row of the Diagnostics screen is a label with three styles that all the rows share
+  (`Theme::createTextRow()`), not a button with an image and a label. The row has the look of a
+  row of a list of LVGL: the padding, the line under the row, the color of a selection, and under
+  a finger the darker colors and the growth to the sides of the list.
+- The rows cost less memory in the pool of LVGL. On the host, 17 rows went from 13,544 bytes to
+  5,312 bytes. The Diagnostics screen went from 16,128 bytes to 7,000 bytes in the test of the
+  pool, and the screens together went from 103,768 bytes to 94,656 bytes.
+- The text after an icon is one pixel more to the right than before at the default scale of the
+  interface. The distance grows with the font at a larger scale.
+- Three tests compare the image of a list with a text row and with a button row, measure the
+  pool, and read the colors after a change of the theme. `test/test_ui_screens.cpp` has 48 tests.
+  `make -C test run` has 20 test programs with 459 tests.
+
+### Changed: the requests of the storage task (docs/plans/remediation.md, step 11, part 1)
+- `main/storage_request.h` has the types of the requests of the storage task and the names of
+  the numbers in the events of the results (`saveDoneSucceeded()`, `succeeded()`,
+  `cardCheckResult()`, `autosaveDelayMs()`). Before, `app_main.cpp` had the types, and the UI
+  task read each number without a name in its source. `EnvImportOutcome` and
+  `envImportOutcomeOf()` are in `components/scribe_services/env_importer.h`. The behavior of
+  the firmware does not change.
+- `test_storage_request` keeps the definitions. `make -C test run` has 21 test programs with
+  473 tests.
+
+### Fixed: the message after USB drive mode without a ".env" file (docs/plans/remediation.md, step 11, part 2)
+- When the card had no `.env` file, the device showed "Couldn't read .env" after each USB drive
+  mode. `importEnvFile()` reports a missing file and a file that it could not read in the same
+  way. `envImportOutcomeOf()` tells them apart by `error`. The toast is "No .env found"
+  (`usb_storage.env_none`), a string that no code showed before.
+- A `.env` file over 64 KiB gave "No supported keys in .env". The outcome is `Error` now, and
+  the toast is "Couldn't read .env".
+- `test_storage_request` has 16 tests. `make -C test run` has 21 test programs with 475
+  tests. Check on the device: leave USB drive mode with no `.env` file on the card.
+
+### Changed: the storage task has its own file (docs/plans/remediation.md, step 11, part 3)
+- `main/storage_task.cpp` has the storage task, its queue, and the handlers of its requests.
+  `main/storage_task.h` has `initStorageQueue()`, `queueStorageRequest()`, and
+  `queueSimpleRequest()`. The code came from `app_main.cpp` without a change: a script
+  compared the body of each function. `app_main.cpp` is 438 lines shorter.
+- `main/app_event.cpp` has the functions that put an event in the queue of the UI task:
+  `postEvent()`, `postWakeEvent()`, `postResultEvent()`, `postStringEvent()`, and
+  `takeStringParam()`. Their declarations are in `main/app_event.h`.
+- The log lines of the storage task have the tag `SCRIBE_STORAGE_TASK`, and the lines about
+  a dropped event have `SCRIBE_EVENTS`. Before, the tag of both was `SCRIBE_MAIN`.
+
+### Changed: the decision after a send to the computer (docs/plans/remediation.md, step 11, part 4)
+- `components/scribe_export/send_outcome.h` has the rules of the Export screen after a send:
+  `decideSendEnd()` says what the screen shows and which message comes with it, and
+  `sendPercent()` gives the percent of the progress. Before, the rules were in the body of
+  `UIApp::handleSendResult()`. The behavior of the firmware does not change.
+- `test_send_text` has 9 tests for the rules. They came from the old code. `test_send_text`
+  has 31 tests, and `make -C test run` has 21 test programs with 484 tests.
+
+### Changed: the number and the time limit of an AI request (docs/plans/remediation.md, step 11, part 5)
+- `components/scribe_services/ai_request.h` has the number of the AI request and the rule of
+  its time limit (`ai_request::State`). Before, both were members of `UIApp`. The number is
+  atomic: the task of the request reads it, and the UI task changes it.
+- The rule of the limit had a defect. The start time 0 meant "no request runs". The time of the
+  device starts at 0, thus a request that started in the first moments after a reset had no
+  limit. The flag `running_` says now whether a request runs.
+- `test_ai_request` has 20 tests: the number, the stale events after a cancel, the limit of two
+  minutes, and what the Magic Bar sees. One test reads the number on a second thread while the
+  first thread changes it.
+- `test_ai_request` failed under load before `b6a7c45`. The test assumed that the new thread
+  ran before the loop of the test. The test waits now for the first read of the thread.
+
+### Fixed: the review of steps 1 to 9 (the commits on `main`, 2026-12-22)
+Eight commits came from a review of the work on `main`: `84df253`, `f3a32c5`, `d6b49b3`,
+`fb10fd8`, `634d8f0`, `08e77de`, `d3e0c1a`, and `efdd434`. The fixes have tests on the host
+where the code can run there. Each change of the USB modes, of the screens, and of the
+Bluetooth keyboard needs a check on the device.
+
+- **The cloud backup** (`84df253`). The buffer of the base64 text was one byte too small.
+  Thus every backup of the files of the repository failed from 766 bytes. `BackupQueue` rejects
+  the ids "." and "..". "Sync now" does not mark the item that uploads. A failed upload for an
+  old target does not give its wait and its conflict to a new target. `status()` says FAILED
+  while a text waits for a new attempt after a failure. A read of the answer of GitHub that is
+  interrupted gives `ESP_FAIL`. `test_backup_queue` has 55 tests.
+- **Send to Computer** (`f3a32c5`). The device types the characters of each keyboard layout:
+  US, UK, German, French, and Croatian. `codePointToHid()` and `findHidKeyForText()`
+  (`components/scribe_input/keymap.h`) look for the key of the layout. `SendToComputer::start()`
+  keeps the layout of the moment of the start. `utf8::charLengthAt()` rejects sequences that
+  are too long, the surrogates of UTF-16, and code points over U+10FFFF. The keyboard host is
+  on again after the return to the host mode. A send that ends well waits 200 ms before it
+  releases the keys. `export_sd.cpp` reads the size of a file and makes a folder through the
+  table of `file_io.h`. `test_send_text` has 33 tests.
+- **The metadata files** (`d6b49b3`). A staged copy of a snapshot that cannot move stays for
+  the next attempt. `readWholeFile()` checks the size that `fstat()` gives. The compare of two
+  files and the check of a preview go through `TransferBudget`, in blocks of 512 bytes. `load()`
+  returns `ESP_FAIL` when the file is missing with a `.old` or a `.tmp` file next to it, and
+  when a damaged file cannot move aside. The recovery copies stay in both cases. The functions
+  that use a project refuse a card that the firmware gave to a computer. The archive puts the
+  folder and the entry back when the write of the list fails. `test_storage_metadata` has 48
+  tests and `test_storage_recovery` has 54 tests.
+- **The editor** (`fb10fd8`). An edit larger than `kMaxUndoableEditBytes` makes no copy for the
+  undo: the history of the undo ends, and the editor reports it. `kMaxUnusedBytes` (1 MiB)
+  bounds the unused bytes of the buffers on a large document. The move assignment of
+  `SnapshotShare` releases the share of the old value. `posToX()` does not count a `\r` that
+  the row does not show.
+- **The services** (`634d8f0`). `ai_context.h` clamps a range that is past the end of the text.
+  `importEnvFile()` reads a line character by character. It rejects a line with a NUL byte,
+  and it reports a file that it cannot inspect or read. `WiFiManager::init()` removes the
+  handler, the stack, and the interface when a step fails. `setEnabled()` keeps the old state
+  when its message cannot go to the queue of the manager.
+- **The keyboard** (`08e77de`). A cancel or a stop of a connection of the Bluetooth keyboard
+  that fails resets the state of the connection. A USB keyboard host that does not start is not
+  enabled. At the unplug of a USB keyboard, the keys that are down are released before the
+  reset.
+- **The screens** (`d3e0c1a`). `ScreenRecovery` adapts to the width and the height of the
+  display. The Bluetooth screen comes only when the device has no keyboard. The warning of the
+  HUD wraps, and its color is the color of a warning. The global keys do nothing on the
+  recovery screen and during a decision. The decision to restore is not available when the
+  editor has text that is not on the card. The exit of USB drive mode lets the device sleep
+  again. A `.env` file that is missing gives `NotFound`, and the screen of Advanced comes back.
+  The build for the simulator checks the value of `CONFIG_SCRIBE_WOKWI_SIM`.
+
+### Added: the selection word by word (issue #29)
+- Ctrl+Shift+Left and Ctrl+Shift+Right select the text word by word. The boundary is the
+  boundary of Ctrl+Left and Ctrl+Right: the spaces after a word are a part of the selection.
+  A held key repeats, and each repeat selects one more word.
+- The Help screen lists the two shortcuts: "Ctrl+Left/Right - By word" and
+  "Ctrl+Shift+Left/Right - Select words".
+- `SPECS.md` section 4.2 has a paragraph on the repeat of a held key: the keys that repeat,
+  the repeat with Shift and Ctrl, and the keys that do not repeat.
+- Five tests: three in `test_editor_core`, one in `test_keybinding`, and one in
+  `test_key_pipeline`. `make -C test run` has 22 test programs with 521 tests.
+- Check on the device: Ctrl+Shift+Left and Ctrl+Shift+Right, and a held key that selects one
+  word for each repeat.
+
+### Removed: the strings without a reader
+- `assets/strings/en.json` had the block `editor` twice. The loader keeps each child of a
+  block, thus the device showed the correct text. The second block is now a part of the
+  first block. A test of the screens refuses a key that appears twice.
+- 14 strings had no reader in the firmware. They left `en.json` and `SPECS.md`:
+  `common.off`, `hud.backup_conflict`, `settings.theme_light`, `settings.theme_dark`,
+  `settings.orientation_restart`, `settings.font_small`, `settings.font_medium`,
+  `settings.font_large`, `wifi.unavailable`, `ai.magic_bar_placeholder`,
+  `ai.preview_title`, `storage.sd_missing_body`, `storage.sd_missing_action`, and
+  `power.sleeping`. A test of the screens refuses a string without a reader.
+- The file has 329 strings. No text on the device changes.
+- `SPECS.md`: the HUD shows `Backup: synced ✓` after a conflict, and the screen Cloud backup
+  shows the conflict. The spec said that the HUD shows `Backup: conflict`. The firmware never
+  showed that text.
+- Open work: `UIApp::init()` ignores the result of `WiFiManager::init()`. The device shows no
+  message when the Wi-Fi stack does not start (`TODO.md`).
+- `make -C test ui` has 50 tests.
+
+### Changed: the facts of power, sleep, and wake (docs/plans/remediation.md, step 12)
+- `DOCS.MD` 3.13 has the facts of the code for step 12: the sources that wake the device
+  without input (the system tick, the task `lvgl`, the UI task, and the task of the IMU
+  (Inertial Measurement Unit)), the sleep and the wake sources, the power off, the power of
+  the Wi-Fi chip, the repeat of a held key, and the changes that the issues #33, #34, #36,
+  #37, and #38 need.
+- `TODO.md` has the table of the measurements with a USB-C power meter (issue #32) and the
+  checks that need the device. `ISSUES.md` is an index of the issues with the next step of each
+  open issue.
+- Step 12 waits for the measurements on the device. The commit has no change of the code.
+
+### Added: the checks of the configuration (docs/plans/remediation.md, step 13)
+- `tools/check_sdkconfig.py` compares `sdkconfig` with the files of `SDKCONFIG_DEFAULTS`. The
+  configuration runs it and stops with the values that differ. Before, an old `sdkconfig`
+  stayed after `git pull`, and the firmware had values that the repository does not have. A
+  file from January gives eight values. Delete `sdkconfig` and build again. The environment
+  variable `SCRIBE_SKIP_SDKCONFIG_CHECK` turns the check off for one command.
+- `docs/patches/managed-components.patch` has the four local patches of two managed
+  components: `handle()` in `espp__i2c`, the class `I2c` of the old driver
+  (`i2c_compat.hpp`), the two functions that give the panel of the display to esp_lvgl_port,
+  and the clock of 73 MHz of the panel ST7123. The patches had no document before.
+- `tools/check_managed_components.py` compares each file of `managed_components/` with the
+  manifest of the registry and with the patch. The configuration runs it. Before, a restore
+  of a component by the component manager put the component back without the patch, and the
+  build stopped on a function that the firmware needs, with no cause. `DOCS.MD` section 3.14
+  has the lines of the tool, the repair of each line, and the procedure after an update of a
+  component.
+- The CI runs `tools/check_managed_components.py` and the tests of the four tools in
+  `tools/` (102 tests).
+- `tools/forgejo.py` names the host in its message when a repository has no remote on the
+  host. The message printed `{host}`. Its tests make an empty repository for the remote: the
+  checkout of the test can have any remote.
+
+### Removed: the tracked logs (docs/plans/remediation.md, step 13)
+- The seven files `idf_*.log` at the root of the repository are not in the repository anymore.
+  `.gitignore` has the rule `/idf_*.log`. A checkout that still has the files moves them out
+  of the repository before `git pull` (`FLASH.md`).
+
+### Changed: the facts of the repository (docs/plans/remediation.md, step 13)
+- `DOCS.MD` 3.14 has the facts of step 13: the two checks, the four local patches and their
+  users, the commands to make the patch again, the licenses of the components, and the flash
+  map of the 92 generated font files (3,197,332 bytes of the 5,668,624 bytes of the
+  application).
+- `TODO.md` has the checks that need the device for this step and the questions for the
+  owner: the demo folder of the Tab5, the line ends, the large font sizes, and the licenses.
+
+### Fixed: the list of the font sizes (docs/plans/remediation.md, UX7)
+- The list of Settings → Font size has the sizes of the generated fonts and no other size: 15
+  sizes from 14 to 72 px today. Before, the list had each even number from 14 to 240 (114
+  options), and most of them did nothing: a text showed in the nearest font.
+- Left and Right on the row go from one size of the fonts to the next. Before, each step was
+  2 px.
+- A settings file of an older firmware can have a size that the fonts do not have, 100 for
+  example. The device uses the nearest size of the fonts: the row, the list, the editor, and
+  the report of the diagnostics say the same size. Before, the row said "100 px" and the editor
+  showed 72 px.
+- `test_fonts` proves that the three families have the same sizes from the smallest, and the
+  tests of the screens prove the list, its start on the nearest size, and the steps.
+  `make -C test run` has 22 test programs with 522 tests, and `make -C test ui` has 52 tests.
+- **Check on the device:** the list has its rows on the first open, Left and Right go from one
+  size to the next, and the editor shows each size (`TODO.md`, "Screens and strings").
+
+### Verified: the tree without a device (2026-12-22)
+- A clean clone builds the two targets with 0 warnings. `scribe.bin` is 5,668,624 bytes for the
+  device and 5,552,784 bytes for the simulator. `DOCS.MD` section 3.14 has the table of the
+  clone.
+- `make -C test run` has 22 test programs with 522 tests. `make -C test ui` has 52 tests. The
+  tests of the tools in `tools/` are 102 tests. The host tests with CMake pass 23 of 23.
+- Each check that needs the device is in `TODO.md`. The sections 3.11 to 3.14 of `DOCS.MD`
+  have the checks of their step.
+
 ## v0.2.0 - 2026-01-30
 ### Changed
 - Tightened the automation workflow to require PRs to link issues and close them after merge.

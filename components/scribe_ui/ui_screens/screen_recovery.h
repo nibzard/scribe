@@ -20,7 +20,6 @@ public:
     // count of the complete text.
     void show(const std::string& project, const std::string& saved_text,
                           const std::string* recovered_text, bool can_restore);
-    void hide();
 
     void setRecoveryCallback(RecoveryAction cb) { recovery_cb_ = cb; }
     void setSelectedRestore(bool restore);

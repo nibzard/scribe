@@ -21,7 +21,6 @@ public:
 
     void init();
     void show();
-    void hide();
 
     // Show the state of the backup, the target, and the time of the last sync. Call the
     // function after each change of the backup.

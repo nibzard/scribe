@@ -5,7 +5,6 @@
 #include <freertos/queue.h>
 #include <freertos/task.h>
 #include <lvgl.h>
-#include <atomic>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -16,6 +15,7 @@
 #include "editor_core.h"
 #include "../scribe_services/ai_assist.h"
 #include "../scribe_services/ai_context.h"
+#include "../scribe_services/ai_request.h"
 #include "../scribe_services/github_backup.h"
 #include "../scribe_services/wifi_manager.h"
 #include "../scribe_services/wifi_policy.h"
@@ -57,11 +57,8 @@ public:
     // Initialize LVGL and display
     esp_err_t init();
 
-    // Start UI task
+    // Start the UI task
     esp_err_t start();
-
-    // Stop UI task
-    esp_err_t stop();
 
     // Set the editor core instance
     void setEditor(EditorCore* editor);
@@ -132,6 +129,10 @@ public:
     // Show settings
     void showSettings();
 
+    // Show settings with the list of one setting open (for example "keyboard_layout"). A key
+    // without a list opens the settings only.
+    void showSettingsFor(const char* setting_key);
+
     // Show help
     void showHelp();
 
@@ -148,6 +149,9 @@ public:
 
     // Show diagnostics
     void showDiagnostics();
+
+    // Exports the diagnostics report. The storage task writes the report.
+    void exportDiagnostics();
 
     // Show advanced settings
     void showAdvanced();
@@ -317,7 +321,7 @@ public:
     const AppSettings& getSettings() const { return settings_; }
 
 private:
-    UIApp() : running_(false), hud_visible_(false),
+    UIApp() : hud_visible_(false),
               editor_screen_(nullptr), menu_screen_(nullptr),
               projects_screen_(nullptr), new_project_screen_(nullptr),
               export_screen_(nullptr), settings_screen_(nullptr),
@@ -330,7 +334,6 @@ private:
               ai_prompt_(nullptr), magic_bar_(nullptr), power_off_dialog_(nullptr) {}
     ~UIApp() = default;
 
-    bool running_;
     bool hud_visible_;
     bool lvgl_ready_ = false;
     bool lvgl_port_enabled_ = false;
@@ -466,11 +469,9 @@ private:
     // The queue holds the events of one request. It is long, so that a busy UI task does not
     // lose a part of the answer.
     QueueHandle_t ai_event_queue_ = nullptr;
-    // The number of the AI request that the UI task accepts. Each new request and each cancel
-    // gets the next number. An event of an older number is not valid anymore.
-    std::atomic<uint32_t> ai_request_id_{0};
-    // Start time of the AI request that runs, in milliseconds. 0 when no request runs.
-    int64_t ai_request_start_ms_ = 0;
+    // The number of the AI request that the UI task accepts, and the rule of its time limit
+    // (`ai_request.h`). Only the UI task changes it.
+    ai_request::State ai_request_;
 
     struct WiFiEvent;
 
@@ -561,6 +562,9 @@ private:
     void jumpToFindMatch(int direction);
     void adjustBrightness(int delta);
     void showToastInternal(const char* message, uint32_t duration_ms);
+    // A screen changed one setting: the new value goes in the settings, then the settings are
+    // dirty and they apply.
+    void changeSetting(const std::string& setting, int value, bool absolute, const std::string& value_str);
     void applySettings();
     void applyDisplayOrientation();
 };

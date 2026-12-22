@@ -167,23 +167,6 @@ void ScreenEditor::show() {
     }
 }
 
-void ScreenEditor::hide() {
-    // Screen is hidden when another screen is loaded
-}
-
-void ScreenEditor::loadContent(const std::string& content) {
-    if (text_view_) {
-        text_view_->setText(content);
-    }
-}
-
-std::string ScreenEditor::getContent() const {
-    if (text_view_) {
-        return text_view_->getText();
-    }
-    return "";
-}
-
 void ScreenEditor::setEditorCore(EditorCore* editor) {
     if (editor_ == editor) {
         return;

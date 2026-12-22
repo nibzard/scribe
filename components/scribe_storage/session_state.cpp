@@ -1,7 +1,6 @@
 #include "session_state.h"
 #include "storage_manager.h"
 #include "file_utils.h"
-#include "file_io.h"
 #include <esp_log.h>
 #include <sys/stat.h>
 #include <cstdio>
@@ -96,15 +95,4 @@ esp_err_t SessionState::loadEditorState(const std::string& project_id, EditorSta
     }
     ESP_LOGI(TAG, "Loaded state for project %s: cursor=%zu", project_id.c_str(), state.cursor_pos);
     return ESP_OK;
-}
-
-esp_err_t SessionState::clearEditorState(const std::string& project_id) {
-    std::string path = getStatePath(project_id);
-
-    if (scribe::ioUnlink(path.c_str()) == 0) {
-        ESP_LOGI(TAG, "Cleared state for project %s", project_id.c_str());
-        return ESP_OK;
-    }
-
-    return ESP_ERR_NOT_FOUND;
 }

@@ -76,9 +76,9 @@ idf.py -p COM5 build flash
 - Menu navigation: HID arrow keys require mapping usages 0x4F-0x52 (right/left/down/up) plus home/end/page/insert; without this, ESC works but arrows don't. Menu list items also need LVGL click handlers on list buttons; otherwise touch taps on menu items do nothing.
 - UI ghosting lines: avoid semi-transparent screen backgrounds (for menu/new-project/dialog screens). Use `LV_OPA_COVER` unless LVGL screen transparency is explicitly enabled; otherwise faint horizontal banding can appear on Tab5.
 - Theme settings now use `theme_id` with a registry of named themes (Scribe, Dracula, Catppuccin, Solarized); settings load migrates legacy `dark_theme` to the closest match.
-- Default theme is Dracula, backlight defaults to 50%, and editor font sizing uses pixel sizes (14-240 in 2px steps).
-- Fonts/UI scale: editor fonts now use embedded TTFs via LVGL TinyTTF (Montserrat/DejaVu/Ubuntu) with sizes 14-240px; UI scale is user-configurable (50-150%) and most UI layout uses `Theme::scalePx` for consistent scaling.
-- If TinyTTF is disabled (`CONFIG_LV_USE_TINY_TTF` off), font sizes beyond the built-in Montserrat range collapse and checkmark glyphs render as tofu; enable TinyTTF to restore large sizes and glyph coverage.
+- Default theme is Dracula, backlight defaults to 50%, and editor font sizing uses pixel sizes (14-240 in 2px steps). Correction of 2026-12-22: the list of the setting has the sizes of the generated fonts, 14 to 72 px, and a step goes from one size to the next.
+- Fonts/UI scale: editor fonts now use embedded TTFs via LVGL TinyTTF (Montserrat/DejaVu/Ubuntu) with sizes 14-240px; UI scale is user-configurable (50-150%) and most UI layout uses `Theme::scalePx` for consistent scaling. Correction of 2026-12-22: TinyTTF is off. The firmware has generated fonts in 15 sizes from 14 to 72 px in the three families.
+- If TinyTTF is disabled (`CONFIG_LV_USE_TINY_TTF` off), font sizes beyond the built-in Montserrat range collapse and checkmark glyphs render as tofu; enable TinyTTF to restore large sizes and glyph coverage. Correction of 2026-12-22: the generated fonts cover each size of the list.
 - TextView is a custom draw widget and does not honor LVGL padding automatically; margins must be applied as explicit content insets.
 - Storage UX: after SD format, the UI must show explicit progress + completion and then verify mount + do a quick write/read test; showing "SD card ready" without validation can still leave saves failing.
 - SD format flow should be modal (disable inputs) and must allow ESC/Back once finished or failed; otherwise users can get stuck in the storage screen.
@@ -429,6 +429,264 @@ it on the same branch. The numbers are in `DOCS.MD` section 3.1.1 and in
   well, and the loss was visible only in the lines that the diff against `HEAD` removes. Run
   `git diff -U0 HEAD -- <file> | grep '^-'` before the end of a session, and add blocks to a
   changelog without a removal.
+
+## Session Notes (2026-12-22) - Forgejo, the keyboard layout, and the work without a device
+
+The work of this session is on the branch that holds the commits of this file. The checks that
+need the device are in `docs/plans/remediation.md` and in `/notes/`.
+
+- **A document that two files share has one source.** `REMEDIATION_PLAN.md` at the root is a
+  symlink to `docs/plans/remediation.md` in git. Tools that do not read symlinks (a checkout
+  on Windows, some editors) see a text file of one line. Read `git ls-files -s` before you
+  replace a file at the root that looks like a stale copy.
+- **A generated header must be a prerequisite of each object that reads it.** `lvgl.h` reads
+  `lv_version.h`. Only the objects of LVGL had that header as a prerequisite in
+  `test/Makefile`. With a checkout of the sources, `ui_test_support.o` failed. Put the
+  prerequisite on each object, or on the pattern rule that makes them.
+- **`find` does not follow a symlink; CMake `file(GLOB_RECURSE)` does.** The Makefile found
+  no source of LVGL in a directory that is a symlink, and the link failed with undefined
+  symbols. Test a build file with a real directory too.
+- **A rule can disappear from a Makefile and stay in `.PHONY`.** An edit removed the `run`
+  rule. `make run` then printed "Nothing to be done for 'run'" and returned 0, which looks
+  like a pass. Run `make -n <target>` after an edit of a Makefile, and let a script count the
+  lines "== <test>" of the output.
+- **A screen that opens the menu on a long press must know its buttons.** The first-run screen
+  opened the menu on a long press anywhere, so a long press on a new arrow of that screen
+  opened the menu. The screen answers `isArrow(obj)` for the object under the finger. Give the
+  rule to the object that knows its parts, and test it with the callback that the app adds.
+- **One name for one value on each screen.** The Settings row showed "US" and the list showed
+  "US (English)". The user reads the two as two settings. A row that opens a list shows the
+  label of the list.
+- **LVGL 9.4 sends no repeat for a button that stays pressed.** The long press of the pointer
+  goes through `LV_EVENT_LONG_PRESSED` to the indev callbacks and to the object. After the
+  long press, the release still sends `LV_EVENT_CLICKED`. A test that holds a pointer needs
+  `lv_indev_get_active_obj()` (it takes no argument).
+- **The linker map is the source for dead code.** A search by name misses the function that
+  a callback reaches and stops at the first false friend. `build/scribe.map` lists the
+  sections that the linker drops under "Discarded input sections". The list has a trap: the
+  compiler puts each inline function of a header in every file that includes it, and the
+  linker drops all the copies but one. `utf8::decodeAt` is in the list four times and is not
+  dead. A function is dead when no ELF has a copy: compare the list with
+  `riscv32-esp-elf-nm --defined-only` on the two ELF files. `tools/unused_code.py` reads the
+  map.
+- **A function in the list is not always dead code.** A host test can use it, a planned step
+  can need it, or the simulator alone can drop it. A test of the function alone does not make
+  it used: `SessionState::clearEditorState()` and `EditorCore::findNext()` had tests and no
+  caller. Give each candidate a decision in a table, with the step that uses it.
+- **A removed function changes little in the binary.** About 700 lines of source left, and the
+  device binary lost 944 bytes. The linker dropped the functions before. The gain is the
+  source: each function that stays has a caller, a test that needs it, or a written reason.
+- **Read a fallback to its end.** The display fallback of the simulator had a semaphore, a
+  handle, and six controls without a caller. When the panel and the fallback both failed, the
+  firmware went on and started the UI tasks without an LVGL display. Make the failure stop the
+  start, as on the device, and give the fallback only the functions that a caller needs.
+- **A switch that turns a feature off does not remove its cost.** `kEnableTinyTtf` was `false`
+  from 2026-01 to 2026-12, and the three TrueType files stayed in the binary: 1.28 MB that no
+  code read. When you turn a path off, also stop the build of what only that path reads. The
+  size of the binary did not change with the functions that part 1 removed. It changed by
+  1.28 MB here.
+- **The default scale of the interface is 50, not 100.** `Theme::UI_SCALE_DEFAULT` is 50, and
+  `scalePx(base)` gives `base` at that scale. `ui_test::begin()` sets it for each test. A
+  screenshot at the start of a test shows the device as the user sees it after a reset: check
+  the scale before you change a layout that "looks small".
+- **LVGL 9.4 has no public function for the width of a text.** `lv_text_get_width` is private,
+  and `lv_txt_get_width` is a compatibility macro of version 8. To know whether a row fits, make
+  a label for a moment with the font and the letter space of the row, read its width, and
+  delete it.
+- **A list can show a text that does not fit.** The label of a row of a list scrolls in a circle
+  (`LV_LABEL_LONG_MODE_SCROLL_CIRCULAR`), and the host tests write no pixel. Compare the width
+  of the text with the place of the row at each scale, as `test_ui_screens` does for the
+  Diagnostics screen.
+- **Each row of a list costs memory in the pool of LVGL.** The pool of the device is 128 KiB.
+  A row of `lv_list_add_button` with a selection style costs about 870 bytes, and the rows
+  stay in the pool after the first visit. Three new rows on the Diagnostics screen made the
+  test of the pool fail: the screen used 16,440 bytes with 17 rows. Count the bytes when you
+  add rows, and keep a test that measures each screen. A label in a column costs about 380
+  bytes. A row of one text costs less: see the notes of part 6 below.
+- **LVGL gives no error when the pool has no block for a temporary layer.** The default theme
+  of LVGL 9.4 gives each `lv_list` a clip at its rounded corners. For that clip LVGL draws the
+  ends of the list in a temporary buffer of `width * radius * 4` bytes from the pool. When the
+  largest free block is smaller, the draw task waits forever: the task of the UI loops at full
+  speed and draws nothing more. The test of the pool stopped here at the Diagnostics screen
+  (the list asked 22,400 bytes, and the largest free block was 21,200 bytes). No row of a list
+  of Scribe reaches a corner, thus `Theme::createList()` removes the clip. Make each list with
+  that function. Give no object a transform, a blend mode, a layer opacity, or a bitmap mask.
+  The tests of the screens fail when a draw asks LVGL for a temporary buffer.
+- **Read the type of a task in its header before you conclude.** In the dump of the debugger, a
+  draw task of the type LAYER (7 in `lv_draw.h`) looked like a border. The pool test hung for
+  that layer, not for the memory of one screen. A test that hangs shows its cause in the state
+  of the task that waits: read that state before you change the limits of a test.
+- **A check in `tearDown` must clean up first.** The check of the temporary buffers came
+  before `ui_test::end()`. The first test that failed left its count in place, and each test
+  after it failed with the count of the tests before. Put the cleanup before the assertion:
+  the assertion stops `tearDown` with a jump.
+- **A line of a report must say something in each state.** The report had `Speaker: no` and
+  `Microphones: no` on a device with a speaker and two microphones, because the audio path
+  opens only when a sound plays. Read each line in the states that the device can have before
+  you keep it.
+- **A flag that is true only after an event of the session says so.** `isTimeSynced()` is true
+  only after a time server sets the clock in the session. After a boot, the board clock can
+  have the correct time while the flag is false. The report says "not synchronized since the
+  boot" and shows the time: "not synchronized" alone was wrong.
+
+Notes of step 10, part 6 (the text rows):
+
+- **A row of one text is a label, not a button.** A row from `lv_list_add_button()` is a button
+  with an image and a label: about 800 bytes of the pool on the host. A label with three styles
+  that all the rows share has the same look and costs about 310 bytes. `Theme::createTextRow()`
+  makes it.
+- **Read the numbers of a look in the source of the theme.** The padding of a row of a list and
+  the growth of a row under a finger come from `lv_theme_default.c`. Each one depends on the DPI
+  (dots per inch) and on the size of the display. Copy the rule, not the number of one display.
+- **Put what all the rows share in a style that lives for the life of LVGL.** The first style of
+  an object makes its list of styles. A local style on each row costs bytes on each row, and a
+  change of the theme must set it again on each row. Call `lv_obj_report_style_change()` after a
+  change of a shared style.
+- **The color of a selection is not the color of a background.** In the theme `dracula`,
+  `colors.selection` is also the color of the background of a list. A selected row without a
+  background of its own was invisible. A text row has the color of a card, and its selected
+  style puts the color of the selection over it.
+- **Compare images, not properties.** A test that compared the size and the colors of two rows
+  passed while the style of a row under a finger had a property wrong (`transform_height`, which
+  the default theme does not set). The comparison of the pixels of the two lists found it: 596
+  pixels. `ui_test::pixel()` and `ui_test::pixels()` read the frame after a draw. The frame is
+  RGB565: decode 5, 6, and 5 bits. `lv_color_t` has 3 bytes in LVGL 9.4, not 2.
+- **The first row pays for the shared styles.** Measure many rows and divide. One text row alone
+  costs its bytes and the properties of the three styles.
+- **A label with the long mode `SCROLL_CIRCULAR` starts an animation.** The animation costs 152
+  bytes for less than 50 ms, until the layout gives the label its width and the text fits. Wait
+  200 ms before you read the pool, or compare two measures that wait the same time.
+- **A width of a transform makes no layer.** LVGL makes a temporary layer for a scale, a
+  rotation, a skew, a layer opacity, or a blend mode (`calculate_layer_type` in
+  `lv_obj_style.c`). A width, a height, and a translation of a transform change the area of the
+  object only. The growth of a row under a finger is `transform_width`, thus the scan of the
+  sources allows it in `theme.cpp` and in no other file.
+- **A pixel of the text after an icon can differ.** A row of a list puts a gap of the theme
+  between its image and its label. A text row has the same gap with three spaces, and a space
+  grows with the font. Compare the pixels after an icon from the first column of the text.
+- **The widest list is not at the largest scale.** `Theme::fitWidth()` gives the smaller of the
+  width at the scale and the width of the display less its margins, and the margins grow with
+  the scale. The list of the Diagnostics screen is 1,180 px wide at scale 125 and 1,160 px at
+  scale 150. A table gave 46,400 bytes as the largest temporary buffer, and the test printed
+  47,200. Evaluate a rule with two terms at each scale, and compare a computed table with what
+  a test prints.
+
+Notes of step 11 (the responsibilities of the tasks):
+
+- **Give a name to each number of a protocol between two tasks.** The UI task read the
+  `int_param` of the events of the storage task as `== 1`, `& 1`, and `== 2`, and the comments
+  of `app_event.h` were the only place that said what the numbers mean. `main/storage_request.h`
+  has the types of the requests and functions with a name for each number.
+  `test_storage_request` keeps them. The compiler stops a change of a type on one side only.
+- **A result with three states is an enum.** The check of the card after a sleep sends 0, 1, or
+  2. The UI task compared the numbers, and the meaning of each number was in a comment of
+  `app_event.h`. `CardCheck` names the three states, and the UI task handles each one by name.
+- **Move a function before you change it, and test the copy.** `envImportOutcomeOf()` has the
+  code of the old `envImportOutcome()` of `app_main.cpp`, word for word. Its test covers each
+  branch, and one case shows a defect of the old code (the next part of step 11 fixes it).
+- **A value of an enum that no code makes is a sign.** `EnvImportOutcome::NotFound` and the
+  string "No .env found" were in the sources since 2026-01-29. No path made that value, thus
+  the device showed "Couldn't read .env" after each USB drive mode without a `.env` file.
+  Search for each value of an enum before you trust that the device can reach it.
+- **A function that reports two states in one flag needs a test on the real data.**
+  `importEnvFile()` sets `found` when it could open the file. A missing file and an unreadable
+  file both leave `found` false; only `error` tells them apart. The pure function that reads
+  the result must say which combinations it had. A test on the real storage code is better:
+  `env_importer.cpp` does not compile on the host today, because it calls the services.
+- **Cut by line, and compare the bodies.** The storage task left `app_main.cpp` as a block
+  of 350 lines that a script cut between two markers. A second script compared the body of
+  each moved function with the old file, and the body of each function that stayed. A copy
+  of 436 lines that a person or a model types again has an error sooner or later.
+- **A function that becomes public changes its signature only.** `static` goes away, and
+  the default arguments go to the header. The first build failed because the script put the
+  bodies of the functions in the header. Read each new file before you start a build.
+- **Remove an include when its names are gone.** After the cut, seven includes of
+  `app_main.cpp` had no name left that uses them: search for the names that the header
+  declares, such as `writeDiagnosticsReport`, `restoreVerified`, `unlink`, and `errno`.
+  The next build is the proof.
+- **A test that lists the sources must follow the code.** `test_ui_screens` checks that
+  each key of the strings is in `en.json`. It reads a list of files, and the keys of the
+  format status moved from `app_main.cpp` to `storage_task.cpp`. Without a change of the
+  list, the test covers less and does not fail. Add the new file to each list when you move
+  code.
+- **Write the tests of a rule from the old code, before the code moves.** The rules of the
+  Export screen after a send were 40 lines of `if` in `UIApp::handleSendResult()`. Each
+  branch became one test with its values: a complete send, a send with characters that have
+  no key, a stop by the user, a result after the stop, a send without a host, a USB error.
+  Then the old function called the new `decideSendEnd()`. The screen has no test on the host,
+  thus the tests of the rule are the only proof that the change keeps the behavior.
+- **A decision returns kinds, not the text of a message.** `decideSendEnd()` returns
+  `SendEnding` and `SendMessage`. The names of the strings stay in the UI, where
+  `test_ui_screens` checks that each name is in `en.json`.
+- **A test with a thread needs a handshake.** A test of `ai_request.h` asserted that the
+  reader thread read the number one time or more before its loop ended. Under load (eight
+  copies at a time during a build) the scheduler started the thread after the loop: the test
+  failed in 168 of 320 runs. The test waits now for the first read of the thread. Run a test
+  with a thread 300 times with eight copies at a time, and under ThreadSanitizer.
+- **A merge of two long branches needs a build and the tests before the merge commit.**
+  Step 10 removed `utf8::append()` because no code called it. At the same time `f3a32c5` on
+  `main` began to call it. Git found no conflict: the removal was in `utf8.h`, and the new
+  call was in `send_text.cpp`. `test_send_text` did not build after the merge. Build the
+  merged tree and run all the tests before `git commit` of the merge.
+- **The same defect can have a fix on two branches.** The toast after USB drive mode without
+  a `.env` file had a fix on each branch. The merge kept the function with the host tests
+  (`envImportOutcomeOf()`). Read the commits of the other branch before you resolve a merge.
+- **Look for the places where a rule of the project is not true.** `CLAUDE.md` says that all
+  work on the card runs on `storage_task`. A search for `readWholeFile`, `createProject`, and
+  `.save(` in `scribe_ui` found eight functions that use the card on the UI task. The rule
+  and its exceptions are now both in the documentation (`DOCS.MD` section 3.12).
+
+### 2026-12-22 — Step 13, the checks of the configuration, and the list of the font sizes
+
+- **A copy in the repository can hold a patch that no document names.** Four files of two
+  components in `managed_components/` had local changes since 2026-01-28. `CHECKSUMS.json` of
+  each component has the hash of the registry. A comparison of the hashes finds a patch and an
+  edit in a minute (`tools/check_managed_components.py`). Compare a file with its manifest
+  before you update its component.
+- **The component manager puts a component back without the local patch.** When
+  `.component_hash` differs from `dependencies.lock`, the manager reads the component again,
+  and the folder is as the registry has it. The build then stops on a function that the firmware
+  needs, with no cause. The configuration runs the check of the components now.
+- **ESP-IDF stops by itself when `.component_hash` is missing.** It stops at `project()`, before
+  a tool of the repository runs, and the manager does not write the file again. The repair is
+  `git restore managed_components/<component>`.
+- **kconfgen loads the defaults at each configuration and puts `sdkconfig` on top.** Thus only
+  a value that is present in `sdkconfig` can be stale. A symbol that is absent gets the value of
+  the defaults. `tools/check_sdkconfig.py` compares the values of the defaults only: 70 for the
+  device, 71 for the simulator.
+- **An incremental build does not run the configure step.** `idf.py build` with no change in
+  the inputs of CMake ended in 3 seconds and did not run the tools of the configuration. Run
+  `idf.py reconfigure` to test a tool of the configuration.
+- **Test the command of an error message with the real tool.** The message of the tool of the
+  components said to run `idf.py reconfigure` for a missing `.component_hash`. That command
+  did not repair the file. The negative tests with the real component manager found it.
+- **Test a documented recipe as written.** The commands that make the patch again were first
+  proven with commands that differed from the text. The recipe of `DOCS.MD` section 3.14 ran
+  as written in a copy, and the result is the same file.
+- **`cp -a source destination` copies into `destination` when it exists.** The copy of a
+  component went to `destination/<component>` in a folder that had the component already. Use
+  a destination that does not exist, or copy `source/.`.
+- **`git apply --include` matches the path after `--directory`.** A pattern relative to
+  `managed_components/` matched nothing with `--directory=managed_components`. A patch in the
+  form relative to the root of the repository is what `git apply` reads there.
+- **A commit with paths takes each named file from the working tree.** `git rm --cached` put a
+  deletion in the index and kept the file on the disk. `git commit -- <path>` did not commit
+  the deletion. Commit a staged deletion from the index, without paths.
+- **A clean clone is a test of the tests.** A test ran the tool in the checkout of the test and
+  expected the remote of a development machine. It failed in a clone of a folder, and the CI on
+  the GitHub mirror has a remote on `github.com`. A test that needs a remote makes its own
+  repository.
+- **A string with a placeholder and no `f` prints the placeholder.** The message of a
+  repository without a remote printed `{host}`. A test of a message compares the values in it,
+  not one word of the context.
+- **`mock.patch.dict(os.environ, env, clear=True)` replaces the whole environment.** A test of
+  the default of a variable must leave that variable out of the dictionary. The test of the
+  remote passed `FORGEJO_REPO`, so the tool did not read the remote.
+- **A list of options comes from the thing that does the work.** The list of the font size had
+  114 even numbers, and 15 fonts existed. The list reads the table of the generated fonts now,
+  and `test_fonts` proves that the three families have the same sizes.
+- **A file with an uppercase extension is outside `--include='*.md'`.** A search for
+  `--include='*.md'` did not read `DOCS.MD`. Use `git grep`, or name the file.
 
 ## 2026-12-22 — Deep review of Dec 20–21 remediation work (steps 1–9, UX1, BLE, Wi-Fi)
 

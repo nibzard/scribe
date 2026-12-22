@@ -34,6 +34,50 @@ elseif(scribe_wokwi_defaults AND NOT CONFIG_SCRIBE_WOKWI_SIM)
         "-D SDKCONFIG_DEFAULTS=\"sdkconfig.defaults;sdkconfig.wokwi\" build")
 endif()
 
+# Two files of the repository can be out of date without a sign in the build. An old `sdkconfig`
+# file keeps its values after a change of `sdkconfig.defaults`: after `git pull`, the firmware can
+# have values that the repository does not have. A file of `managed_components/` can be as the
+# registry has it after a restore without the patch (`docs/patches/managed-components.patch`).
+# The two tools in `tools/` compare the files. The build stops with the lines of the tool.
+#
+# `SCRIBE_SKIP_SDKCONFIG_CHECK` in the environment turns the comparison of `sdkconfig` off for
+# one command. Use it for a test with menuconfig: the values of menuconfig are in `sdkconfig`
+# only, and they must go in `sdkconfig.defaults` to stay.
+set(scribe_tools "${CMAKE_CURRENT_LIST_DIR}/tools")
+idf_build_get_property(scribe_python PYTHON)
+function(scribe_run_check tool)
+    execute_process(
+        COMMAND "${scribe_python}" "${scribe_tools}/${tool}" ${ARGN}
+        RESULT_VARIABLE scribe_result
+        OUTPUT_VARIABLE scribe_output
+        ERROR_VARIABLE scribe_error
+        OUTPUT_STRIP_TRAILING_WHITESPACE
+        ERROR_STRIP_TRAILING_WHITESPACE)
+    if(NOT scribe_result EQUAL 0)
+        message(FATAL_ERROR "tools/${tool} stopped the configuration (exit code ${scribe_result}):\n"
+                            "${scribe_output}\n${scribe_error}")
+    endif()
+endfunction()
+scribe_run_check(check_managed_components.py --quiet)
+if(NOT DEFINED ENV{SCRIBE_SKIP_SDKCONFIG_CHECK})
+    get_filename_component(scribe_config_file "${scribe_sdkconfig}" ABSOLUTE
+                           BASE_DIR "${CMAKE_SOURCE_DIR}")
+    set(scribe_default_files)
+    foreach(scribe_default IN LISTS scribe_defaults)
+        if(scribe_default MATCHES "^#")
+            continue()
+        endif()
+        get_filename_component(scribe_default "${scribe_default}" ABSOLUTE
+                               BASE_DIR "${CMAKE_SOURCE_DIR}")
+        # ESP-IDF reads a file with the target appended after each file of the list.
+        list(APPEND scribe_default_files "${scribe_default}")
+        if(EXISTS "${scribe_default}.${IDF_TARGET}")
+            list(APPEND scribe_default_files "${scribe_default}.${IDF_TARGET}")
+        endif()
+    endforeach()
+    scribe_run_check(check_sdkconfig.py --quiet "${scribe_config_file}" ${scribe_default_files})
+endif()
+
 # The managed component `espp__display` sets a compiler option that only C++ files know. Each C
 # file of the project then gave a warning about it. Keep the option for the C++ files.
 idf_build_get_property(scribe_components BUILD_COMPONENTS)

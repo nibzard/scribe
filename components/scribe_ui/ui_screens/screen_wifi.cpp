@@ -66,7 +66,7 @@ void ScreenWiFi::createWidgets() {
     lv_obj_set_style_text_font(on_label_, Theme::getUIFont(Theme::UiFontRole::Body), 0);
 
     // Network list
-    list_ = lv_list_create(screen_);
+    list_ = Theme::createList(screen_);
     lv_obj_set_size(list_, Theme::fitWidth(360, 40), Theme::fitHeight(300, 220));
     lv_obj_align(list_, LV_ALIGN_TOP_MID, 0, Theme::scalePx(170));
     lv_obj_set_style_bg_color(list_, colors.fg, 0);
@@ -165,12 +165,6 @@ void ScreenWiFi::show() {
                      connected_ssid_.empty() ? nullptr : connected_ssid_.c_str(),
                      connecting_ssid_.empty() ? nullptr : connecting_ssid_.c_str());
         rebuildList();
-    }
-}
-
-void ScreenWiFi::hide() {
-    if (back_cb_) {
-        back_cb_();
     }
 }
 

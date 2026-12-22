@@ -77,6 +77,8 @@ Notes:
 
 - `sdkconfig.defaults` holds the complete configuration of the device. `sdkconfig.hardware` has no override today.
 - An existing `sdkconfig` file wins over every file in `SDKCONFIG_DEFAULTS`. Delete `sdkconfig` when you change a value in `sdkconfig.defaults`.
+- After `git pull`, the build stops when `sdkconfig` has a value that differs from the defaults. It lists the values. Delete `sdkconfig` and build again. `tools/check_sdkconfig.py` makes the comparison.
+- `managed_components/` is in the repository. Four files have a local patch (`docs/patches/managed-components.patch`). The build compares each file with its manifest. `DOCS.MD` section 3.14 has the details.
 - The fonts have the accented Latin letters. Their bitmaps are compressed: `sdkconfig.defaults` sets `CONFIG_LV_USE_FONT_COMPRESSED=y`. `tools/generate_editor_fonts.js` generates the fonts (see section 3.5 of `DOCS.MD`).
 - UI strings live in `assets/strings/en.json` and can be overridden at `/sdcard/Scribe/strings/en.json`.
 - Product spec lives in `SPECS.md`.
@@ -95,7 +97,7 @@ Notes:
 - `components/scribe_utils/` - UI strings and string helpers
 - `test/` - Host tests (`make -C test run`)
 - `assets/` - String resources and fonts
-- `tools/` - Generator of the fonts (Node.js)
+- `tools/` - Generator of the fonts (Node.js), and `forgejo.py` for the issues, pull requests and releases on Forgejo
 
 ## License
 
@@ -103,7 +105,7 @@ Apache License 2.0. See `LICENSE`.
 
 ## Contributing
 
-See `CONTRIBUTING.md`.
+Issues and pull requests are on Forgejo: `https://git.aor.fyi/nibzard/scribe`. GitHub is a read-only mirror. See `CONTRIBUTING.md`.
 
 ## Security
 

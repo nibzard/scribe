@@ -20,7 +20,6 @@ public:
 
     void init();
     void show();
-    void hide();
 
     void setBackCallback(BackCallback cb) { back_cb_ = cb; }
     void setToggleCallback(ToggleCallback cb) { toggle_cb_ = cb; }

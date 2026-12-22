@@ -1,9 +1,12 @@
 // Unit tests for the loop of "Send to Computer": components/scribe_export/send_text.h
 // The tests give a fake for the device that types. The fake has the table of a US keyboard,
 // thus each test reads the text again as a computer with the US layout reads it.
+// The tests at the end keep the decision for the Export screen after a send
+// (components/scribe_export/send_outcome.h).
 
 #include <unity.h>
 #include "send_text.h"
+#include "send_outcome.h"
 
 #include <cstdint>
 #include <cstdio>
@@ -459,6 +462,105 @@ void test_the_result_starts_clean(void) {
     TEST_ASSERT_TRUE(result.complete);
 }
 
+// ---- What the Export screen shows after a send ---------------------------------------------
+
+// The rules are the rules of `UIApp::handleSendResult()` before the decision moved into
+// `decideSendEnd()`. The function has no screen: each test gives the two values that the
+// screen kept (`active` and the result) and reads the decision.
+
+void expectDecision(SendEnding screen, SendMessage message, const SendEndDecision& decision) {
+    TEST_ASSERT_EQUAL(static_cast<int>(screen), static_cast<int>(decision.screen));
+    TEST_ASSERT_EQUAL(static_cast<int>(message), static_cast<int>(decision.message));
+}
+
+void test_a_complete_send_shows_the_end_of_the_send(void) {
+    SendResult result;
+    result.complete = true;
+    result.sent = 5;
+    result.total = 5;
+    expectDecision(SendEnding::Done, SendMessage::None, decideSendEnd(true, result));
+}
+
+void test_a_complete_send_with_a_character_without_a_key_shows_the_count(void) {
+    // A USB keyboard has no key for "ae" as one character or for an emoji.
+    SendResult result;
+    result.complete = true;
+    result.sent = 9;
+    result.total = 10;
+    result.unsupported = 1;
+    expectDecision(SendEnding::DonePartly, SendMessage::DonePartly, decideSendEnd(true, result));
+}
+
+void test_a_send_that_the_user_stopped_opens_the_list_and_reports_the_count(void) {
+    // The user pressed Esc or **Stop**. The list is open already, and the sender ends the send.
+    SendResult result;
+    result.error = SendError::Stopped;
+    result.sent = 3;
+    result.total = 10;
+    expectDecision(SendEnding::ShowList, SendMessage::Stopped, decideSendEnd(true, result));
+}
+
+void test_the_end_of_a_send_that_the_user_stopped_on_the_screen_is_only_a_toast(void) {
+    // Esc on the Export screen stops the sender and opens the list. The result of the send
+    // comes later: the screen is open, and the toast still says how many characters went out.
+    SendResult result;
+    result.error = SendError::Stopped;
+    result.sent = 3;
+    result.total = 10;
+    expectDecision(SendEnding::Ignore, SendMessage::Stopped, decideSendEnd(false, result));
+}
+
+void test_another_result_of_a_send_that_is_not_active_changes_nothing(void) {
+    // The result of a send can come after Esc, also when the sender did not see the stop.
+    for (int error = 0; error <= static_cast<int>(SendError::UsbError); ++error) {
+        if (error == static_cast<int>(SendError::Stopped)) {
+            continue;
+        }
+        for (int complete = 0; complete < 2; ++complete) {
+            SendResult result;
+            result.error = static_cast<SendError>(error);
+            result.complete = complete != 0;
+            result.unsupported = 2;
+            expectDecision(SendEnding::Ignore, SendMessage::None, decideSendEnd(false, result));
+        }
+    }
+}
+
+void test_the_stop_of_the_user_comes_before_the_result(void) {
+    // The user stopped the send when the last character went out. The screen says that the
+    // user stopped the send, and the list is open.
+    SendResult result;
+    result.error = SendError::Stopped;
+    result.complete = true;
+    expectDecision(SendEnding::ShowList, SendMessage::Stopped, decideSendEnd(true, result));
+}
+
+void test_a_send_without_a_host_shows_that_the_computer_set_no_device_up(void) {
+    SendResult result;
+    result.error = SendError::NoHost;
+    expectDecision(SendEnding::Ended, SendMessage::NoHost, decideSendEnd(true, result));
+}
+
+void test_a_send_that_the_usb_ends_shows_a_failure(void) {
+    SendResult result;
+    result.error = SendError::UsbError;
+    result.sent = 4;
+    result.total = 10;
+    expectDecision(SendEnding::Ended, SendMessage::Failed, decideSendEnd(true, result));
+
+    // A result without an error and without the end is not a success.
+    result.error = SendError::None;
+    expectDecision(SendEnding::Ended, SendMessage::Failed, decideSendEnd(true, result));
+}
+
+void test_the_percent_is_a_whole_number_from_0_to_100(void) {
+    TEST_ASSERT_EQUAL(0, sendPercent(0, 0));
+    TEST_ASSERT_EQUAL(0, sendPercent(0, 10));
+    TEST_ASSERT_EQUAL(75, sendPercent(3, 4));
+    TEST_ASSERT_EQUAL(33, sendPercent(1, 3));
+    TEST_ASSERT_EQUAL(100, sendPercent(10, 10));
+}
+
 // Overlong UTF-8 sequences, surrogates, and out-of-range code points are broken bytes and
 // must never be typed as ASCII or replacements.
 void test_overlong_and_surrogate_utf8_are_not_typed(void) {
@@ -541,6 +643,15 @@ int main(void) {
     RUN_TEST(test_the_progress_comes_after_each_character);
     RUN_TEST(test_the_progress_counts_a_character_without_a_key);
     RUN_TEST(test_the_result_starts_clean);
+    RUN_TEST(test_a_complete_send_shows_the_end_of_the_send);
+    RUN_TEST(test_a_complete_send_with_a_character_without_a_key_shows_the_count);
+    RUN_TEST(test_a_send_that_the_user_stopped_opens_the_list_and_reports_the_count);
+    RUN_TEST(test_the_end_of_a_send_that_the_user_stopped_on_the_screen_is_only_a_toast);
+    RUN_TEST(test_another_result_of_a_send_that_is_not_active_changes_nothing);
+    RUN_TEST(test_the_stop_of_the_user_comes_before_the_result);
+    RUN_TEST(test_a_send_without_a_host_shows_that_the_computer_set_no_device_up);
+    RUN_TEST(test_a_send_that_the_usb_ends_shows_a_failure);
+    RUN_TEST(test_the_percent_is_a_whole_number_from_0_to_100);
     RUN_TEST(test_overlong_and_surrogate_utf8_are_not_typed);
     RUN_TEST(test_send_text_supports_all_five_keyboard_layouts);
     return UNITY_END();

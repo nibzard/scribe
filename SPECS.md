@@ -81,7 +81,7 @@ If no projects exist, the device auto-creates a new project named **Untitled** o
 - “Words today” + total word count
 - Battery indicator
 - Save state: `Saved` / `Saving…` / `Unsaved`
-- Backup state (only if enabled): `Backup: queued` / `Backup: syncing…` / `Backup: synced ✓` / `Backup: failed` / `Backup: conflict`
+- Backup state (only if enabled): `Backup: queued` / `Backup: syncing…` / `Backup: synced ✓` / `Backup: failed`. A conflict shows `Backup: synced ✓` too: the copy of the device is on GitHub as a second file (section 6.8).
 - AI state: `AI: off` / `AI: on`
 
 **Invocation:**
@@ -98,10 +98,11 @@ Menu items (top to bottom):
 4. Find
 5. Export
 6. Settings
-7. Bluetooth keyboard (hardware)
-8. Help
-9. Sleep
-10. Power off
+7. Keyboard layout. It opens Settings with the list of the layouts open.
+8. Bluetooth keyboard (hardware)
+9. Help
+10. Sleep
+11. Power off
 
 On hardware, a long press on the editor or welcome screen opens Bluetooth keyboard
 when disconnected and the menu when connected. Settings → Advanced also opens the
@@ -150,14 +151,17 @@ Export screen always includes: “Nothing leaves your device unless you choose.�
 The rows of the Settings screen, in order:
 - Theme: Light / Dark / Scribe Light / Scribe Dark / Dracula / Catppuccin Latte / Catppuccin Mocha / Solarized Light / Solarized Dark
 - Orientation: Auto (IMU, Inertial Measurement Unit) / Landscape / Portrait / Landscape (inverted) / Portrait (inverted)
-- Font size: Small / Medium / Large
+- Font size: the sizes of the fonts of the editor in pixels, from 14 px to the largest font. Enter
+  opens the list of these sizes, and no other size is in the list. ← and → on the row go from one
+  size of the fonts to the next. A settings file of an older firmware can hold another size. The
+  device uses the nearest size of the fonts then.
 - UI scale (percent)
 - Writing font: Montserrat / DejaVu Sans / Ubuntu. Each font shows the accented letters of the
   languages that use the Latin alphabet.
 - Margins: Small / Medium / Large
 - Typewriter mode: Centered / Normal
 - Autosave interval: 1 / 2 / 3 / 5 / 10 / 15 / 30 / 60 minutes
-- Keyboard layout: US / UK / DE / FR / HR. A key types the character of the selected layout, with Caps Lock, dead keys, and AltGr (right Alt). A held key repeats after 0.5 s, then every 35 ms. Ctrl, Cmd, or Alt (without AltGr) turns a key into a shortcut; the key types no character.
+- Keyboard layout: US (English) / UK (English) / German (QWERTZ) / French (AZERTY) / Croatian (QWERTZ). A new device has US. A key types the character of the selected layout, with Caps Lock, dead keys, and AltGr (right Alt). A held key repeats after 0.5 s, then every 35 ms. Ctrl, Cmd, or Alt (without AltGr) turns a key into a shortcut; the key types no character.
 - Auto-sleep: Off / 5 min / 15 min / 30 min
 - Brightness. Also Ctrl+Shift+↑ and Ctrl+Shift+↓.
 - Advanced (collapsed):
@@ -167,6 +171,26 @@ The rows of the Settings screen, in order:
   - Cloud backup (GitHub/Gist) setup
   - AI assistance setup
   - Diagnostics / logs export
+
+**The list of a setting.** Enter on a row with a value opens a list of the options. ↑, ↓, ←, and
+→ move in the list, which wraps at each end. Nothing changes before Enter. Enter accepts the
+option and closes the list. Esc closes the list without a change; a second Esc leaves the
+screen. ← and → on a row change the value directly.
+
+**The list with the touch screen.** A tap on a row selects it. A tap on an option moves the
+list to that option. The list accepts the option that is in the middle when the finger goes up.
+The list has the selected option in the middle. It has five rows for a list of two or three
+options, and up to nine rows for a longer list: each option of the list of the keyboard layouts
+is in view at each selection. On the simulator (320 × 240), the list has three rows.
+
+**Three ways to change the keyboard layout.**
+1. Esc → **Keyboard layout** opens Settings with the list of the layouts open.
+2. Settings → **Keyboard layout**: ← and → step through the layouts, and Enter opens the list.
+3. The first-run screen has a row with the name of the layout and an arrow on each side (section
+   3.1).
+
+The layout applies from the next key press. The device saves it with the other settings. The
+diagnostics report has the line `Keyboard layout: <code> (<number>)`.
 
 ### 2.7 Help
 Single screen with:
@@ -198,7 +222,17 @@ A user can replace the file on the card (`/sdcard/Scribe/strings/en.json`).
 - `app.name` → **Scribe**
 - `boot.tagline` → **Open. Type. Your words are safe.**
 - `first_run.tip` → **Start typing to write. Press Esc for menu. Hold Space for status.**
+- `first_run.layout_hint` → **Change it with the Left and Right keys.**
 - `first_run.dismiss` → **Press Enter to continue**
+
+The first-run screen has, below the tip, a box with the row of the keyboard layout: the label
+**Keyboard layout** (`settings.keyboard_layout`), the name of the layout (`settings.layout_*`),
+and the hint. ← and → change the layout, and they wrap at each end. On the touch screen, an
+arrow on each side of the name is a button for one step. The device saves the layout at once.
+Enter or Esc goes to the editor. A long press on the touch screen opens the menu, as on the
+editor: the menu must be reachable before a keyboard is paired. A long press on an arrow stays
+on the screen. On the simulator (320 × 240), the box scrolls: the row is below the tip, and a
+scroll brings the arrows in view.
 
 ### 3.2 HUD
 The HUD (heads-up display) shows for a short time: F1 or a hold of Space.
@@ -218,7 +252,6 @@ The HUD (heads-up display) shows for a short time: F1 or a hold of Space.
 - `hud.backup_syncing` → **Backup: syncing…**
 - `hud.backup_synced` → **Backup: synced ✓**
 - `hud.backup_failed` → **Backup: failed**
-- `hud.backup_conflict` → **Backup: conflict**
 - `hud.ai_off` → **AI: off**
 - `hud.ai_on` → **AI: on**
 
@@ -231,6 +264,7 @@ The items are in the order of the menu.
 - `menu.find` → **Find**
 - `menu.export` → **Export**
 - `menu.settings` → **Settings**
+- `menu.keyboard_layout` → **Keyboard layout**
 - `menu.help` → **Help**
 - `menu.sleep` → **Sleep**
 - `menu.power_off` → **Power off**
@@ -292,8 +326,6 @@ The rows of the Settings screen, in order: Theme, Orientation, Font size, UI sca
 Advanced has: Wi‑Fi, Storage, USB storage, Cloud backup, AI assistance, Diagnostics, Back.
 - `settings.title` → **Settings**
 - `settings.theme` → **Theme**
-- `settings.theme_light` → **Light**
-- `settings.theme_dark` → **Dark**
 - `settings.theme_scribe_light` → **Scribe Light**
 - `settings.theme_scribe_dark` → **Scribe Dark**
 - `settings.theme_dracula` → **Dracula**
@@ -307,7 +339,6 @@ Advanced has: Wi‑Fi, Storage, USB storage, Cloud backup, AI assistance, Diagno
 - `settings.orientation_portrait` → **Portrait**
 - `settings.orientation_landscape_inverted` → **Landscape (inverted)**
 - `settings.orientation_portrait_inverted` → **Portrait (inverted)**
-- `settings.orientation_restart` → **Restarting to apply orientation…**
 - `settings.font_size` → **Font size**
 - `settings.margin` → **Margins**
 - `settings.margin_small` → **Small**
@@ -321,10 +352,12 @@ Advanced has: Wi‑Fi, Storage, USB storage, Cloud backup, AI assistance, Diagno
 - `settings.font_montserrat` → **Montserrat**
 - `settings.font_dejavu` → **DejaVu Sans**
 - `settings.font_ubuntu` → **Ubuntu**
-- `settings.font_small` → **Small**
-- `settings.font_medium` → **Medium**
-- `settings.font_large` → **Large**
 - `settings.keyboard_layout` → **Keyboard layout**
+- `settings.layout_us` → **US (English)**
+- `settings.layout_uk` → **UK (English)**
+- `settings.layout_de` → **German (QWERTZ)**
+- `settings.layout_fr` → **French (AZERTY)**
+- `settings.layout_hr` → **Croatian (QWERTZ)**
 - `settings.auto_sleep` → **Auto-sleep**
 - `settings.autosave_interval` → **Autosave interval**
 - `settings.brightness` → **Brightness**
@@ -428,9 +461,7 @@ Tab or a tap changes scope. Enter sends the prompt and the displayed scope. The 
 - `ai.prompt_placeholder` → **Ask AI to rewrite, continue, or summarize...**
 - `ai.prompt_hint` → **Tab or tap to change scope | Enter to send | Esc to cancel**
 - `ai.prompt_empty` → **Type a prompt first.**
-- `ai.magic_bar_placeholder` → **Ask AI to rewrite, continue, or summarize…**
 - `ai.generating` → **Thinking…**
-- `ai.preview_title` → **Suggestion**
 - `ai.accept` → **Insert (Enter)**
 - `ai.reject` → **Discard (Esc)**
 - `ai.offline` → **AI is unavailable offline.**
@@ -447,8 +478,6 @@ Tab or a tap changes scope. Enter sends the prompt and the displayed scope. The 
 The recovery offers only a complete file (`autosave.new`). It never offers a file that a failure cut off (`autosave.tmp`).
 - `storage.repair_failed` → **Repair failed. Check the project files on the card before retrying.**
 - `storage.sd_missing_title` → **No storage found**
-- `storage.sd_missing_body` → **Insert a microSD card to save your writing.**
-- `storage.sd_missing_action` → **Press Enter to retry**
 - `storage.recovery_title` → **Recovered text found**
 - `storage.recovery_body` → **Interrupted save. Choose a version to keep.**
 - `storage.recovery_restore` → **Restore**
@@ -482,7 +511,6 @@ The recovery offers only a complete file (`autosave.new`). It never offers a fil
 
 ### 3.12 Power + battery
 - `power.low_battery` → **Low battery. Please charge soon.**
-- `power.sleeping` → **Sleeping… Press any key to wake.**
 - `power.off_confirm` → **Power off now?**
 - `power.off_yes` → **Power off**
 - `power.off_no` → **Cancel**
@@ -512,7 +540,6 @@ The recovery offers only a complete file (`autosave.new`). It never offers a fil
 - `wifi.scan_failed` → **The scan for networks did not start. Try again.**
 - `wifi.connect_failed` → **The device cannot connect to {ssid}. Check the password and the network.**
 - `wifi.password_invalid` → **The password must have 8 to 63 characters.**
-- `wifi.unavailable` → **Wi-Fi cannot start. Check the Wi-Fi module.**
 
 ### 3.14 USB storage
 USB drive mode shares the SD (Secure Digital) card with a computer. The device reads the keys from `.env` when the drive mode ends. When each key of the file is on the device, the device asks whether it must delete the file. Section “Secrets handling” has the rule.
@@ -534,10 +561,17 @@ USB drive mode shares the SD (Secure Digital) card with a computer. The device r
 - `usb_storage.env_delete_failed` → **Could not delete .env. Delete it on your computer.**
 
 ### 3.15 Diagnostics
-The Diagnostics screen writes a text report to `/sdcard/Scribe/Logs/`. The report has no token and no key.
+The Diagnostics screen shows the facts of the device in a list. A row with a fact exports a text report to `/sdcard/Scribe/Logs/`. The report has no token and no key.
 - `diagnostics.title` → **Diagnostics**
-- `diagnostics.instruction` → **Press Enter to export logs | Esc to close**
-- `diagnostics.export` → **Export logs**
+- `diagnostics.instruction` → **Up/Down: Move  |  Enter: Select  |  Esc: Close**
+
+The screen has one row for each fact, then the row **Back**. The rows are the chip, the processor, the flash, the internal memory, PSRAM (or **PSRAM: not available**), the card, the battery, Wi-Fi, the clock in UTC, the time since the boot, the audio path, the sensor of movement, the temperature of the chip, the memory for direct memory access (DMA), the memory of LVGL, and the version of ESP-IDF.
+
+The row of the battery shows the voltage only when the monitor of the battery measures it. Without a value from the monitor, the voltage is an estimate.
+
+The Up and Down keys (and Tab and Shift+Tab) move the selection through the rows. Enter selects the row: a row with a fact exports the report, and **Back** closes the screen. A touch on **Back** closes the screen. A touch on a row with a fact moves the selection there.
+
+The report has the facts of the screen and more: the state of the clock, the largest free block of each memory, the addresses of the device in the network, and the settings. `DOCS.MD` section 3.11 has the lines of the report.
 - `diagnostics.export_done` → **Logs exported ✓**
 - `diagnostics.export_failed` → **Export failed. Try again.**
 
@@ -546,7 +580,7 @@ The Diagnostics screen writes a text report to `/sdcard/Scribe/Logs/`. The repor
 - `help.how_to_write_title` → **How to write**
 - `help.how_to_write_body` → **Start typing. The screen is your page.**
 - `help.shortcuts_title` → **Shortcuts**
-- `help.shortcuts_body` → **Esc - Menu<br>F1 / Hold Space - Status<br>Ctrl+S - Save<br>Ctrl+F - Find<br>Ctrl+E - Export<br>Ctrl+N - New project<br>Ctrl+O - Projects<br>Ctrl+M - Toggle mode<br>Ctrl+Shift+Up/Down - Brightness<br>Cmd+P / Win+P - AI prompt<br>Ctrl+Q - Power off<br>Ctrl+Z / Ctrl+Shift+Z - Undo/Redo<br>Ctrl+Y - Redo<br>Ctrl+C/X/V - Copy/Cut/Paste**
+- `help.shortcuts_body` → **Esc - Menu<br>F1 / Hold Space - Status<br>Ctrl+S - Save<br>Ctrl+F - Find<br>Ctrl+E - Export<br>Ctrl+N - New project<br>Ctrl+O - Projects<br>Ctrl+M - Toggle mode<br>Ctrl+Shift+Up/Down - Brightness<br>Cmd+P / Win+P - AI prompt<br>Ctrl+Q - Power off<br>Ctrl+Z / Ctrl+Shift+Z - Undo/Redo<br>Ctrl+Y - Redo<br>Ctrl+C/X/V - Copy/Cut/Paste<br>Ctrl+Left/Right - By word<br>Ctrl+Shift+Left/Right - Select words**
 - `help.saving_title` → **How saving works**
 - `help.saving_body` → **Your work is saved automatically. Press Ctrl+S to save manually and create snapshots.**
 - `help.export_title` → **How to export**
@@ -558,7 +592,6 @@ The Diagnostics screen writes a text report to `/sdcard/Scribe/Logs/`. The repor
 - `common.cancel` → **Cancel**
 - `common.save` → **Save**
 - `common.on` → **On**
-- `common.off` → **Off**
 - `project.untitled` → **Untitled**
 - `editor.clipboard_too_large` → **The selection is too large to copy.**
 
@@ -586,9 +619,11 @@ The Diagnostics screen writes a text report to `/sdcard/Scribe/Logs/`. The repor
 | **Arrow keys** | Move cursor |
 | **Shift + arrows** | Select |
 | **Ctrl+← / Ctrl+→** | Jump by word |
+| **Ctrl+Shift+← / Ctrl+Shift+→** | Select word by word. The spaces after a word are a part of the selection |
 | **Home / End** | Line start/end |
 | **Ctrl+Home / Ctrl+End** | Document start/end |
 | **Page Up / Page Down** | Scroll by page |
+| **Shift + Page Up / Page Down** | Select by page |
 | **Backspace / Delete** | Delete char |
 | **Ctrl+Backspace / Ctrl+Delete** | Delete word |
 | **Ctrl+Z / Ctrl+Shift+Z** | Undo / redo |
@@ -599,6 +634,13 @@ The Diagnostics screen writes a text report to `/sdcard/Scribe/Logs/`. The repor
 | **Ctrl+S** | “Save now” reassurance. The device saves at once. It makes a snapshot when the document changed since the last snapshot |
 | **Ctrl+M** | Toggle Draft / Revise |
 | **Cmd+P / Win+P** | AI prompt (only if AI is enabled; otherwise a toast tells how to turn AI on) |
+
+**The repeat of a held key.** A held key repeats 0.5 s after the press, then every 35 ms:
+characters, the arrow keys, Home, End, Page Up, Page Down, Backspace, and Delete. The repeat
+keeps Shift and Ctrl: a held Shift+Right extends the selection, a held Ctrl+Left jumps from
+word to word, and a held Ctrl+Shift+Right selects one word for each repeat. Enter, Tab, Space,
+and the function keys do not repeat. Each other key with Ctrl or Cmd runs one time for each
+press.
 
 ### 4.3 Editor — Revise Mode
 Everything in Draft Mode, plus:
@@ -743,7 +785,7 @@ We use **one “UI thread”** as the owner of LVGL and editor state.
 2. `kbd_host`  
    - USB HID host keyboard read  
    - Converts to `KeyEvent` and posts to `g_event_queue`
-3. `storage_task`  
+3. `storage_task` (`main/storage_task.cpp`)  
    - Receives `StorageRequest` with immutable document snapshot  
    - Serializes snapshot to SD safely (tmp + rename + snapshot rotate)  
    - Also: export, library flush, mount, format, USB drive mode, power off
@@ -760,7 +802,7 @@ Other tasks: `imu_task` (IMU samples), `audio_play` (sound playback), `lvgl_tick
 
 ### 6.3 Event queues
 - `g_event_queue`: `Event` values for the UI task. Input events, commands, results of the storage task, battery events. The UI task is the only reader.
-- `g_storage_queue`: `StorageRequest` pointers for the storage task: save, export, export of logs, library flush, mount, format, verify card, USB drive mode enter and exit, power off.
+- `g_storage_queue` (`main/storage_task.cpp`): `StorageRequest` pointers for the storage task: save, export, export of logs, library flush, mount, format, verify card, USB drive mode enter and exit, power off. The UI task is the only writer, and the storage task is the only reader. The functions that put an event in `g_event_queue` are in `main/app_event.h`.
 - `ai_event_queue_`: the deltas and the result of an AI request, for the UI task.
 - `wifi_event_queue_`: messages for the Wi‑Fi task.
 - `ui_call_queue_`: functions that another task wants to run on the UI task (`UIApp::runOnUi`).
@@ -835,7 +877,7 @@ When enabled, the device acts as a USB keyboard to the connected computer and �
 - Limits: 1 MB (megabyte) per document, and 16 projects in the queue.
 - Conflict behavior:
   - The device reads the SHA (secure hash algorithm) of the file on GitHub before it replaces the file. GitHub refuses a change that has an old SHA.
-  - On a conflict, the device writes `manuscript.conflict-YYYYMMDD-HHMM.md` in the same folder, and the HUD shows `Backup: conflict`.
+  - On a conflict, the device writes `manuscript.conflict-YYYYMMDD-HHMM.md` in the same folder. The HUD shows `Backup: synced ✓`. The screen **Cloud backup** shows the conflict in the color of a warning.
   - The local text stays as the truth.
 
 ### 6.9 Optional: AI (MVP4+)
@@ -874,9 +916,13 @@ scribe/
   diagram.json, wokwi.toml     Wokwi simulator
   main/
     app_main.cpp               Entry point, tasks, event routing, save logic
-    app_event.h                Event and EventType values
+    app_event.h/.cpp           Event and EventType values, and the functions that put an event in the queue
+    storage_task.h/.cpp        The storage task: its queue and the handlers of its requests
     app_build_info.h           Version
-    diagnostics_report.cpp     Text report of the Diagnostics screen
+    diagnostics_report.cpp     Collects the facts and the settings of the diagnostics report
+    diagnostics_text.cpp       The text of the diagnostics report, with no I/O
+    save_coordinator.h/.cpp   The decisions of the save logic (when a save starts, what a command that waits does)
+    storage_request.h/.cpp    The requests of the storage task and the numbers in its results
   components/
     scribe_editor/             Piece table, editor core, undo stack, line layout
     scribe_input/              Keyboard host, key map, key repeat, keybindings
@@ -913,14 +959,14 @@ scribe/
 - `sdkconfig.defaults` holds the complete configuration of the device. An existing `sdkconfig` file wins over every file in `SDKCONFIG_DEFAULTS`.
 - Device: `idf.py build`, `idf.py flash`, `idf.py monitor`.
 - Simulator (Wokwi): `idf.py -B build-wokwi -D SDKCONFIG=build-wokwi/sdkconfig -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.wokwi" build`. The simulator has its own configuration file. The build stops when the configuration file and `SDKCONFIG_DEFAULTS` do not agree.
-- Host tests: `make -C test run`. The CI (continuous integration) workflow builds them with CMake.
+- Host tests: `make -C test run`. The CI (continuous integration) workflow builds them with CMake. `make -C test ui` runs the tests of the screens, which need LVGL 9.4.0.
 - `partitions.csv` is the partition table of the device and of the simulator: 12 MB (megabytes) for the application and 3 MB for data.
 
 ### Logging
 - Unified log tag prefix: `SCRIBE_*`
 - The logs go to the serial port. The firmware writes no log file.
 - `/sdcard/Scribe/Logs/` holds the cursor position of each project (`state_<id>.json`) and the diagnostics reports.
-- The “Diagnostics” screen writes a text report, `diagnostics-<date>_<time>.txt`, with the state of the device. The report has no token and no key.
+- The “Diagnostics” screen writes a text report, `diagnostics-<date>_<time>.txt`, with the state of the device: the version, the time and the state of the clock, the resources of the chip, the card, the battery, the Wi-Fi, the audio path, the sensor of movement, and the settings. The report has no token and no key.
 
 ### Secrets handling
 - Store tokens and keys in NVS (non-volatile storage).
@@ -946,14 +992,51 @@ scribe/
   - reports the characters that it cannot send
 
 ### Unit tests (hosted)
+`make -C test run` builds and runs the 22 test programs below in about one minute. They need
+ESP-IDF for Unity and cJSON, and no device.
+
 - `test_piece_table`: insert and delete, snapshots, compaction, a small piece list while typing
 - `test_undo_stack`: undo and redo, the limits of the stack
-- `test_editor_core`: edit operations, UTF-8 (Unicode Transformation Format, 8-bit) characters, selection, movement by screen row, the piece list after random edits
+- `test_editor_core`: edit operations, UTF-8 (Unicode Transformation Format, 8-bit) characters, selection (also word by word), movement by screen row, the piece list after random edits
 - `test_line_layout`: the rows of a wrapped line, and movement by row
-- `test_keybinding`: the shortcuts of the keyboard, and the repeat of a held key
-- `test_keymap`: the characters of each keyboard layout, dead keys, AltGr, Caps Lock
-- `test_key_report_tracker`: the keys that a report of the keyboard pressed and released, and the repeat of a held key
+- `test_editor_agreement`: 80,000 random edits against a plain-string reference, and the text of snapshots made on a second thread
+- `test_keymap`: the characters of each keyboard layout (US, UK, German, French, Croatian), dead keys, AltGr (right Alt), Caps Lock. US is the default layout, and the settings file names the same five layouts.
+- `test_key_report_tracker`: the keys that a report of the keyboard pressed and released, and the repeat timing
+- `test_ble_hid`: the devices that the Bluetooth keyboard accepts
+- `test_key_pipeline`: reports of the keyboard to key events, the repeat of a held key (also with Shift and Ctrl), the reset
+- `test_keybinding`: the shortcuts of the keyboard, text input, the selection word by word, and the clipboard
+- `test_send_text`: the loop of "Send to Computer" on a fake of a computer, and what the Export screen shows after a send
 - `test_fonts`: the generated fonts have each character that the keyboard layouts type, and each font has a Latin font
+- `test_wifi_policy`: the two modes of the Wi-Fi, the on-demand holders, the backoff, the grace period
+- `test_backup_queue`: the rules of the cloud backup
+- `test_ai_context`: the text that goes into a request of the writing assistant
+- `test_ai_request`: the number of an AI request, the events of a cancelled request, and the time limit of two minutes
+- `test_save_coordinator`: the decisions of the save logic
+- `test_diagnostics_report`: the text of the diagnostics report: the sections, the state of the clock, the memory, the battery, the addresses of the device, the settings
+- `test_storage_request`: the types of the requests of the storage task, and the numbers in the events of its results
+- `test_file_utils`: the SD exporter, and the file helpers with a card that fails
+- `test_storage_recovery`: the save of a manuscript and the recovery after a power cut or a failed save
+- `test_storage_metadata`: `settings.json`, the session state files, and `library.json` with a card that fails
+
+### Tests of the screens (hosted)
+`make -C test ui` runs `test_ui_screens`: the screens of the firmware on LVGL 9.4.0, without a
+display. The tests play the keys and the touch screen, read the objects, and check the
+configuration of LVGL against the configuration of the device. The tests cover the keyboard
+layout (US is the default, the menu item, the list of the layouts, the row of the first-run
+screen), the Settings screen, the menu, the first-run screen, the Back item of the Advanced
+settings, the Diagnostics screen (the rows at each scale of the interface, the keys, the touch
+screen), the memory that each screen needs from the 128 KiB pool of LVGL, the lists of the
+interface (each list comes from `Theme::createList()`, no list clips its children at rounded
+corners, and no draw asks LVGL for a temporary buffer), the text rows (`Theme::createTextRow()`:
+the look, the memory, and the colors after a change of the theme), and the strings of the user
+interface (each key of the sources is in the file, no key of the file appears twice, and each key
+of the file has a reader). `test/test_ui_screens.cpp` has 52 tests.
+
+The target needs the LVGL of the component manager, which is in the tree after
+`idf.py reconfigure`. The CI (continuous integration) has a checkout of the tag `v9.4.0`:
+give its directory with `make ui LVGL_DIR=<path>` or `cmake ... -DLVGL_DIR=<path>`.
+`SCRIBE_UI_SHOTS=<folder>` writes an image of some screens. `SCRIBE_UI_TREE=1` prints the
+objects of the screens with their coordinates.
 
 ### On-device test scripts
 - 30-minute continuous typing soak test
@@ -1053,24 +1136,28 @@ All software components are fully implemented and wired together, including:
 - Complete HUD overlay with color-coded states
 - Complete Toast notification system
 - Complete theme system with light/dark modes
-- Complete display driver abstraction with buffer management
-- Complete MIPI-DSI display driver with ST7789/ILI9341 panel support
-- Complete SPI interface for display communication
+- Display of the device: panel ST7123 over MIPI-DSI through the Board Support Package of
+  the Tab5, with the LVGL port (`components/scribe_ui/mipi_dsi_display.*`). The touch screen
+  is GT911 or ST7123.
+- Display of the simulator: panel ILI9341 over SPI. The device and the simulator have no
+  other panel driver.
 - Complete recovery of a save that a power loss stopped
 - Complete battery monitoring with the INA226 power monitor and charging detection
 - All screens and navigation
 
 Hardware integration notes:
 - GPIO pin assignments are configurable and documented in code
-- Panel-specific initialization sequences are implemented
-- Orientation control is supported
-- Backlight control interface is provided
-- Display fallback chain: MIPI-DSI → Generic driver
+- The Board Support Package of the Tab5 has the initialization sequences of the panel of the
+  device. `mipi_dsi_display.cpp` has the commands of the panel ILI9341 for the simulator.
+- Orientation control and backlight control: `components/scribe_ui/mipi_dsi_display.h`
+- Display fallback for the simulator only, without a panel: LVGL draws in its buffers, and no
+  pixel leaves the device. There is no flush to a panel, no rotation, no backlight, and no
+  power control. The device has no fallback: the firmware stops when its panel does not start.
 - Battery monitoring reads the INA226 power monitor over I2C (Inter-Integrated Circuit)
 
 Hardware testing and validation remaining:
 1. Verify GPIO pin assignments match Tab5 hardware (display, battery, USB)
-2. Adjust SPI frequency for optimal performance
+2. Adjust the SPI frequency of the simulator for the best display speed
 3. Fine-tune display timings if needed
 4. Integration and performance tests (require hardware)
 5. Touch controller check on the device (landscape and portrait)

@@ -139,12 +139,6 @@ esp_err_t PowerManager::wake() {
     return ESP_OK;
 }
 
-esp_err_t PowerManager::requestPowerOff() {
-    ESP_LOGI(TAG, "Power off requested - confirmation should be shown by UI");
-    // UI should show confirmation dialog before calling powerOff()
-    return ESP_OK;
-}
-
 esp_err_t PowerManager::powerOff() {
     ESP_LOGI(TAG, "Shutting down...");
 

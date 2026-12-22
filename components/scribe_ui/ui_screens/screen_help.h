@@ -14,7 +14,6 @@ public:
 
     void init();
     void show();
-    void hide();
 
     void setCloseCallback(CloseCallback cb) { close_cb_ = cb; }
 

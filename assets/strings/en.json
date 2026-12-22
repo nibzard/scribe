@@ -6,18 +6,19 @@
     "back": "Back",
     "cancel": "Cancel",
     "save": "Save",
-    "on": "On",
-    "off": "Off"
+    "on": "On"
   },
   "editor": {
     "undo_lost": "That change is too large to undo. Earlier changes can't be undone either.",
-    "document_full": "The document is at the size limit of the device. Nothing was added."
+    "document_full": "The document is at the size limit of the device. Nothing was added.",
+    "clipboard_too_large": "The selection is too large to copy."
   },
   "boot": {
     "tagline": "Open. Type. Your words are safe."
   },
   "first_run": {
     "tip": "Start typing to write. Press Esc for menu. Hold Space for status.",
+    "layout_hint": "Change it with the Left and Right keys.",
     "dismiss": "Press Enter to continue"
   },
   "hud": {
@@ -37,7 +38,6 @@
     "backup_syncing": "Backup: syncing\u2026",
     "backup_synced": "Backup: synced \u2713",
     "backup_failed": "Backup: failed",
-    "backup_conflict": "Backup: conflict",
     "ai_off": "AI: off",
     "ai_on": "AI: on"
   },
@@ -49,6 +49,7 @@
     "find": "Find",
     "export": "Export",
     "settings": "Settings",
+    "keyboard_layout": "Keyboard layout",
     "help": "Help",
     "sleep": "Sleep",
     "power_off": "Power off"
@@ -106,8 +107,6 @@
   "settings": {
     "title": "Settings",
     "theme": "Theme",
-    "theme_light": "Light",
-    "theme_dark": "Dark",
     "theme_scribe_light": "Scribe Light",
     "theme_scribe_dark": "Scribe Dark",
     "theme_dracula": "Dracula",
@@ -121,7 +120,6 @@
     "orientation_portrait": "Portrait",
     "orientation_landscape_inverted": "Landscape (inverted)",
     "orientation_portrait_inverted": "Portrait (inverted)",
-    "orientation_restart": "Restarting to apply orientation\u2026",
     "font_size": "Font size",
     "margin": "Margins",
     "margin_small": "Small",
@@ -135,10 +133,12 @@
     "font_montserrat": "Montserrat",
     "font_dejavu": "DejaVu Sans",
     "font_ubuntu": "Ubuntu",
-    "font_small": "Small",
-    "font_medium": "Medium",
-    "font_large": "Large",
     "keyboard_layout": "Keyboard layout",
+    "layout_us": "US (English)",
+    "layout_uk": "UK (English)",
+    "layout_de": "German (QWERTZ)",
+    "layout_fr": "French (AZERTY)",
+    "layout_hr": "Croatian (QWERTZ)",
     "auto_sleep": "Auto-sleep",
     "autosave_interval": "Autosave interval",
     "brightness": "Brightness",
@@ -199,8 +199,7 @@
     "scan_busy": "A scan or a connection is in progress. Try again in a moment.",
     "scan_failed": "The scan for networks did not start. Try again.",
     "connect_failed": "The device cannot connect to {ssid}. Check the password and the network.",
-    "password_invalid": "The password must have 8 to 63 characters.",
-    "unavailable": "Wi-Fi cannot start. Check the Wi-Fi module."
+    "password_invalid": "The password must have 8 to 63 characters."
   },
   "backup": {
     "title": "Cloud backup",
@@ -276,9 +275,7 @@
     "too_large": "Over 16 KiB",
     "input_error": "Nothing sent. Use a shorter prompt or select a smaller passage.",
     "prompt_empty": "Type a prompt first.",
-    "magic_bar_placeholder": "Ask AI to rewrite, continue, or summarize\u2026",
     "generating": "Thinking\u2026",
-    "preview_title": "Suggestion",
     "accept": "Insert (Enter)",
     "reject": "Discard (Esc)",
     "offline": "AI is unavailable offline.",
@@ -293,8 +290,6 @@
   },
   "storage": {
     "sd_missing_title": "No storage found",
-    "sd_missing_body": "Insert a microSD card to save your writing.",
-    "sd_missing_action": "Press Enter to retry",
     "recovery_title": "Recovered text found",
     "recovery_body": "Interrupted save. Choose a version to keep.",
     "recovery_saved_version": "On the card (%u words)",
@@ -351,7 +346,6 @@
   },
   "power": {
     "low_battery": "Low battery. Please charge soon.",
-    "sleeping": "Sleeping\u2026 Press any key to wake.",
     "off_confirm": "Power off now?",
     "off_yes": "Power off",
     "off_no": "Cancel",
@@ -362,7 +356,7 @@
     "how_to_write_title": "How to write",
     "how_to_write_body": "Start typing. The screen is your page.",
     "shortcuts_title": "Shortcuts",
-    "shortcuts_body": "Esc - Menu\nF1 / Hold Space - Status\nCtrl+S - Save\nCtrl+F - Find\nCtrl+E - Export\nCtrl+N - New project\nCtrl+O - Projects\nCtrl+M - Toggle mode\nCtrl+Shift+Up/Down - Brightness\nCmd+P / Win+P - AI prompt\nCtrl+Q - Power off\nCtrl+Z / Ctrl+Shift+Z - Undo/Redo\nCtrl+Y - Redo\nCtrl+C/X/V - Copy/Cut/Paste",
+    "shortcuts_body": "Esc - Menu\nF1 / Hold Space - Status\nCtrl+S - Save\nCtrl+F - Find\nCtrl+E - Export\nCtrl+N - New project\nCtrl+O - Projects\nCtrl+M - Toggle mode\nCtrl+Shift+Up/Down - Brightness\nCmd+P / Win+P - AI prompt\nCtrl+Q - Power off\nCtrl+Z / Ctrl+Shift+Z - Undo/Redo\nCtrl+Y - Redo\nCtrl+C/X/V - Copy/Cut/Paste\nCtrl+Left/Right - By word\nCtrl+Shift+Left/Right - Select words",
     "saving_title": "How saving works",
     "saving_body": "Your work is saved automatically. Press Ctrl+S to save manually and create snapshots.",
     "export_title": "How to export",
@@ -371,15 +365,11 @@
   },
   "diagnostics": {
     "title": "Diagnostics",
-    "instruction": "Press Enter to export logs | Esc to close",
-    "export": "Export logs",
+    "instruction": "Up/Down: Move  |  Enter: Select  |  Esc: Close",
     "export_done": "Logs exported \u2713",
     "export_failed": "Export failed. Try again."
   },
   "project": {
     "untitled": "Untitled"
-  },
-  "editor": {
-    "clipboard_too_large": "The selection is too large to copy."
   }
 }

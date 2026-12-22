@@ -2,13 +2,16 @@
 #include "../scribe_hw/tab5_rx8130.h"
 #include <esp_log.h>
 #include <esp_sntp.h>
+#include <atomic>
 #include <time.h>
 #include <sys/time.h>
 #include <string>
 
 static const char* TAG = "SCRIBE_TIME";
 
-static bool time_synced = false;
+// The network task sets the flag when a time server sets the clock. The Diagnostics screen and
+// the diagnostics report read it from the UI task, thus the flag is atomic.
+static std::atomic<bool> time_synced{false};
 static tab5::Rx8130 rtc;
 static bool rtc_ready = false;
 
@@ -27,7 +30,7 @@ static void set_default_time() {
 
 static void time_sync_notification(struct timeval *tv) {
     ESP_LOGI(TAG, "Time synchronized");
-    time_synced = true;
+    time_synced.store(true);
 
     if (rtc_ready && tv) {
         time_t now = tv->tv_sec;
@@ -64,7 +67,7 @@ void startSNTP() {
 }
 
 bool isTimeSynced() {
-    return time_synced;
+    return time_synced.load();
 }
 
 std::string getCurrentTimeISO() {

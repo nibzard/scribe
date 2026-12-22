@@ -16,10 +16,15 @@ jobs:
       - name: Fetch ESP-IDF (Unity)
         run: git clone --depth 1 --branch v5.5.1 --recurse-submodules --shallow-submodules https://github.com/espressif/esp-idf.git "${RUNNER_TEMP}/esp-idf"
 
+      # The tests of the screens need LVGL v9.4.0, the version of dependencies.lock. The runner
+      # has no component manager: the sources of the tag are the same code.
+      - name: Fetch LVGL (the tests of the screens)
+        run: git clone --depth 1 --branch v9.4.0 https://github.com/lvgl/lvgl.git "${RUNNER_TEMP}/lvgl"
+
       - name: Configure
         env:
           IDF_PATH: ${{ runner.temp }}/esp-idf
-        run: cmake -S test -B build-host-tests
+        run: cmake -S test -B build-host-tests -DLVGL_DIR="${RUNNER_TEMP}/lvgl"
 
       - name: Build
         env:
@@ -30,3 +35,17 @@ jobs:
         env:
           IDF_PATH: ${{ runner.temp }}/esp-idf
         run: ctest --test-dir build-host-tests --output-on-failure
+
+      # The Forgejo tool talks to the host of the repository. Its tests use a small
+      # server on the runner and need no token. Its tests of the remote of a
+      # repository make an empty repository with git in a temporary folder, because
+      # the remote of this checkout is on GitHub. The tests of the tool that lists
+      # the unused code read a small map of the link. The tests of the two tools
+      # of the configuration write small trees in a temporary folder.
+      - name: Test the tools
+        run: python3 -m unittest tools/test_forgejo.py tools/test_unused_code.py tools/test_check_managed_components.py tools/test_check_sdkconfig.py
+
+      # The repository tracks the sources of `managed_components/`. The check compares
+      # each file with the manifest of the registry and with the local patches.
+      - name: Check the managed components
+        run: python3 tools/check_managed_components.py

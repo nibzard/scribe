@@ -63,7 +63,9 @@ struct KeyEvent {
     // True when it makes sense that the held key repeats: text input, cursor movement,
     // and the deletion of characters. Enter and Tab do not repeat. A held Enter must not
     // confirm a dialog again, and it must not put many line breaks in the document.
-    // A key with Ctrl or Meta is a shortcut. A shortcut runs one time for each press.
+    // The keys in the list repeat also with Ctrl or Shift: a held Ctrl+Left jumps from word
+    // to word, and a held Shift+Right extends the selection. Each other key with Ctrl or
+    // Meta is a shortcut. A shortcut runs one time for each press.
     bool canRepeat() const {
         switch (key) {
             case Key::LEFT:

@@ -13,65 +13,30 @@
 #error "The Latin fonts need CONFIG_LV_USE_FONT_COMPRESSED. Enable it in sdkconfig.defaults."
 #endif
 
-extern "C" {
-extern const unsigned char _binary_montserrat_ttf_start[];
-extern const unsigned char _binary_montserrat_ttf_end[];
-extern const unsigned char _binary_dejavu_ttf_start[];
-extern const unsigned char _binary_dejavu_ttf_end[];
-extern const unsigned char _binary_ubuntu_ttf_start[];
-extern const unsigned char _binary_ubuntu_ttf_end[];
-}
+// Each font of the firmware is a font that the generator made (generated/) or a font that LVGL
+// builds in. The firmware has no engine for TrueType fonts: TinyTTF of LVGL stopped with a store
+// access fault in its font cache on the ESP32-P4 (`LESSONS_LEARNED.md`, notes of 2026-01), and
+// step 10 of `docs/plans/remediation.md` removed its code and the three embedded TrueType files.
 
 namespace {
+// A family of the editor font. Its fonts are in kEditorFontFamilies and in kLatinFontFamilies.
 struct FontFamilyDefinition {
     const char* id;
     const char* label_key;
-    const unsigned char* data;
-    size_t size;
 };
 
-constexpr int kUiFontCacheSize = 256;
-// Avoid TinyTTF cache eviction crashes on ESP32-P4 by disabling editor glyph caching.
-constexpr int kEditorFontCacheSize = 0;
-// Temporary safety switch: disable TinyTTF usage until cache corruption is resolved.
-constexpr bool kEnableTinyTtf = false;
+// The size in pixels of each role of the user interface, before the scale.
 constexpr int kUiFontBaseSizes[] = {14, 16, 20, 24};
 
+// The families of the editor font, in the order of the setting.
 const FontFamilyDefinition kFontFamilies[] = {
-    {
-        "montserrat",
-        "settings.font_montserrat",
-        _binary_montserrat_ttf_start,
-        static_cast<size_t>(_binary_montserrat_ttf_end - _binary_montserrat_ttf_start)
-    },
-    {
-        "dejavu",
-        "settings.font_dejavu",
-        _binary_dejavu_ttf_start,
-        static_cast<size_t>(_binary_dejavu_ttf_end - _binary_dejavu_ttf_start)
-    },
-    {
-        "ubuntu",
-        "settings.font_ubuntu",
-        _binary_ubuntu_ttf_start,
-        static_cast<size_t>(_binary_ubuntu_ttf_end - _binary_ubuntu_ttf_start)
-    }
+    {"montserrat", "settings.font_montserrat"},
+    {"dejavu", "settings.font_dejavu"},
+    {"ubuntu", "settings.font_ubuntu"},
 };
 
 constexpr size_t kUiFontRoleCount = sizeof(kUiFontBaseSizes) / sizeof(kUiFontBaseSizes[0]);
 static_assert(kUiFontRoleCount == 4, "UiFontRole count mismatch");
-
-struct EditorFontEntry {
-    const FontFamilyDefinition* family = nullptr;
-    lv_font_t* font = nullptr;
-    int size_px = 0;
-};
-
-#if LV_USE_TINY_TTF
-static lv_font_t* ui_fonts[kUiFontRoleCount] = {nullptr, nullptr, nullptr, nullptr};
-static int ui_font_sizes[kUiFontRoleCount] = {0, 0, 0, 0};
-static EditorFontEntry editor_fonts[sizeof(kFontFamilies) / sizeof(kFontFamilies[0])];
-#endif
 
 static int current_ui_scale = Theme::UI_SCALE_DEFAULT;
 static const char* kDefaultEditorFontId = "montserrat";
@@ -332,43 +297,6 @@ const FontChain& fontChain() {
     return kChain;
 }
 
-#if LV_USE_TINY_TTF
-lv_font_t* createTinyTtfFont(const FontFamilyDefinition& family, int size_px, size_t cache_size) {
-    if (!family.data || family.size == 0) {
-        return nullptr;
-    }
-    lv_font_t* font = lv_tiny_ttf_create_data_ex(family.data, family.size, size_px,
-                                                 LV_FONT_KERNING_NORMAL, cache_size);
-    return font;
-}
-#endif
-
-void refreshUiFonts() {
-#if LV_USE_TINY_TTF
-    if (!kEnableTinyTtf) {
-        return;
-    }
-    const FontFamilyDefinition* family = findFontFamily(kDefaultEditorFontId);
-    if (!family) {
-        family = &kFontFamilies[0];
-    }
-    for (size_t i = 0; i < kUiFontRoleCount; ++i) {
-        int target_size = Theme::scalePx(kUiFontBaseSizes[i]);
-        if (target_size < 1) {
-            target_size = 1;
-        }
-        if (!ui_fonts[i]) {
-            ui_fonts[i] = createTinyTtfFont(*family, target_size, kUiFontCacheSize);
-            ui_font_sizes[i] = target_size;
-        } else if (ui_font_sizes[i] != target_size) {
-            lv_tiny_ttf_set_size(ui_fonts[i], target_size);
-            ui_font_sizes[i] = target_size;
-        }
-    }
-#else
-#endif
-}
-
 } // namespace
 
 namespace Theme {
@@ -383,7 +311,6 @@ void setUiScalePercent(int percent) {
         return;
     }
     current_ui_scale = percent;
-    refreshUiFonts();
 }
 
 int getUiScalePercent() {
@@ -445,10 +372,6 @@ int rowButtonOffset(int index, int count) {
     return steps * (rowButtonWidth(count) + rowButtonGap()) / 2;
 }
 
-const char* getDefaultEditorFontId() {
-    return kDefaultEditorFontId;
-}
-
 const char* getEditorFontLabelKey(const char* id) {
     const FontFamilyDefinition* family = findFontFamily(id);
     if (family) {
@@ -483,10 +406,6 @@ const char* getEditorFontIdByIndex(size_t index) {
     return kFontFamilies[index].id;
 }
 
-int getEditorFontIndex(const char* id) {
-    return static_cast<int>(getFontFamilyIndex(id ? id : kDefaultEditorFontId));
-}
-
 int clampEditorFontSize(int size_px) {
     if (size_px < FONT_SIZE_MIN) {
         return FONT_SIZE_MIN;
@@ -497,6 +416,49 @@ int clampEditorFontSize(int size_px) {
     return size_px;
 }
 
+size_t getEditorFontSizeCount() {
+    return kEditorFontFamilies[0].count;
+}
+
+int getEditorFontSize(size_t index) {
+    const EditorFontFamilyMap& family = kEditorFontFamilies[0];
+    if (family.count == 0) {
+        return FONT_SIZE_DEFAULT;
+    }
+    if (index >= family.count) {
+        index = family.count - 1;
+    }
+    return family.fonts[index].size_px;
+}
+
+int nearestEditorFontSize(int size_px) {
+    const ScribeFontEntry* entry = nearestFont(kEditorFontFamilies[0], size_px);
+    return entry ? entry->size_px : FONT_SIZE_DEFAULT;
+}
+
+int stepEditorFontSize(int size_px, int direction) {
+    const size_t count = getEditorFontSizeCount();
+    if (count == 0 || direction == 0) {
+        return nearestEditorFontSize(size_px);
+    }
+    if (direction > 0) {
+        // The first size above `size_px`, or the largest size.
+        for (size_t i = 0; i < count; ++i) {
+            if (kEditorFontFamilies[0].fonts[i].size_px > size_px) {
+                return kEditorFontFamilies[0].fonts[i].size_px;
+            }
+        }
+        return kEditorFontFamilies[0].fonts[count - 1].size_px;
+    }
+    // The last size below `size_px`, or the smallest size.
+    for (size_t i = count; i > 0; --i) {
+        if (kEditorFontFamilies[0].fonts[i - 1].size_px < size_px) {
+            return kEditorFontFamilies[0].fonts[i - 1].size_px;
+        }
+    }
+    return kEditorFontFamilies[0].fonts[0].size_px;
+}
+
 const lv_font_t* getBuiltinFont(int size_px) {
     const BuiltinFont* builtin = nearestBuiltinFont(size_px);
     return builtin ? fontChain().withLatinFallback(builtin->font) : LV_FONT_DEFAULT;
@@ -504,30 +466,6 @@ const lv_font_t* getBuiltinFont(int size_px) {
 
 const lv_font_t* getEditorFont(const char* font_id, int size_px) {
     size_px = clampEditorFontSize(size_px);
-#if LV_USE_TINY_TTF
-    if (kEnableTinyTtf) {
-        const FontFamilyDefinition* family = findFontFamily(font_id);
-        if (!family) {
-            family = findFontFamily(kDefaultEditorFontId);
-            if (!family) {
-                family = &kFontFamilies[0];
-            }
-        }
-        size_t index = getFontFamilyIndex(family->id);
-        EditorFontEntry& entry = editor_fonts[index];
-        if (!entry.font) {
-            entry.font = createTinyTtfFont(*family, size_px, kEditorFontCacheSize);
-            entry.family = family;
-            entry.size_px = size_px;
-        } else if (entry.size_px != size_px) {
-            lv_tiny_ttf_set_size(entry.font, size_px);
-            entry.size_px = size_px;
-        }
-        if (entry.font) {
-            return entry.font;
-        }
-    }
-#endif
 
     const EditorFontFamilyMap* family = findFamily(kEditorFontFamilies, font_id);
     if (!family) {
@@ -540,20 +478,11 @@ const lv_font_t* getEditorFont(const char* font_id, int size_px) {
     return getBuiltinFont(size_px);
 }
 
+// The fonts of the user interface are the fonts that LVGL builds in, at the scaled size of
+// the role.
 const lv_font_t* getUIFont(UiFontRole role) {
-#if LV_USE_TINY_TTF
-    if (!kEnableTinyTtf) {
-        int fallback_size = kUiFontBaseSizes[static_cast<size_t>(role)];
-        return getBuiltinFont(scalePx(fallback_size));
-    }
-    refreshUiFonts();
-    size_t index = static_cast<size_t>(role);
-    if (index < kUiFontRoleCount && ui_fonts[index]) {
-        return ui_fonts[index];
-    }
-#endif
-    int fallback_size = kUiFontBaseSizes[static_cast<size_t>(role)];
-    return getBuiltinFont(scalePx(fallback_size));
+    const int base_size = kUiFontBaseSizes[static_cast<size_t>(role)];
+    return getBuiltinFont(scalePx(base_size));
 }
 
 } // namespace Theme

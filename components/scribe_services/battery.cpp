@@ -72,10 +72,6 @@ esp_err_t Battery::init() {
     return ESP_OK;
 }
 
-void Battery::deinit() {
-    // No dynamic resources to release.
-}
-
 esp_err_t Battery::readCellVoltage(float& out) {
     if (!ina226_ready_) {
         return ESP_ERR_NOT_SUPPORTED;
@@ -143,10 +139,6 @@ int Battery::voltageToPercentage(float voltage) {
 bool Battery::isLow() const {
     // An estimate is not a measurement: do not warn the user about an empty battery.
     return has_monitor_value_.load() && percentage_.load() <= 20;
-}
-
-bool Battery::isCritical() const {
-    return has_monitor_value_.load() && percentage_.load() <= 5;
 }
 
 int Battery::getPercentage() const {

@@ -143,12 +143,6 @@ void ScreenAIPrompt::hide() {
     visible_ = false;
 }
 
-void ScreenAIPrompt::clearPrompt() {
-    if (prompt_input_) {
-        lv_textarea_set_text(prompt_input_, "");
-    }
-}
-
 void ScreenAIPrompt::appendPromptText(const std::string& text) {
     if (!prompt_input_ || text.empty()) {
         return;

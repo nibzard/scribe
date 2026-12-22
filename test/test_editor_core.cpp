@@ -58,6 +58,83 @@ void test_move_cursor_word(void) {
     TEST_ASSERT_EQUAL(0, editor.getCursor().pos);
 }
 
+// Ctrl+Shift+Left and Ctrl+Shift+Right select the text word by word (issue #29). The
+// boundary is the boundary of `moveCursorWord`: the spaces after a word are a part of it.
+void test_move_cursor_word_select(void) {
+    EditorCore editor;
+    editor.load("hello world, again");
+
+    editor.moveCursor(0);
+    editor.moveCursorWordSelect(1);
+    TEST_ASSERT_EQUAL_STRING("hello ", editor.getSelectedText().c_str());
+    TEST_ASSERT_EQUAL(6, editor.getCursor().pos);
+
+    // The punctuation and the spaces after the word are in the selection.
+    editor.moveCursorWordSelect(1);
+    TEST_ASSERT_EQUAL_STRING("hello world, ", editor.getSelectedText().c_str());
+    TEST_ASSERT_EQUAL(13, editor.getCursor().pos);
+
+    // The start of the selection stays when the user goes back.
+    editor.moveCursorWordSelect(-1);
+    TEST_ASSERT_EQUAL_STRING("hello ", editor.getSelectedText().c_str());
+    TEST_ASSERT_EQUAL(6, editor.getCursor().pos);
+
+    // At the start of the selection, the selection ends. The ends of the document stop it.
+    editor.moveCursorWordSelect(-1);
+    TEST_ASSERT_FALSE(editor.hasSelection());
+    editor.moveCursorWordSelect(-1);
+    TEST_ASSERT_FALSE(editor.hasSelection());
+    TEST_ASSERT_EQUAL(0, editor.getCursor().pos);
+
+    editor.moveCursorDocumentEnd();
+    editor.moveCursorWordSelect(1);
+    TEST_ASSERT_FALSE(editor.hasSelection());
+    TEST_ASSERT_EQUAL(18, editor.getCursor().pos);
+}
+
+void test_move_cursor_word_select_from_the_middle_of_a_word(void) {
+    EditorCore editor;
+    editor.load("hello world");
+
+    // To the right: the rest of the word and the spaces.
+    editor.moveCursor(3);
+    editor.moveCursorWordSelect(1);
+    TEST_ASSERT_EQUAL_STRING("lo ", editor.getSelectedText().c_str());
+
+    // To the left: from the start of the word to the cursor.
+    editor.clearSelection();
+    editor.moveCursor(9);  // "hello wor|ld"
+    editor.moveCursorWordSelect(-1);
+    TEST_ASSERT_EQUAL_STRING("wor", editor.getSelectedText().c_str());
+    TEST_ASSERT_EQUAL(6, editor.getCursor().pos);
+
+    // An edit replaces the selection.
+    editor.insert("X");
+    TEST_ASSERT_EQUAL_STRING("hello Xld", editor.getText().c_str());
+}
+
+void test_utf8_word_select(void) {
+    EditorCore editor;
+    // "Župa voda": Ž is 2 bytes. Ž=0..1 u=2 p=3 a=4 ' '=5 v=6
+    editor.load("\xC5\xBD"
+                "upa voda");
+
+    editor.moveCursor(0);
+    editor.moveCursorWordSelect(1);
+    TEST_ASSERT_EQUAL_STRING("\xC5\xBD"
+                             "upa ",
+                             editor.getSelectedText().c_str());
+    TEST_ASSERT_EQUAL(6, editor.getCursor().pos);
+
+    // Past the start of the selection, the selection grows to the other side: only Ž.
+    editor.moveCursor(2);
+    editor.moveCursorWordSelect(1);
+    TEST_ASSERT_EQUAL_STRING("upa ", editor.getSelectedText().c_str());
+    editor.moveCursorWordSelect(-1);
+    TEST_ASSERT_EQUAL_STRING("\xC5\xBD", editor.getSelectedText().c_str());
+    TEST_ASSERT_EQUAL(0, editor.getCursor().pos);
+}
+
 void test_move_cursor_line_clamps_column(void) {
     EditorCore editor;
     editor.load("abcd\nxy\n12345");
@@ -263,7 +340,7 @@ void test_undo_redo_delete_char(void) {
 // Find and Utility Tests
 // ============================================================================
 
-void test_find_helpers(void) {
+void test_find_gives_each_match_without_overlap(void) {
     EditorCore editor;
     editor.load("aba aba");
 
@@ -274,9 +351,11 @@ void test_find_helpers(void) {
     TEST_ASSERT_EQUAL(4, matches[1].start);
     TEST_ASSERT_EQUAL(7, matches[1].end);
 
-    TEST_ASSERT_EQUAL(4, editor.findNext("aba", 1));
-    TEST_ASSERT_EQUAL(0, editor.findPrev("aba", 3));
-    TEST_ASSERT_EQUAL(4, editor.findPrev("aba", 6));
+    // An empty text and a missing text give no match. Matches do not overlap.
+    TEST_ASSERT_EQUAL(0, editor.find("").size());
+    TEST_ASSERT_EQUAL(0, editor.find("none").size());
+    editor.load("aaaa");
+    TEST_ASSERT_EQUAL(2, editor.find("aa").size());
 }
 
 // ============================================================================
@@ -955,6 +1034,9 @@ int main(void) {
     RUN_TEST(test_load_sets_counts_and_cursor);
     RUN_TEST(test_move_cursor_relative_bounds);
     RUN_TEST(test_move_cursor_word);
+    RUN_TEST(test_move_cursor_word_select);
+    RUN_TEST(test_move_cursor_word_select_from_the_middle_of_a_word);
+    RUN_TEST(test_utf8_word_select);
     RUN_TEST(test_move_cursor_line_clamps_column);
     RUN_TEST(test_move_cursor_line_start_end);
     RUN_TEST(test_select_range_and_text);
@@ -969,7 +1051,7 @@ int main(void) {
     RUN_TEST(test_delete_word_backward);
     RUN_TEST(test_undo_redo_insert_sequence);
     RUN_TEST(test_undo_redo_delete_char);
-    RUN_TEST(test_find_helpers);
+    RUN_TEST(test_find_gives_each_match_without_overlap);
     RUN_TEST(test_utf8_backspace_removes_one_character);
     RUN_TEST(test_utf8_forward_delete_removes_one_character);
     RUN_TEST(test_utf8_cursor_moves_by_character);
