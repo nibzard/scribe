@@ -503,15 +503,24 @@ do the same work. In a program that runs the row alone, callgrind counts 4,843,4
 difference is in the page faults of the host. The measured part makes 4,825 faults against
 1,923 before, and 1,980 against 1,004 before. One fault costs 1 to 2 µs.
 
-The second row shows the cause. `fb10fd8` removed the copy of the text of an edit that is
+The second row has one cause. `fb10fd8` removed the copy of the text of an edit that is
 too large for the undo stack. The copy left 4 MB of the heap that the next edit used for one
 of its two buffers, thus that buffer made no page fault. Now both buffers come from new
 pages, and the kernel maps a page at its first write. In one process, a variant of `a1c9614`
 with the copy again reads 2,247–2,473 µs and makes 1,004 faults. `4fce4eb` reads
-2,358–2,506 µs with 1,004 faults, and `a1c9614` reads 3,341–3,688 µs with 1,981 faults. The
-first row has the same cause at the scale of the whole program. Alone, each source tree
-makes 977 to 1,923 faults and reads 4.5–6.6 ms. The device has no lazy pages, thus the
-difference does not reach the device.
+2,358–2,506 µs with 1,004 faults, and `a1c9614` reads 3,341–3,688 µs with 1,981 faults.
+
+The first row has another cause: `fb10fd8` no longer makes a second copy of the text of each
+undo command. The old `insert()` built the command with one copy of the text, and the old
+`push()` copied the command into the stack. The row makes no edit that is too large for the
+undo stack, thus the cause of the second row does not apply to it. A variant of `a1c9614` with
+the second copy again (`stack_.push_back(cmd)`) reads 4,726–5,017 µs in the whole program,
+where `4fce4eb` reads 4,786–4,934 µs and `a1c9614` reads 8,343–8,981 µs. A program that counts
+the faults gives 1,923 for the variant and for `4fce4eb`, and 4,825 for `a1c9614`. In the
+second row, the variant reads like `a1c9614` (3,134–3,345 µs). The path from the second copy
+to the faults is not known. Alone, `4fce4eb`, `a1c9614` and the variant make 977 to 1,923
+faults and read 4.4 to 9 ms. The device has no lazy pages, thus the difference does not reach
+the device.
 
 The other rows are equal or faster, with two exceptions. The rows "line down" read 48–52 µs
 against 41–49 µs in two comparisons, and 36–38 µs against 46–49 µs in a third build of the

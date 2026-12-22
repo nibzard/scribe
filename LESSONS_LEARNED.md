@@ -707,14 +707,22 @@ Notes of step 11 (the responsibilities of the tasks):
   the process said "7.7 % fewer instructions", but the measured part had the same count. The
   difference was in the setup. Start with `--collect-atstart=no` and put
   `CALLGRIND_TOGGLE_COLLECT` at the start and at the end of the measured part.
-- **A variant with one change finds the line.** Four variants of the same sources (`main`,
-  `main` without the rule of 1 MB, `main` without the new move assignment, and `main` with
-  the old copy again) separated the cause in one run. The first two hypotheses were wrong.
+- **A variant with one change finds the line.** Four variants of the same sources found a line
+  of `fb10fd8` for each of the two rows. The row "after one edit of 4,000,000 bytes" moves with
+  the copy of the text of an edit that is too large for undo. The row "a save holds a snapshot"
+  for 4,000,000 bytes moves with the second copy of the text of each undo command. The first
+  two hypotheses (the rule of 1 MB, the move assignment) were wrong: each variant read like
+  `main`.
 - **A row that runs alone can differ from the same row in the whole program.** The row "a save
-  holds a snapshot" for 4,000,000 bytes reads the same in a process that runs it alone. In
-  the whole program its time is 1.65 to 1.85 times the time of the old sources, because the
-  rows before it leave another free memory. Run the row alone when a row of the whole program
-  changes.
+  holds a snapshot" for 4,000,000 bytes reads the same alone in each source tree and in the
+  variant: 977 to 1,923 faults, and 4.4 to 9 ms on a machine with a load of 4 to 7.
+  In the whole program its time is 1.65 to 1.85 times the time of the old sources, and its
+  page faults are 4,825 against 1,923. The path from the line to the faults is not known.
+  Run the row alone when a row of the whole program changes.
+- **Do not give a cause that you did not test.** The first text gave the cause of the second row
+  to the two rows. The first row makes no edit that is too large for undo: the order of the
+  sections of `test/bench_editor.cpp` says so. Read that order, and check each sentence of a
+  document against the evidence, before the push.
 
 ## 2026-12-22 — Deep review of Dec 20–21 remediation work (steps 1–9, UX1, BLE, Wi-Fi)
 
