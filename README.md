@@ -8,6 +8,7 @@ Firmware for the Tab5-based writing device. The focus is instant boot, safe auto
 - Piece table editor for fast edits and safe background saves.
 - Autosave with atomic writes and local snapshots.
 - "Send to Computer" export via USB HID typing.
+- Five keyboard layouts: US (the default), UK, German, French, and Croatian. Press Esc and choose **Keyboard layout**, or open **Settings → Keyboard layout**.
 - Optional cloud backup and AI assistance (opt-in only).
 
 ## Requirements
