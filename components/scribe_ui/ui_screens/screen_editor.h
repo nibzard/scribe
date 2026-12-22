@@ -69,6 +69,7 @@ private:
 
     EditorCore* editor_ = nullptr;
     bool hud_visible_ = false;
+    bool hud_save_warning_ = false;
     uint64_t last_revision_ = 0;
     bool revision_valid_ = false;  // False when the screen must get the text from the editor
     int text_margin_px_ = 0;

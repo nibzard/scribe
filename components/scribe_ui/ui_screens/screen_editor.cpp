@@ -77,7 +77,11 @@ void ScreenEditor::createWidgets() {
     // The warning belongs to the editor, independent of the optional HUD.
     warning_ = lv_obj_create(screen_);
     lv_obj_set_size(warning_, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
-    lv_obj_set_flex_flow(warning_, LV_FLEX_FLOW_ROW);
+    const int32_t max_warning_w = lv_display_get_horizontal_resolution(nullptr) - Theme::scalePx(16);
+    if (max_warning_w > 0) {
+        lv_obj_set_style_max_width(warning_, max_warning_w, 0);
+    }
+    lv_obj_set_flex_flow(warning_, LV_FLEX_FLOW_ROW_WRAP);
     lv_obj_set_flex_align(warning_, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     lv_obj_set_style_pad_all(warning_, Theme::scalePx(6), 0);
     lv_obj_add_flag(warning_, LV_OBJ_FLAG_HIDDEN);
@@ -275,6 +279,7 @@ void ScreenEditor::setSaveWarning(const char* message) {
 }
 
 void ScreenEditor::setHUDSaveState(const std::string& status, bool warning) {
+    hud_save_warning_ = warning;
     if (hud_save_label_) {
         lv_label_set_text(hud_save_label_, status.c_str());
         if (warning) {
@@ -314,7 +319,10 @@ void ScreenEditor::updateHUD() {
     if (hud_total_value_) lv_obj_set_style_text_color(hud_total_value_, colors.text, 0);
     if (hud_battery_label_) lv_obj_set_style_text_color(hud_battery_label_, colors.text_secondary, 0);
     if (hud_battery_value_) lv_obj_set_style_text_color(hud_battery_value_, colors.text, 0);
-    if (hud_save_label_) lv_obj_set_style_text_color(hud_save_label_, colors.text, 0);
+    if (hud_save_label_) {
+        lv_obj_set_style_text_color(hud_save_label_,
+                                    hud_save_warning_ ? colors.warning : colors.text, 0);
+    }
     if (hud_backup_label_) lv_obj_set_style_text_color(hud_backup_label_, colors.text, 0);
     if (hud_ai_label_) lv_obj_set_style_text_color(hud_ai_label_, colors.text, 0);
 }

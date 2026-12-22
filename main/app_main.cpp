@@ -572,8 +572,8 @@ static void handleCardMountedAgain() {
     // The HUD shows whether the card can take the text now
     g_ui->refreshHUD();
     // A complete text of a save that did not end is on the card. The decision comes before
-    // the user writes on.
-    if (g_ui->isRecoveryPending()) {
+    // the user writes on, unless a background discard is already in flight.
+    if (g_ui->isRecoveryPending() && !g_ui->isRecoveryInFlight()) {
         g_ui->showRecovery();
     }
 }
@@ -813,6 +813,7 @@ static void handleEvent(const Event& event) {
             }
             break;
         case EventType::USB_STORAGE_EXITED: {
+            PowerManager::getInstance().setSleepBlocked(false);
             g_state.usb_storage_exiting = false;
             g_state.usb_storage_connected = false;
             g_ui->setUsbStorageExiting(false);
@@ -834,7 +835,7 @@ static void handleEvent(const Event& event) {
                 handleCardMountedAgain();
             }
             // The recovery screen stays up when the card brought a text that needs a decision.
-            if (!g_ui->isRecoveryPending()) {
+            if (!g_ui->isRecoveryPending() || g_ui->isRecoveryInFlight()) {
                 g_ui->showAdvanced();
             }
 
@@ -1195,8 +1196,10 @@ static uint32_t envImportOutcome(const EnvImportResult& result) {
         return complete ? static_cast<uint32_t>(EnvImportOutcome::Imported)
                         : static_cast<uint32_t>(EnvImportOutcome::ImportedPartly);
     }
-    if (!result.found) {
-        // The function could not open the file
+    if (!result.found && result.error.empty()) {
+        return static_cast<uint32_t>(EnvImportOutcome::NotFound);
+    }
+    if (!result.error.empty()) {
         return static_cast<uint32_t>(EnvImportOutcome::Error);
     }
     if (result.keys_found > 0) {

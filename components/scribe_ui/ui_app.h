@@ -288,6 +288,7 @@ public:
     // True while a complete text of a save that did not end waits for the decision of the
     // user. A save does not start then.
     bool isRecoveryPending() const { return !recovered_project_id_.empty(); }
+    bool isRecoveryInFlight() const { return recovery_in_flight_; }
     // A save of the open project did not start because that text is on the card. The function
     // runs the recovery check. The editor has changes that are not on the card: the text on
     // the card is older, and it goes to the snapshots folder without a question. Else the
