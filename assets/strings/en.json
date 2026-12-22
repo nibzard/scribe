@@ -18,6 +18,7 @@
   },
   "first_run": {
     "tip": "Start typing to write. Press Esc for menu. Hold Space for status.",
+    "layout_hint": "Change it with the Left and Right keys.",
     "dismiss": "Press Enter to continue"
   },
   "hud": {
@@ -49,6 +50,7 @@
     "find": "Find",
     "export": "Export",
     "settings": "Settings",
+    "keyboard_layout": "Keyboard layout",
     "help": "Help",
     "sleep": "Sleep",
     "power_off": "Power off"
@@ -139,6 +141,11 @@
     "font_medium": "Medium",
     "font_large": "Large",
     "keyboard_layout": "Keyboard layout",
+    "layout_us": "US (English)",
+    "layout_uk": "UK (English)",
+    "layout_de": "German (QWERTZ)",
+    "layout_fr": "French (AZERTY)",
+    "layout_hr": "Croatian (QWERTZ)",
     "auto_sleep": "Auto-sleep",
     "autosave_interval": "Autosave interval",
     "brightness": "Brightness",

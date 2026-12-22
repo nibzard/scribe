@@ -166,6 +166,11 @@ esp_err_t SettingsStore::load(AppSettings& settings) {
     if (cJSON_IsNumber(layout)) {
         settings.keyboard_layout = layout->valueint;
     }
+    // A number without a layout (a file of a newer firmware, or a damaged file) gives the
+    // default: US.
+    if (settings.keyboard_layout < 0 || settings.keyboard_layout >= SettingsDefaults::kKeyboardLayoutCount) {
+        settings.keyboard_layout = SettingsDefaults::kKeyboardLayoutDefault;
+    }
 
     cJSON* sleep = cJSON_GetObjectItem(root, "auto_sleep");
     if (cJSON_IsNumber(sleep)) {

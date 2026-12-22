@@ -282,6 +282,24 @@ Lower priority:
   skills, the prompts, and the process documents name Forgejo. `DOCS.MD` section 3.10 has the
   rules of the host, the commands of the tool, and the loop of the issues.
 
+### Added: the keyboard layout and the tests of the screens
+- The keyboard layout is easy to reach. The menu has "Keyboard layout" after "Settings"; it
+  opens Settings with the list of the layouts open. The list has US (English), UK (English),
+  German (QWERTZ), French (AZERTY), and Croatian (QWERTZ). US is the default, and a test
+  pins it.
+- Settings → Keyboard layout: the row shows the name of the layout. Left and Right step
+  through the layouts. Enter opens the list, which has up to nine rows: each layout is in
+  view at each selection. On the touch screen, the list accepts the option that is in the
+  middle when the finger goes up.
+- The first-run screen has the row of the keyboard layout. Left and Right change the layout,
+  and an arrow on each side of the name is a button for the touch screen. A long press on an
+  arrow stays on the screen. The row fits at each scale of the interface.
+- The diagnostics report has the line `Keyboard layout: <code> (<number>)`.
+- `test_ui_screens` runs the tests of the screens on LVGL without a display
+  (`make -C test ui`). A pointer stands in for the touch screen. The tests cover the keyboard
+  layout, the Settings screen, the menu, the first-run screen, the strings, and the memory
+  that the screens need from the pool of LVGL. `test/CMakeLists.txt` makes the test when
+  LVGL is in the tree; the CI uses a checkout of the tag `v9.4.0`.
 
 ## v0.2.0 - 2026-01-30
 ### Changed

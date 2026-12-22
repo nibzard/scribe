@@ -140,6 +140,20 @@ void ScreenMenu::selectCurrent() {
     }
 }
 
+const char* ScreenMenu::itemLabel(size_t index) const {
+    if (index >= items_.size() || !items_[index].label) {
+        return nullptr;
+    }
+    return items_[index].label;
+}
+
+lv_obj_t* ScreenMenu::itemButton(size_t index) const {
+    if (index >= buttons_.size()) {
+        return nullptr;
+    }
+    return buttons_[index];
+}
+
 void ScreenMenu::updateSelection() {
     for (size_t i = 0; i < buttons_.size(); ++i) {
         if (static_cast<int>(i) == selected_index_) {
@@ -147,6 +161,11 @@ void ScreenMenu::updateSelection() {
         } else {
             lv_obj_clear_state(buttons_[i], LV_STATE_CHECKED);
         }
+    }
+    // The list scrolls when it has more rows than its height.
+    if (selected_index_ >= 0 && selected_index_ < static_cast<int>(buttons_.size()) && buttons_[selected_index_]) {
+        lv_obj_update_layout(list_);
+        lv_obj_scroll_to_view_recursive(buttons_[selected_index_], LV_ANIM_OFF);
     }
     lv_obj_invalidate(list_);
 }

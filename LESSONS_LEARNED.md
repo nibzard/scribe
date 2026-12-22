@@ -429,3 +429,35 @@ it on the same branch. The numbers are in `DOCS.MD` section 3.1.1 and in
   well, and the loss was visible only in the lines that the diff against `HEAD` removes. Run
   `git diff -U0 HEAD -- <file> | grep '^-'` before the end of a session, and add blocks to a
   changelog without a removal.
+
+## Session Notes (2026-12-22) - Forgejo, the keyboard layout, and the work without a device
+
+The work of this session is on the branch that holds the commits of this file. The checks that
+need the device are in `docs/plans/remediation.md` and in `/notes/`.
+
+- **A document that two files share has one source.** `REMEDIATION_PLAN.md` at the root is a
+  symlink to `docs/plans/remediation.md` in git. Tools that do not read symlinks (a checkout
+  on Windows, some editors) see a text file of one line. Read `git ls-files -s` before you
+  replace a file at the root that looks like a stale copy.
+- **A generated header must be a prerequisite of each object that reads it.** `lvgl.h` reads
+  `lv_version.h`. Only the objects of LVGL had that header as a prerequisite in
+  `test/Makefile`. With a checkout of the sources, `ui_test_support.o` failed. Put the
+  prerequisite on each object, or on the pattern rule that makes them.
+- **`find` does not follow a symlink; CMake `file(GLOB_RECURSE)` does.** The Makefile found
+  no source of LVGL in a directory that is a symlink, and the link failed with undefined
+  symbols. Test a build file with a real directory too.
+- **A rule can disappear from a Makefile and stay in `.PHONY`.** An edit removed the `run`
+  rule. `make run` then printed "Nothing to be done for 'run'" and returned 0, which looks
+  like a pass. Run `make -n <target>` after an edit of a Makefile, and let a script count the
+  lines "== <test>" of the output.
+- **A screen that opens the menu on a long press must know its buttons.** The first-run screen
+  opened the menu on a long press anywhere, so a long press on a new arrow of that screen
+  opened the menu. The screen answers `isArrow(obj)` for the object under the finger. Give the
+  rule to the object that knows its parts, and test it with the callback that the app adds.
+- **One name for one value on each screen.** The Settings row showed "US" and the list showed
+  "US (English)". The user reads the two as two settings. A row that opens a list shows the
+  label of the list.
+- **LVGL 9.4 sends no repeat for a button that stays pressed.** The long press of the pointer
+  goes through `LV_EVENT_LONG_PRESSED` to the indev callbacks and to the object. After the
+  long press, the release still sends `LV_EVENT_CLICKED`. A test that holds a pointer needs
+  `lv_indev_get_active_obj()` (it takes no argument).

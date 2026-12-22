@@ -98,10 +98,11 @@ Menu items (top to bottom):
 4. Find
 5. Export
 6. Settings
-7. Bluetooth keyboard (hardware)
-8. Help
-9. Sleep
-10. Power off
+7. Keyboard layout. It opens Settings with the list of the layouts open.
+8. Bluetooth keyboard (hardware)
+9. Help
+10. Sleep
+11. Power off
 
 On hardware, a long press on the editor or welcome screen opens Bluetooth keyboard
 when disconnected and the menu when connected. Settings → Advanced also opens the
@@ -157,7 +158,7 @@ The rows of the Settings screen, in order:
 - Margins: Small / Medium / Large
 - Typewriter mode: Centered / Normal
 - Autosave interval: 1 / 2 / 3 / 5 / 10 / 15 / 30 / 60 minutes
-- Keyboard layout: US / UK / DE / FR / HR. A key types the character of the selected layout, with Caps Lock, dead keys, and AltGr (right Alt). A held key repeats after 0.5 s, then every 35 ms. Ctrl, Cmd, or Alt (without AltGr) turns a key into a shortcut; the key types no character.
+- Keyboard layout: US (English) / UK (English) / German (QWERTZ) / French (AZERTY) / Croatian (QWERTZ). A new device has US. A key types the character of the selected layout, with Caps Lock, dead keys, and AltGr (right Alt). A held key repeats after 0.5 s, then every 35 ms. Ctrl, Cmd, or Alt (without AltGr) turns a key into a shortcut; the key types no character.
 - Auto-sleep: Off / 5 min / 15 min / 30 min
 - Brightness. Also Ctrl+Shift+↑ and Ctrl+Shift+↓.
 - Advanced (collapsed):
@@ -167,6 +168,26 @@ The rows of the Settings screen, in order:
   - Cloud backup (GitHub/Gist) setup
   - AI assistance setup
   - Diagnostics / logs export
+
+**The list of a setting.** Enter on a row with a value opens a list of the options. ↑, ↓, ←, and
+→ move in the list, which wraps at each end. Nothing changes before Enter. Enter accepts the
+option and closes the list. Esc closes the list without a change; a second Esc leaves the
+screen. ← and → on a row change the value directly.
+
+**The list with the touch screen.** A tap on a row selects it. A tap on an option moves the
+list to that option. The list accepts the option that is in the middle when the finger goes up.
+The list has the selected option in the middle. It has five rows for a list of two or three
+options, and up to nine rows for a longer list: each option of the list of the keyboard layouts
+is in view at each selection. On the simulator (320 × 240), the list has three rows.
+
+**Three ways to change the keyboard layout.**
+1. Esc → **Keyboard layout** opens Settings with the list of the layouts open.
+2. Settings → **Keyboard layout**: ← and → step through the layouts, and Enter opens the list.
+3. The first-run screen has a row with the name of the layout and an arrow on each side (section
+   3.1).
+
+The layout applies from the next key press. The device saves it with the other settings. The
+diagnostics report has the line `Keyboard layout: <code> (<number>)`.
 
 ### 2.7 Help
 Single screen with:
@@ -198,7 +219,17 @@ A user can replace the file on the card (`/sdcard/Scribe/strings/en.json`).
 - `app.name` → **Scribe**
 - `boot.tagline` → **Open. Type. Your words are safe.**
 - `first_run.tip` → **Start typing to write. Press Esc for menu. Hold Space for status.**
+- `first_run.layout_hint` → **Change it with the Left and Right keys.**
 - `first_run.dismiss` → **Press Enter to continue**
+
+The first-run screen has, below the tip, a box with the row of the keyboard layout: the label
+**Keyboard layout** (`settings.keyboard_layout`), the name of the layout (`settings.layout_*`),
+and the hint. ← and → change the layout, and they wrap at each end. On the touch screen, an
+arrow on each side of the name is a button for one step. The device saves the layout at once.
+Enter or Esc goes to the editor. A long press on the touch screen opens the menu, as on the
+editor: the menu must be reachable before a keyboard is paired. A long press on an arrow stays
+on the screen. On the simulator (320 × 240), the box scrolls: the row is below the tip, and a
+scroll brings the arrows in view.
 
 ### 3.2 HUD
 The HUD (heads-up display) shows for a short time: F1 or a hold of Space.
@@ -231,6 +262,7 @@ The items are in the order of the menu.
 - `menu.find` → **Find**
 - `menu.export` → **Export**
 - `menu.settings` → **Settings**
+- `menu.keyboard_layout` → **Keyboard layout**
 - `menu.help` → **Help**
 - `menu.sleep` → **Sleep**
 - `menu.power_off` → **Power off**
@@ -325,6 +357,11 @@ Advanced has: Wi‑Fi, Storage, USB storage, Cloud backup, AI assistance, Diagno
 - `settings.font_medium` → **Medium**
 - `settings.font_large` → **Large**
 - `settings.keyboard_layout` → **Keyboard layout**
+- `settings.layout_us` → **US (English)**
+- `settings.layout_uk` → **UK (English)**
+- `settings.layout_de` → **German (QWERTZ)**
+- `settings.layout_fr` → **French (AZERTY)**
+- `settings.layout_hr` → **Croatian (QWERTZ)**
 - `settings.auto_sleep` → **Auto-sleep**
 - `settings.autosave_interval` → **Autosave interval**
 - `settings.brightness` → **Brightness**
@@ -913,7 +950,7 @@ scribe/
 - `sdkconfig.defaults` holds the complete configuration of the device. An existing `sdkconfig` file wins over every file in `SDKCONFIG_DEFAULTS`.
 - Device: `idf.py build`, `idf.py flash`, `idf.py monitor`.
 - Simulator (Wokwi): `idf.py -B build-wokwi -D SDKCONFIG=build-wokwi/sdkconfig -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.wokwi" build`. The simulator has its own configuration file. The build stops when the configuration file and `SDKCONFIG_DEFAULTS` do not agree.
-- Host tests: `make -C test run`. The CI (continuous integration) workflow builds them with CMake.
+- Host tests: `make -C test run`. The CI (continuous integration) workflow builds them with CMake. `make -C test ui` runs the tests of the screens, which need LVGL 9.4.0.
 - `partitions.csv` is the partition table of the device and of the simulator: 12 MB (megabytes) for the application and 3 MB for data.
 
 ### Logging
@@ -946,14 +983,42 @@ scribe/
   - reports the characters that it cannot send
 
 ### Unit tests (hosted)
+`make -C test run` builds and runs the 19 test programs below in about one minute. They need
+ESP-IDF for Unity and cJSON, and no device.
+
 - `test_piece_table`: insert and delete, snapshots, compaction, a small piece list while typing
 - `test_undo_stack`: undo and redo, the limits of the stack
 - `test_editor_core`: edit operations, UTF-8 (Unicode Transformation Format, 8-bit) characters, selection, movement by screen row, the piece list after random edits
 - `test_line_layout`: the rows of a wrapped line, and movement by row
-- `test_keybinding`: the shortcuts of the keyboard, and the repeat of a held key
-- `test_keymap`: the characters of each keyboard layout, dead keys, AltGr, Caps Lock
-- `test_key_report_tracker`: the keys that a report of the keyboard pressed and released, and the repeat of a held key
+- `test_editor_agreement`: 80,000 random edits against a plain-string reference, and the text of snapshots made on a second thread
+- `test_keymap`: the characters of each keyboard layout (US, UK, German, French, Croatian), dead keys, AltGr (right Alt), Caps Lock. US is the default layout, and the settings file names the same five layouts.
+- `test_key_report_tracker`: the keys that a report of the keyboard pressed and released, and the repeat timing
+- `test_ble_hid`: the devices that the Bluetooth keyboard accepts
+- `test_key_pipeline`: reports of the keyboard to key events, the repeat of a held key, the reset
+- `test_keybinding`: the shortcuts of the keyboard, text input, and the clipboard
+- `test_send_text`: the loop of "Send to Computer" on a fake of a computer
 - `test_fonts`: the generated fonts have each character that the keyboard layouts type, and each font has a Latin font
+- `test_wifi_policy`: the two modes of the Wi-Fi, the on-demand holders, the backoff, the grace period
+- `test_backup_queue`: the rules of the cloud backup
+- `test_ai_context`: the text that goes into a request of the writing assistant
+- `test_save_coordinator`: the decisions of the save logic
+- `test_file_utils`: the SD exporter, and the file helpers with a card that fails
+- `test_storage_recovery`: the save of a manuscript and the recovery after a power cut or a failed save
+- `test_storage_metadata`: `settings.json`, the session state files, and `library.json` with a card that fails
+
+### Tests of the screens (hosted)
+`make -C test ui` runs `test_ui_screens`: the screens of the firmware on LVGL 9.4.0, without a
+display. The tests play the keys and the touch screen, read the objects, and check the
+configuration of LVGL against the configuration of the device. The tests cover the keyboard
+layout (US is the default, the menu item, the list of the layouts, the row of the first-run
+screen), the Settings screen, the menu, the memory that the screens need from the 128 KiB pool
+of LVGL, and the strings of the user interface.
+
+The target needs the LVGL of the component manager, which is in the tree after
+`idf.py reconfigure`. The CI (continuous integration) has a checkout of the tag `v9.4.0`:
+give its directory with `make ui LVGL_DIR=<path>` or `cmake ... -DLVGL_DIR=<path>`.
+`SCRIBE_UI_SHOTS=<folder>` writes an image of some screens. `SCRIBE_UI_TREE=1` prints the
+objects of the screens with their coordinates.
 
 ### On-device test scripts
 - 30-minute continuous typing soak test

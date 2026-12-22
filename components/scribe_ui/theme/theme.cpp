@@ -1,4 +1,5 @@
 #include "theme.h"
+#include "../../scribe_input/keymap.h"
 #include <esp_log.h>
 #include <lvgl.h>
 #include "themes/default/lv_theme_default.h"
@@ -231,6 +232,20 @@ const char* getNextThemeId(const char* current_id, int delta) {
 
 const char* getDefaultThemeId() {
     return kDefaultThemeId;
+}
+
+const char* getKeyboardLayoutLabelKey(int layout) {
+    // One entry for each value of KeyboardLayout, in the order of the enum.
+    static const char* const kLayoutLabelKeys[] = {
+        "settings.layout_us", "settings.layout_uk", "settings.layout_de", "settings.layout_fr",
+        "settings.layout_hr",
+    };
+    static_assert(sizeof(kLayoutLabelKeys) / sizeof(kLayoutLabelKeys[0]) == kKeyboardLayoutCount,
+                  "Each keyboard layout has a label");
+    if (layout < 0 || layout >= kKeyboardLayoutCount) {
+        layout = static_cast<int>(KeyboardLayout::US);
+    }
+    return kLayoutLabelKeys[layout];
 }
 
 const char* getCurrentThemeId() {

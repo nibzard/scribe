@@ -13,6 +13,8 @@ Thanks for your interest in contributing to Scribe.
 - Keep user-facing copy aligned with `SPECS.md` and `assets/strings/en.json`.
 
 ## Testing
+- Run the host tests: `make -C test run`. They need no device.
+- After a change of a screen, run the tests of the screens: `make -C test ui`. They need the LVGL of `managed_components/`, which `idf.py reconfigure` puts there. `DOCS.MD` has the details.
 - Run `idf.py build` for compile validation.
 - Add or update tests when behavior changes are non-trivial.
 - Run `python3 -m unittest tools/test_forgejo.py` after a change of `tools/forgejo.py`.

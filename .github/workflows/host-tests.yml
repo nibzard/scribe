@@ -16,10 +16,15 @@ jobs:
       - name: Fetch ESP-IDF (Unity)
         run: git clone --depth 1 --branch v5.5.1 --recurse-submodules --shallow-submodules https://github.com/espressif/esp-idf.git "${RUNNER_TEMP}/esp-idf"
 
+      # The tests of the screens need LVGL v9.4.0, the version of dependencies.lock. The runner
+      # has no component manager: the sources of the tag are the same code.
+      - name: Fetch LVGL (the tests of the screens)
+        run: git clone --depth 1 --branch v9.4.0 https://github.com/lvgl/lvgl.git "${RUNNER_TEMP}/lvgl"
+
       - name: Configure
         env:
           IDF_PATH: ${{ runner.temp }}/esp-idf
-        run: cmake -S test -B build-host-tests
+        run: cmake -S test -B build-host-tests -DLVGL_DIR="${RUNNER_TEMP}/lvgl"
 
       - name: Build
         env:

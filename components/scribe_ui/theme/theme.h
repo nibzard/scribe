@@ -64,6 +64,10 @@ const char* getNextThemeId(const char* current_id, int delta);
 const char* getDefaultThemeId();
 const char* getCurrentThemeId();
 
+// The key of the string with the name of a keyboard layout for the user. `layout` is a value
+// of KeyboardLayout (scribe_input/keymap.h). A value out of range gives the key of US.
+const char* getKeyboardLayoutLabelKey(int layout);
+
 // Apply theme to display
 void applyTheme(const char* theme_id = nullptr);
 

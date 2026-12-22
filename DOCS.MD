@@ -224,7 +224,7 @@ idf.py -B build-wokwi -D SDKCONFIG=build-wokwi/sdkconfig -D SDKCONFIG_DEFAULTS="
 
 ### 3.1.1 Host Tests and Host Benchmark
 
-Host tests need no device. Nineteen test programs with 444 tests run in about one minute.
+Host tests need no device. Nineteen test programs with 446 tests run in about one minute.
 
 ```bash
 make -C test run
@@ -239,6 +239,46 @@ cmake -S test -B build-host-tests
 cmake --build build-host-tests
 ctest --test-dir build-host-tests --output-on-failure
 ```
+
+#### Tests of the screens
+
+`test_ui_screens` runs the screens of the firmware on LVGL 9.4.0, without a display. LVGL draws
+in the memory, and a pointer stands in for the touch screen (`test/ui/ui_test_support.h`). The
+configuration of LVGL is in `test/ui/lv_conf.h`. Its values are those of the device: a test
+compares them with `sdkconfig.defaults` and with the configuration of the two builds. Thus the
+memory limit is the limit of the device (128 KiB for the objects): when a screen needs more, the
+test fails before the device stops in an assert.
+
+The tests cover the keyboard layout (US is the default, the menu item, the list of the layouts,
+the row of the first-run screen), the Settings screen (the lists on the first open and on the
+next opens, with keys and with the touch screen), the menu, the first-run screen at each scale
+of the interface and on the small display of the simulator, the strings of the user interface
+(each key of the sources is in the file, and each character has a glyph in each font at each
+scale), and the memory that the screens need together. `test/test_ui_screens.cpp` has 35 tests.
+
+```bash
+make -C test ui                                   # build and run
+SCRIBE_UI_SHOTS=/tmp/shots make -C test ui        # also write a PPM image of some screens
+SCRIBE_UI_TREE=1 make -C test ui                  # also print the objects with their coordinates
+make -C test ui LVGL_DIR=/path/to/lvgl            # another directory with LVGL
+```
+
+`make -C test run` and `make -C test` do not build these tests. The target needs LVGL, which the
+component manager puts in `managed_components/lvgl__lvgl` at `idf.py reconfigure`. To see an
+image, convert the PPM file: `convert name.ppm name.png` (ImageMagick).
+
+With CMake, the build makes `test_ui_screens` when LVGL is in its default directory. A checkout
+of the sources of the repository has no managed components: give the directory of a checkout of
+the tag `v9.4.0` of LVGL. The CI does this.
+
+```bash
+git clone --depth 1 --branch v9.4.0 https://github.com/lvgl/lvgl.git /path/to/lvgl
+cmake -S test -B build-host-tests -DLVGL_DIR=/path/to/lvgl
+```
+
+The screens that the tests compile are in the list `UI_SCREEN_NAMES` of `test/Makefile` and in
+`SCRIBE_UI_SCREEN_NAMES` of `test/CMakeLists.txt`. Change the two lists together. A screen that
+includes the headers of a device service (Wi-Fi, backup, diagnostics) is not in the lists.
 
 The storage tests run the storage code of the device on a card that is a folder under
 `/tmp` (`SCRIBE_BASE_PATH`). The headers in `test/host/` stand in for the ESP-IDF headers.

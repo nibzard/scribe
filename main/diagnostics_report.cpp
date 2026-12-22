@@ -9,6 +9,7 @@
 #include "file_utils.h"
 #include "storage_manager.h"
 #include "localization.h"
+#include "keymap.h"
 #include <esp_chip_info.h>
 #include <esp_flash.h>
 #include <esp_heap_caps.h>
@@ -155,7 +156,8 @@ std::string buildDiagnosticsReport(const AppSettings& settings) {
     report += "Settings\n";
     appendLine(report, "Theme: %s", settings.theme_id.c_str());
     appendLine(report, "Font size: %d", settings.font_size);
-    appendLine(report, "Keyboard layout: %d", settings.keyboard_layout);
+    appendLine(report, "Keyboard layout: %s (%d)", getLayoutName(intToLayout(settings.keyboard_layout)),
+               settings.keyboard_layout);
     appendLine(report, "Auto-sleep: %d", settings.auto_sleep);
     appendLine(report, "Orientation: %s", orientationLabel(settings.display_orientation));
     appendLine(report, "Backup enabled: %s", yesNo(settings.backup_enabled));

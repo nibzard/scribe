@@ -1,0 +1,78 @@
+// The support of the tests of the screens on the host.
+//
+// The screens of the firmware run on the LVGL of the device build, without a display. LVGL
+// draws in the memory, and the test reads the image. A pointer stands in for the touch screen.
+// The configuration of LVGL is in lv_conf.h: the widgets, the fonts and the memory limit (128
+// KiB for the objects) are those of the device.
+#pragma once
+
+#include <lvgl.h>
+#include <cstddef>
+
+namespace ui_test {
+
+// The size of the display of the device in landscape, and the size of the simulator.
+constexpr int kDeviceWidth = 1280;
+constexpr int kDeviceHeight = 720;
+constexpr int kSimulatorWidth = 320;
+constexpr int kSimulatorHeight = 240;
+
+// LVGL, the strings, the theme and one display of the given size. A call removes the display
+// and the objects of the call before. Call it in setUp().
+void begin(int width = kDeviceWidth, int height = kDeviceHeight, const char* theme_id = "dracula");
+
+// Removes the display and each object on it. Call it in tearDown().
+void end();
+
+// Runs the timers of LVGL for the time: the pointer, the animations and the drawing.
+void runFor(int ms);
+
+// The pointer that stands in for the touch screen. A test adds an event callback to it, as the
+// app does for a long press.
+lv_indev_t* touchPointer();
+
+// The pointer goes down at the point. It stays down until `pointerUp`.
+void pointerDown(int x, int y);
+// The pointer goes to the point. A pointer that is down drags.
+void pointerMove(int x, int y);
+// The pointer goes up. A tap sends the click here.
+void pointerUp();
+// A tap at the point.
+void tap(int x, int y);
+// The pointer stays down for the time at the point, then goes up.
+void hold(int x, int y, int ms);
+
+// The center of an object, in the coordinates of the screen.
+void center(lv_obj_t* obj, int& x, int& y);
+
+// The state of the pool of LVGL. The objects of every screen come from this pool. When it is
+// full, the device stops in an assert.
+struct Pool {
+    // The size that the configuration gives (LV_MEM_SIZE). `total` is a little smaller: LVGL
+    // does not count the last block and the headers.
+    size_t capacity = 0;
+    size_t total = 0;
+    size_t free = 0;
+    size_t largest_free = 0;
+    size_t used = 0;
+    size_t max_used = 0;
+};
+Pool pool();
+
+// The text of a label.
+const char* text(lv_obj_t* label);
+
+// A value of the configuration of LVGL: `name` is the macro of lv_conf.h without "LV_"
+// (for example "MEM_SIZE_KILOBYTES"). The function returns false when the name is not in its
+// table (see ui_test_support.cpp).
+bool configValue(const char* name, long& value);
+
+// Prints the objects of the tree with their coordinates, for a test that needs them.
+void printTree(lv_obj_t* root);
+
+// Writes the image of the screen to `<SCRIBE_UI_SHOTS>/<name>.ppm` when the variable
+// SCRIBE_UI_SHOTS has the path of a folder. The file is a PPM image. Convert it to see it:
+// `magick name.ppm name.png`. Without the variable, the function draws and does nothing else.
+void shot(const char* name);
+
+}  // namespace ui_test

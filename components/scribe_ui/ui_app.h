@@ -132,6 +132,10 @@ public:
     // Show settings
     void showSettings();
 
+    // Show settings with the list of one setting open (for example "keyboard_layout"). A key
+    // without a list opens the settings only.
+    void showSettingsFor(const char* setting_key);
+
     // Show help
     void showHelp();
 
@@ -560,6 +564,9 @@ private:
     void jumpToFindMatch(int direction);
     void adjustBrightness(int delta);
     void showToastInternal(const char* message, uint32_t duration_ms);
+    // A screen changed one setting: the new value goes in the settings, then the settings are
+    // dirty and they apply.
+    void changeSetting(const std::string& setting, int value, bool absolute, const std::string& value_str);
     void applySettings();
     void applyDisplayOrientation();
 };

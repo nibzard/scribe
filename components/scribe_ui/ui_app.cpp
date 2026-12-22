@@ -290,11 +290,16 @@ esp_err_t UIApp::init() {
             lv_indev_set_type(indev, LV_INDEV_TYPE_POINTER);
             lv_indev_set_read_cb(indev, read_cb);
             lv_indev_set_display(indev, MIPIDSI::getLVGLDisplay());
-            // The menu must be reachable before a keyboard is paired.
+            // The menu must be reachable before a keyboard is paired. An arrow of the
+            // first-run screen is a button: a long press on it stays on that screen.
             lv_indev_add_event_cb(indev, [](lv_event_t* event) {
                 auto* app = static_cast<UIApp*>(lv_event_get_user_data(event));
-                if (app->current_screen_ == ScreenType::Editor ||
-                    app->current_screen_ == ScreenType::FirstRun) {
+                const bool on_arrow = app->current_screen_ == ScreenType::FirstRun &&
+                                      app->first_run_screen_ &&
+                                      app->first_run_screen_->isArrow(lv_indev_get_active_obj());
+                if ((app->current_screen_ == ScreenType::Editor ||
+                     app->current_screen_ == ScreenType::FirstRun) &&
+                    !on_arrow) {
                     app->runOnUi([app]() {
                         if (BleKeyboard::available && !app->keyboard_connected_) app->showBluetooth();
                         else app->showMenu();
@@ -494,6 +499,9 @@ esp_err_t UIApp::init() {
         {strings.get("menu.find"), [this]() { showFind(); }},
         {strings.get("menu.export"), [this]() { showExport(); }},
         {strings.get("menu.settings"), [this]() { showSettings(); }},
+        // The list of the layouts opens at once: a writer with a keyboard of another country
+        // needs it before the first project.
+        {strings.get("menu.keyboard_layout"), [this]() { showSettingsFor("keyboard_layout"); }},
         {strings.get("menu.help"), [this]() { showHelp(); }},
         {strings.get("menu.sleep"), [this]() {
              // The app saves the document before the device sleeps.
@@ -506,6 +514,7 @@ esp_err_t UIApp::init() {
         {strings.get("menu.power_off"), [this]() { showPowerOffConfirmation(); }},
     };
     if (BleKeyboard::available) {
+        // Bluetooth stays between Settings and Keyboard layout.
         menu_items.insert(menu_items.begin() + 6, MenuItem{strings.get("settings.bluetooth"),
                                                           [this]() { showBluetooth(); }});
     }
@@ -539,74 +548,17 @@ esp_err_t UIApp::init() {
     settings_screen_->setCloseCallback([this]() { showEditor(); });
     settings_screen_->setSettingChangeCallback([this](const std::string& setting, int value, bool absolute,
                                                       const std::string& value_str) {
-        if (setting == "theme") {
-            if (absolute && !value_str.empty()) {
-                settings_.theme_id = value_str;
-            } else {
-                settings_.theme_id = Theme::getNextThemeId(settings_.theme_id.c_str(), value);
-            }
-        } else if (setting == "font_size") {
-            if (absolute) {
-                settings_.font_size = Theme::clampEditorFontSize(value);
-            } else {
-                int next = settings_.font_size + (value * Theme::FONT_SIZE_STEP);
-                settings_.font_size = Theme::clampEditorFontSize(next);
-            }
-        } else if (setting == "editor_font") {
-            if (absolute && !value_str.empty()) {
-                settings_.editor_font_id = value_str;
-            } else {
-                settings_.editor_font_id = Theme::getNextEditorFontId(settings_.editor_font_id.c_str(), value);
-            }
-        } else if (setting == "editor_margin") {
-            if (absolute) {
-                settings_.editor_margin = std::max(0, std::min(2, value));
-            } else {
-                settings_.editor_margin = std::max(0, std::min(2, settings_.editor_margin + value));
-            }
-        } else if (setting == "typewriter_mode") {
-            if (absolute) {
-                settings_.typewriter_mode = (value != 0);
-            } else {
-                settings_.typewriter_mode = !settings_.typewriter_mode;
-            }
-        } else if (setting == "ui_scale") {
-            if (absolute) {
-                settings_.ui_scale = value;
-            } else {
-                int next = settings_.ui_scale + (value * 50);
-                if (next < Theme::UI_SCALE_MIN) next = Theme::UI_SCALE_MIN;
-                if (next > Theme::UI_SCALE_MAX) next = Theme::UI_SCALE_MAX;
-                settings_.ui_scale = next;
-            }
-        } else if (setting == "brightness") {
-            if (absolute) {
-                settings_.brightness = std::max(0, std::min(100, value));
-            } else {
-                int next = settings_.brightness + (value * 10);
-                settings_.brightness = std::max(0, std::min(100, next));
-            }
-        } else if (setting == "autosave_interval") {
-            if (absolute) {
-                settings_.autosave_interval = normalizeAutosaveIntervalSetting(value);
-            } else {
-                settings_.autosave_interval = stepAutosaveIntervalSetting(settings_.autosave_interval, value);
-            }
-        } else if (setting == "keyboard_layout") {
-            settings_.keyboard_layout = (settings_.keyboard_layout + value +
-                                         kKeyboardLayoutCount) % kKeyboardLayoutCount;
-        } else if (setting == "auto_sleep") {
-            settings_.auto_sleep = std::max(0, std::min(3, settings_.auto_sleep + value));
-        } else if (setting == "display_orientation") {
-            settings_.display_orientation = (settings_.display_orientation + value + 5) % 5;
-        }
-        markSettingsDirty();
-        applySettings();
+        changeSetting(setting, value, absolute, value_str);
     });
     settings_screen_->setNavigateCallback([this](const char* destination) {
         if (destination && strcmp(destination, "advanced") == 0) {
             showAdvanced();
         }
+    });
+
+    // The row of the keyboard layout on the first-run screen gives the layout itself.
+    first_run_screen_->setLayoutChangeCallback([this](int layout) {
+        changeSetting("keyboard_layout", layout, true, "");
     });
 
     // Help screen callback is set on first show (lazy init).
@@ -845,6 +797,94 @@ void UIApp::showSettings() {
     current_screen_ = ScreenType::Settings;
 }
 
+void UIApp::showSettingsFor(const char* setting_key) {
+    if (!settings_screen_ || !setting_key) {
+        showSettings();
+        return;
+    }
+    settings_screen_->setSettings(settings_);
+    settings_screen_->show();
+    // The list of the setting is open: Enter accepts, and Esc puts it away.
+    settings_screen_->openPicker(setting_key);
+    current_screen_ = ScreenType::Settings;
+}
+
+// A screen changed one setting. `value` is a step when `absolute` is false, and the new value
+// when it is true. `value_str` is the new value of a setting that has an identifier (the theme,
+// the writing font).
+void UIApp::changeSetting(const std::string& setting, int value, bool absolute,
+                          const std::string& value_str) {
+    if (setting == "theme") {
+        if (absolute && !value_str.empty()) {
+            settings_.theme_id = value_str;
+        } else {
+            settings_.theme_id = Theme::getNextThemeId(settings_.theme_id.c_str(), value);
+        }
+    } else if (setting == "font_size") {
+        if (absolute) {
+            settings_.font_size = Theme::clampEditorFontSize(value);
+        } else {
+            int next = settings_.font_size + (value * Theme::FONT_SIZE_STEP);
+            settings_.font_size = Theme::clampEditorFontSize(next);
+        }
+    } else if (setting == "editor_font") {
+        if (absolute && !value_str.empty()) {
+            settings_.editor_font_id = value_str;
+        } else {
+            settings_.editor_font_id = Theme::getNextEditorFontId(settings_.editor_font_id.c_str(), value);
+        }
+    } else if (setting == "editor_margin") {
+        if (absolute) {
+            settings_.editor_margin = std::max(0, std::min(2, value));
+        } else {
+            settings_.editor_margin = std::max(0, std::min(2, settings_.editor_margin + value));
+        }
+    } else if (setting == "typewriter_mode") {
+        if (absolute) {
+            settings_.typewriter_mode = (value != 0);
+        } else {
+            settings_.typewriter_mode = !settings_.typewriter_mode;
+        }
+    } else if (setting == "ui_scale") {
+        if (absolute) {
+            settings_.ui_scale = value;
+        } else {
+            int next = settings_.ui_scale + (value * 50);
+            if (next < Theme::UI_SCALE_MIN) next = Theme::UI_SCALE_MIN;
+            if (next > Theme::UI_SCALE_MAX) next = Theme::UI_SCALE_MAX;
+            settings_.ui_scale = next;
+        }
+    } else if (setting == "brightness") {
+        if (absolute) {
+            settings_.brightness = std::max(0, std::min(100, value));
+        } else {
+            int next = settings_.brightness + (value * 10);
+            settings_.brightness = std::max(0, std::min(100, next));
+        }
+    } else if (setting == "autosave_interval") {
+        if (absolute) {
+            settings_.autosave_interval = normalizeAutosaveIntervalSetting(value);
+        } else {
+            settings_.autosave_interval = stepAutosaveIntervalSetting(settings_.autosave_interval, value);
+        }
+    } else if (setting == "keyboard_layout") {
+        // The list of the settings screen and the row of the first-run screen give the layout
+        // itself. The Left and Right keys give a step of one.
+        if (absolute) {
+            settings_.keyboard_layout = static_cast<int>(intToLayout(value));
+        } else {
+            settings_.keyboard_layout =
+                (settings_.keyboard_layout + value + kKeyboardLayoutCount) % kKeyboardLayoutCount;
+        }
+    } else if (setting == "auto_sleep") {
+        settings_.auto_sleep = std::max(0, std::min(3, settings_.auto_sleep + value));
+    } else if (setting == "display_orientation") {
+        settings_.display_orientation = (settings_.display_orientation + value + 5) % 5;
+    }
+    markSettingsDirty();
+    applySettings();
+}
+
 void UIApp::showHelp() {
     if (!help_screen_) {
         help_screen_ = new ScreenHelp();
@@ -869,6 +909,7 @@ void UIApp::showRecovery() {
 
 void UIApp::showFirstRun() {
     if (first_run_screen_) {
+        first_run_screen_->setKeyboardLayout(settings_.keyboard_layout);
         first_run_screen_->show();
     }
     current_screen_ = ScreenType::FirstRun;
@@ -2791,6 +2832,15 @@ bool UIApp::handleKeyEvent(const KeyEvent& event) {
         case ScreenType::FirstRun:
             if (event.key == KeyEvent::Key::ENTER || event.key == KeyEvent::Key::ESC) {
                 showEditor();
+                return true;
+            }
+            // The row of the keyboard layout is the one control of the screen.
+            if (event.key == KeyEvent::Key::LEFT) {
+                first_run_screen_->adjustLayout(-1);
+                return true;
+            }
+            if (event.key == KeyEvent::Key::RIGHT) {
+                first_run_screen_->adjustLayout(1);
                 return true;
             }
             return true;

@@ -27,6 +27,13 @@ public:
     void moveSelection(int delta);
     void selectCurrent();
 
+    // The items of the menu, in order. A test of the touch screen uses itemButton.
+    size_t itemCount() const { return items_.size(); }
+    // Null for a bad index.
+    const char* itemLabel(size_t index) const;
+    lv_obj_t* itemButton(size_t index) const;
+    int selectedIndex() const { return selected_index_; }
+
     // Set callbacks
     void setCloseCallback(std::function<void()> cb) { close_callback_ = cb; }
 

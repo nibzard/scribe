@@ -4,6 +4,7 @@
 #
 #   make            Build the test programs
 #   make run        Build and run all the tests
+#   make ui         Build and run the tests of the screens (they need the LVGL of the build)
 #   make clean      Remove the test programs
 
 IDF_PATH ?= $(HOME)/esp/esp-idf
@@ -78,8 +79,10 @@ test_line_layout: test_line_layout.cpp $(EDITOR_DIR)/line_layout.cpp
 test_editor_agreement: test_editor_agreement.cpp $(EDITOR_CORE_SRCS)
 	$(CXX) $(CXXFLAGS) -pthread -o $@ $^ $(UNITY_OBJ)
 
+# test_keymap reads the defaults of the settings file: the default layout and the number of the
+# layouts are the same in the key map and in the settings.
 test_keymap: test_keymap.cpp $(INPUT_SRCS)
-	$(CXX) $(CXXFLAGS) -o $@ $^ $(UNITY_OBJ)
+	$(CXX) $(CXXFLAGS) -I$(STORAGE_DIR) -I$(HOST_DIR) -o $@ $^ $(UNITY_OBJ)
 
 test_key_report_tracker: test_key_report_tracker.cpp $(INPUT_DIR)/key_report_tracker.cpp \
                           $(INPUT_DIR)/key_repeater.cpp
@@ -138,9 +141,124 @@ test_storage_metadata: test_storage_metadata.cpp $(HOST_STORAGE_SRCS)
 run: all
 	@status=0; for test in $(TESTS); do echo "== $$test"; ./$$test || status=1; done; exit $$status
 
+# The tests of the screens (test_ui_screens) run the screens of the firmware on the LVGL of the
+# device build, without a display: LVGL draws in the memory, and a pointer stands in for the
+# touch screen (ui/ui_test_support.h). The configuration of LVGL is in ui/lv_conf.h.
+#
+# The target needs the LVGL of the component manager (managed_components/lvgl__lvgl), which is
+# in the tree after `idf.py reconfigure`. `all` and `run` do not build these tests: they need
+# that directory, and the tests of the CI have only the sources of the repository. Give another
+# directory with LVGL_DIR.
+#
+#   make -C test ui              Build and run the tests of the screens
+#   SCRIBE_UI_SHOTS=/tmp/shots make -C test ui     Also write an image of some screens
+#   make -C test ui LVGL_DIR=<path to a checkout of LVGL v9.4.0>
+ROOT_DIR := $(abspath ..)
+LVGL_DIR ?= $(ROOT_DIR)/managed_components/lvgl__lvgl
+UI_DIR = ui
+UI_BUILD = build-ui
+UI_PROGRAM = test_ui_screens
+# The sources of a checkout of LVGL have no lv_version.h. The build of the firmware makes it
+# from lv_version.h.in. The target makes it in the build directory of the tests then.
+UI_VERSION_DIR = $(UI_BUILD)/lvgl-version
+UI_CFLAGS = -std=gnu11 -O1 -w -DLV_CONF_INCLUDE_SIMPLE -I$(UI_DIR) -I$(UI_VERSION_DIR) \
+            -I$(LVGL_DIR) -I$(LVGL_DIR)/src
+UI_CXXFLAGS = $(CXXFLAGS) -I$(UI_DIR) -I$(UI_VERSION_DIR) -I$(LVGL_DIR) -I$(LVGL_DIR)/src \
+              -I$(STORAGE_DIR) -I$(HOST_DIR) \
+              -I$(IDF_PATH)/components/json/cJSON -I$(COMPONENTS)/scribe_ui \
+              -I$(COMPONENTS)/scribe_ui/theme -I$(COMPONENTS)/scribe_ui/ui_screens \
+              -DSCRIBE_ROOT='"$(ROOT_DIR)"'
+
+# The screens that need no device service. The other screens (Wi-Fi, backup, diagnostics, and
+# so on) include the headers of the services.
+UI_SCREEN_NAMES = confirm_dialog dialog_power_off screen_ai_prompt screen_editor screen_export \
+                  screen_find screen_first_run screen_help screen_menu screen_new_project \
+                  screen_projects screen_recovery screen_settings screen_usb_storage
+UI_SCREENS = $(addsuffix .cpp,$(addprefix $(COMPONENTS)/scribe_ui/ui_screens/,$(UI_SCREEN_NAMES)))
+UI_DIR_SOURCES = $(COMPONENTS)/scribe_ui/key_input.cpp $(COMPONENTS)/scribe_ui/ui_dialog.cpp \
+                 $(COMPONENTS)/scribe_ui/theme/theme.cpp $(COMPONENTS)/scribe_ui/theme/fonts.cpp \
+                 $(COMPONENTS)/scribe_ui/widgets/toast.cpp \
+                 $(COMPONENTS)/scribe_ui/widgets/text_view.cpp
+UI_SRCS = $(UI_SCREENS) $(UI_DIR_SOURCES) $(UTILS_DIR)/strings.cpp $(INPUT_DIR)/key_event.cpp \
+          $(INPUT_DIR)/keymap.cpp $(EDITOR_CORE_SRCS) $(HOST_DIR)/host_stubs.cpp
+# The path of each object keeps the directory of its source: two sources with one name do
+# not write to one file.
+UI_OWN_OBJS = $(patsubst ../%.cpp,$(UI_BUILD)/own/%.o,$(UI_SRCS)) $(UI_BUILD)/own/embedded.o
+
+UI_LVGL_SRCS = $(shell find $(LVGL_DIR)/src -name '*.c' 2>/dev/null)
+UI_FONT_SRCS = $(wildcard $(COMPONENTS)/scribe_ui/theme/generated/*.c)
+UI_LVGL_OBJS = $(patsubst $(LVGL_DIR)/src/%.c,$(UI_BUILD)/lvgl/%.o,$(UI_LVGL_SRCS))
+UI_FONT_OBJS = $(patsubst $(COMPONENTS)/scribe_ui/theme/generated/%.c,$(UI_BUILD)/fonts/%.o,$(UI_FONT_SRCS))
+
+.PHONY: ui check-lvgl
+
+ui: check-lvgl $(UI_PROGRAM)
+	./$(UI_PROGRAM)
+
+check-lvgl:
+	@test -f "$(LVGL_DIR)/lvgl.h" || { \
+	    echo "LVGL is not in $(LVGL_DIR)."; \
+	    echo "Run 'idf.py reconfigure' in the root of the repository, or give the directory: make ui LVGL_DIR=<path>"; \
+	    exit 1; }
+	@test -f "$(LVGL_DIR)/lv_version.h" || test -f "$(LVGL_DIR)/lv_version.h.in" || { \
+	    echo "$(LVGL_DIR) has no lv_version.h and no lv_version.h.in: it is not LVGL."; \
+	    exit 1; }
+
+# Each source reads lvgl.h, and lvgl.h reads lv_version.h. The build of the firmware makes that
+# header from lv_version.h.in; the component manager puts it in the tree. A checkout of the
+# sources has the template only (on a branch): the target makes the header before the first
+# object.
+ifneq ($(wildcard $(LVGL_DIR)/lv_version.h),)
+UI_LVGL_EXTRA_PREREQ :=
+else
+UI_LVGL_EXTRA_PREREQ := $(UI_VERSION_DIR)/lv_version.h
+endif
+$(UI_LVGL_OBJS) $(UI_FONT_OBJS) $(UI_OWN_OBJS) $(UI_BUILD)/own/test_ui_screens.o \
+$(UI_BUILD)/own/ui_test_support.o: $(UI_LVGL_EXTRA_PREREQ)
+
+# The version of LVGL v9.4.0, the version of dependencies.lock, for a checkout of the sources.
+$(UI_VERSION_DIR)/lv_version.h: $(LVGL_DIR)/lv_version.h.in
+	@mkdir -p $(@D)
+	sed -e 's/@LVGL_VERSION_MAJOR@/9/' -e 's/@LVGL_VERSION_MINOR@/4/' \
+	    -e 's/@LVGL_VERSION_PATCH@/0/' -e 's/@LVGL_VERSION_INFO@//' $< > $@
+
+$(UI_PROGRAM): $(UI_BUILD)/own/test_ui_screens.o $(UI_BUILD)/own/ui_test_support.o $(UI_OWN_OBJS) \
+                $(UI_FONT_OBJS) $(UI_LVGL_OBJS) $(UNITY_OBJ) $(CJSON_OBJ)
+	$(CXX) $(UI_CXXFLAGS) -o $@ $^ -lm
+
+# LVGL and the generated fonts are not sources of the repository: the build shows no warning
+# of them. A change of ui/lv_conf.h builds LVGL and the screens again.
+$(UI_BUILD)/lvgl/%.o: $(LVGL_DIR)/src/%.c $(UI_DIR)/lv_conf.h
+	@mkdir -p $(@D)
+	$(CC) $(UI_CFLAGS) -c -o $@ $<
+
+$(UI_BUILD)/fonts/%.o: $(COMPONENTS)/scribe_ui/theme/generated/%.c $(UI_DIR)/lv_conf.h
+	@mkdir -p $(@D)
+	$(CC) $(UI_CFLAGS) -c -o $@ $<
+
+$(UI_BUILD)/own/%.o: ../%.cpp $(UI_DIR)/lv_conf.h
+	@mkdir -p $(@D)
+	$(CXX) $(UI_CXXFLAGS) -c -o $@ $<
+
+# The test and its support are in this directory, the sources of the firmware are in the root.
+$(UI_BUILD)/own/test_ui_screens.o: test_ui_screens.cpp $(UI_DIR)/lv_conf.h
+	@mkdir -p $(@D)
+	$(CXX) $(UI_CXXFLAGS) -c -o $@ $<
+
+$(UI_BUILD)/own/ui_test_support.o: $(UI_DIR)/ui_test_support.cpp $(UI_DIR)/lv_conf.h
+	@mkdir -p $(@D)
+	$(CXX) $(UI_CXXFLAGS) -c -o $@ $<
+
+# The fonts that TinyTTF can load and the strings, with the names of the build of the firmware.
+$(UI_BUILD)/own/embedded.o: $(UI_DIR)/embedded.S $(ROOT_DIR)/assets/strings/en.json \
+                            $(wildcard $(ROOT_DIR)/assets/fonts/*.ttf)
+	@mkdir -p $(@D)
+	$(CC) -c -o $@ $< -I$(ROOT_DIR)/assets/fonts -I$(ROOT_DIR)/assets/strings
+
 benchmark: bench_editor.cpp $(EDITOR_CORE_SRCS)
 	$(CXX) $(CXXFLAGS) -O2 -o test_bench_editor $^
 	./test_bench_editor
 
 clean:
 	rm -f test_bench_editor $(TESTS) $(UNITY_OBJ) $(CJSON_OBJ)
+	rm -rf $(UI_BUILD) $(UI_PROGRAM)

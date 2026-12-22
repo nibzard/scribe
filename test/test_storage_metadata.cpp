@@ -86,6 +86,7 @@ static AppSettings customSettings() {
     settings.backup_enabled = true;
     settings.backup_repo_owner = "nibzard";
     settings.autosave_interval = 5;
+    settings.keyboard_layout = 4;  // Croatian
     return settings;
 }
 
@@ -94,7 +95,8 @@ static bool operator==(const AppSettings& a, const AppSettings& b) {
            a.font_size == b.font_size && a.editor_margin == b.editor_margin &&
            a.typewriter_mode == b.typewriter_mode && a.brightness == b.brightness &&
            a.backup_enabled == b.backup_enabled && a.backup_repo_owner == b.backup_repo_owner &&
-           a.autosave_interval == b.autosave_interval;
+           a.autosave_interval == b.autosave_interval &&
+           a.keyboard_layout == b.keyboard_layout;
 }
 
 void test_settings_save_and_load() {
@@ -138,7 +140,8 @@ void test_settings_load_reports_an_error_when_the_open_fails() {
 void test_settings_load_clamps_the_values() {
     writeFile(kSettings,
               "{\"version\": 9, \"theme_id\": \"\", \"font_size\": 999, \"ui_scale\": 1,"
-              " \"brightness\": -5, \"autosave_interval\": 7, \"backup_provider\": 9}");
+              " \"brightness\": -5, \"autosave_interval\": 7, \"backup_provider\": 9,"
+              " \"keyboard_layout\": 12}");
     AppSettings settings;
     TEST_ASSERT_EQUAL(ESP_OK, SettingsStore::getInstance().load(settings));
     TEST_ASSERT_EQUAL_STRING("dracula", settings.theme_id.c_str());
@@ -147,6 +150,26 @@ void test_settings_load_clamps_the_values() {
     TEST_ASSERT_EQUAL(0, settings.brightness);
     TEST_ASSERT_EQUAL(SettingsDefaults::kAutosaveIntervalDefault, settings.autosave_interval);
     TEST_ASSERT_EQUAL(0, settings.backup_provider);
+    // A number without a layout gives the default layout: US
+    TEST_ASSERT_EQUAL(SettingsDefaults::kKeyboardLayoutDefault, settings.keyboard_layout);
+}
+
+// A number without a layout (a file of a newer firmware, or a damaged file) gives the default
+// layout. Each layout that the firmware has keeps its number.
+void test_settings_load_keeps_each_keyboard_layout_and_rejects_the_others() {
+    SettingsStore& store = SettingsStore::getInstance();
+    for (int layout = 0; layout < SettingsDefaults::kKeyboardLayoutCount; ++layout) {
+        writeFile(kSettings, "{\"version\": 9, \"keyboard_layout\": " + std::to_string(layout) + "}");
+        AppSettings settings;
+        TEST_ASSERT_EQUAL(ESP_OK, store.load(settings));
+        TEST_ASSERT_EQUAL(layout, settings.keyboard_layout);
+    }
+    for (const char* value : {"-1", "5", "99"}) {
+        writeFile(kSettings, std::string("{\"version\": 9, \"keyboard_layout\": ") + value + "}");
+        AppSettings settings;
+        TEST_ASSERT_EQUAL(ESP_OK, store.load(settings));
+        TEST_ASSERT_EQUAL(SettingsDefaults::kKeyboardLayoutDefault, settings.keyboard_layout);
+    }
 }
 
 // A damaged file stays on the card as "settings.json.bak". The user gets the defaults.
@@ -929,6 +952,7 @@ int main() {
     RUN_TEST(test_settings_load_of_a_missing_file_makes_defaults_and_a_file);
     RUN_TEST(test_settings_load_reports_an_error_when_the_open_fails);
     RUN_TEST(test_settings_load_clamps_the_values);
+    RUN_TEST(test_settings_load_keeps_each_keyboard_layout_and_rejects_the_others);
     RUN_TEST(test_settings_load_of_a_damaged_file_keeps_a_copy);
     RUN_TEST(test_settings_save_keeps_the_file_when_the_write_fails);
     RUN_TEST(test_settings_save_fails_on_a_card_in_usb_drive_mode);
