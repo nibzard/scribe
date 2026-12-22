@@ -570,6 +570,17 @@ Bluetooth keyboard needs a check on the device.
   message when the Wi-Fi stack does not start (`TODO.md`).
 - `make -C test ui` has 50 tests.
 
+### Changed: the facts of power, sleep, and wake (docs/plans/remediation.md, step 12)
+- `DOCS.MD` 3.13 has the facts of the code for step 12: the sources that wake the device
+  without input (the system tick, the task `lvgl`, the UI task, and the task of the IMU
+  (Inertial Measurement Unit)), the sleep and the wake sources, the power off, the power of
+  the Wi-Fi chip, the repeat of a held key, and the changes that the issues #33, #34, #36,
+  #37, and #38 need.
+- `TODO.md` has the table of the measurements with a USB-C power meter (issue #32) and the
+  checks that need the device. `ISSUES.md` is an index of the issues with the next step of each
+  open issue.
+- Step 12 waits for the measurements on the device. The commit has no change of the code.
+
 ## v0.2.0 - 2026-01-30
 ### Changed
 - Tightened the automation workflow to require PRs to link issues and close them after merge.

@@ -32,6 +32,7 @@ For local agent workflow rules, see `AGENTS.md`.
    3.10 Repository Host, Tracker, and Tools
    3.11 Step 10: Unused and Incomplete Paths
    3.12 Step 11: Tasks, Retry Rules, and Cancellation
+   3.13 Step 12: Power, Sleep, and Wake
 4. Chapter 1: USB Storage + .env Import
 
 ## 1. Introduction
@@ -1541,6 +1542,127 @@ the device:
 5. Open a project with a manuscript of 1 MiB or more. The editor must show the text. Measure
    the time from the selection to the editor: the UI task reads the manuscript, and the device
    does not answer the keys during the read.
+
+### 3.13 Step 12: Power, Sleep, and Wake
+
+Step 12 of `docs/plans/remediation.md` asks for a measurement of the current before each change
+of the power use. The measurement needs the device and a USB-C (Universal Serial Bus, Type-C)
+power meter (issue #32). This section has the facts of the code that the measurement and the
+changes need. `TODO.md` has the table of the measurements.
+
+#### The wake-ups without input
+
+The device does not sleep while the editor is open. These sources wake the CPU (Central
+Processing Unit) in that state. The numbers come from the code. The device must confirm them.
+
+| Source | Wake-ups in a second | Cause |
+|--------|----------------------|-------|
+| System tick | 100 | `CONFIG_FREERTOS_HZ=100`. Tickless idle is off because `CONFIG_PM_ENABLE` is not set. |
+| Task `lvgl` | about 50 | The task of esp_lvgl_port waits for the time of the next LVGL timer, then delays one tick more. The refresh timer of the display has a period of 33 ms (`CONFIG_LV_DEF_REFR_PERIOD`), thus a cycle has 4 ticks and two wake-ups. |
+| Task `ui_task` | 4 | `ui_tick_timer` puts a tick in `g_event_queue` each 250 ms (`kUiTickMs`). The queue wakes the task: the task does not poll. |
+| Task `imu_task` | 4 | One read of the BMI270 each 250 ms. |
+| Power manager | 1/60 | A timer looks for the automatic sleep each minute. |
+| The main task | 0.1 | The battery each 10 s. |
+| Task `kbd_host` | 0 | The task blocks in `usb_host_lib_handle_events()`. It polls each 10 ms only while a key repeats. |
+| Task `storage_task`, task `wifi_mgr` | 0 | Each task blocks on its queue. |
+| Task `backup_sync` | 0 | The task blocks on its queue when the queue is empty. It polls only when work is in the queue. |
+
+On the device, the `lvgl` task calls `lv_timer_handler()`. The UI task does not call it. LVGL
+gets its time from `esp_timer`, thus there is no task for the tick. The simulator has
+`lv_tick_inc(5)`. The CPU runs at 360 MHz (`CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ=360`), and the
+frequency never changes.
+
+The state of issue #33: the UI loop is event-driven. The UI task blocks on its queue. The
+system tick and the `lvgl` task cause most of the wake-ups. The `lvgl` task needs a change in
+esp_lvgl_port or in LVGL: the display must refresh after a change, not on a period. The system
+tick needs tickless idle with `CONFIG_PM_ENABLE` (issue #37).
+
+#### Sleep and wake
+
+- **Sleep starts** from the menu (**Sleep**) or from the automatic sleep: 5, 15, or 30 minutes
+  without input (`auto_sleep_5`, `auto_sleep_15`, `auto_sleep_30`). `auto_sleep_off` stops the
+  automatic sleep. The UI task saves the document before the sleep.
+- **The way into the sleep** is `enterSleep()` in `app_main.cpp`. The Bluetooth keyboard
+  suspends. `PowerManager::enterSleep()` sets the backlight to 0, puts the display to sleep,
+  sets the wake sources, and calls `esp_light_sleep_start()`. After the wake, the Bluetooth
+  keyboard resumes, and the storage task checks the card (`VerifyCard`).
+- **The wake sources** are the power button (GPIO0) and the touch panel (GPIO23). A USB
+  keyboard and a Bluetooth keyboard do not wake the device.
+- **The way out of the sleep** is `PowerManager::wake()`: the display wakes, and the backlight
+  goes to the level of the settings. The default level is 50 of 100.
+- USB drive mode blocks the sleep (`PowerManager::setSleepBlocked(true)`).
+- The firmware does not show a text in the sleep: the display is off. No screen reads the old
+  string `power.sleeping` ("Press any key to wake"), thus the string is not in `en.json`.
+
+The table of `DOCS.MD` section 3.12 has the storage task and its queues.
+
+#### Power off
+
+**Power off** in the menu asks for a confirmation. Then `startPowerOff()` writes the settings
+and sends `PowerOff` to the storage task. The device powers off when the storage task reports
+the end (`POWER_OFF_EXECUTE`) or after 3 s (`kPowerOffWaitMs`). `powerOffNow()` suspends the
+Bluetooth keyboard and calls `PowerManager::powerOff()`: a pulse on the IO (Input Output)
+expander, then `esp_deep_sleep_start()`.
+
+#### The Wi-Fi chip
+
+The firmware of the device has the Bluetooth keyboard (`CONFIG_BT_NIMBLE_ENABLED`), and the
+Bluetooth keyboard needs the C6. `WiFiManager::init()` powers the chip at the boot
+(`initWiFiStack()` calls `powerOnModule()`). The chip keeps its power until the power off:
+`powerOffModule()` runs only in a build without Bluetooth, where the start and the stop of the
+Wi-Fi give and cut the power.
+
+In each build, the transport of esp_hosted stays up. A comment in `powerOnModule()` says that
+its deinit and init do not make a clean cycle on this version: the device aborts on the init
+after a power cut. "Wi-Fi off" is `esp_wifi_stop()`: the driver stays loaded. The policy Off/Auto
+and **Sync now** limit the time of the Wi-Fi (section 3.12). Issue #34 needs a clean stop and
+restart of the transport before the chip can lose its power.
+
+#### The repeat of a held key (issue #29)
+
+`KeyRepeater` makes the first repeat 0.5 s after the press (`kDelayUs`), then one repeat each
+35 ms (`kPeriodUs`). `keyAutoRepeats()` in `keymap.cpp` lists the keys that make a repeat event:
+letters, numbers, symbols, Enter, Tab, Backspace, Delete, and the navigation keys. Space, Esc,
+the function keys, Insert, and the modifier keys make no repeat event.
+
+`KeyEvent::canRepeat()` lists the events that the UI accepts as a repeat: text without Ctrl and
+Meta, and the arrow keys, Home, End, Page Up, Page Down, Backspace, and Delete, also with Ctrl
+or Shift. `UIApp::handleKeyEvent()` and the keybinding dispatcher refuse the other repeats.
+Thus Enter and Tab do not repeat, and a shortcut runs one time for each press.
+
+The repeat event has the modifiers of the last report of the keyboard. A held Shift+Right
+extends the selection. A held Ctrl+Left jumps from word to word. A held Ctrl+Shift+Right
+selects one word for each repeat (`EditorCore::moveCursorWordSelect()`). `SPECS.md` section 4.2
+has the text for the user.
+
+#### The open changes of the power use
+
+Each change needs the measurement before it and after it, at the same brightness and in the same
+radio conditions.
+
+| Issue | What the code has today | What the change needs |
+|-------|-------------------------|-----------------------|
+| #33 Event-driven UI loop | The UI task blocks on its queue. | A refresh of the display after a change. The end of the wake-ups of the `lvgl` task without input. |
+| #34 Power to the Wi-Fi chip | Off, Auto, and "Sync now". The chip has power from the boot. | A way to cut and to restore the power of the C6 without a stop of the transport. |
+| #36 USB host and sleep | The Bluetooth keyboard suspends and resumes. `keyboard_host_control.*` has `start()` and `stop()`, but no caller. | The stop of the USB host before the sleep, the start after the wake, and a decision on the remote wakeup. |
+| #37 Tickless idle and frequency | `CONFIG_PM_ENABLE` is off. The CPU stays at 360 MHz. | Tickless idle, then a lower frequency without input. |
+| #38 Dim and doze | The backlight has a level from 0 to 100. There is no automatic dim. | A lower backlight and a doze level after a time without input. |
+
+`power_manager.cpp` has five lines with `TODO`: the stop of the USB host, the reduction of the
+CPU frequency, the restart of the USB host, the restore of the CPU frequency, and the turn-off
+of the peripherals.
+
+#### What the host tests verify and what the device must measure
+
+The host tests verify the decisions: the repeat of a held key with its modifiers
+(`test_key_pipeline`, `test_keybinding`), the selection word by word (`test_editor_core`), and
+the rules of the Wi-Fi policy (`test_wifi_policy`). They do not run FreeRTOS, the USB host, the
+Bluetooth keyboard, or the sleep.
+
+The Diagnostics screen shows the temperature of the SoC (System on a Chip), the battery in
+percent, the state of the charge, and the voltage of the cell. It shows no current. The table in
+`TODO.md` lists the measurements with their conditions. Fill the table before a change of one
+of the five issues.
 
 ## 4. Chapter 1: USB Storage + .env Import
 

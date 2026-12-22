@@ -1,18 +1,150 @@
 # TODO
 
-## Bugs to investigate
-- [ ] Cursor drifts left from typed text over time (worse after multiple spaces); TextView uses fixed-width + ASCII-only measurement.
-- [ ] Recovery dialog appears on boot, but buttons do nothing; Enter clears to empty screen (no touch handlers?).
-- [ ] Wi-Fi can be toggled on, but no networks are visible/connection fails (UI has no scan/connect flow).
-- [ ] Settings keyboard layout cycles only 4 options (US/UK/DE/FR); HR exists but is unreachable.
-- [ ] Esc menu box height larger than its content/menu list.
-- [ ] Font size picker first open shows only a vertical line; reopening shows the list.
-- [ ] Editor font size stops increasing beyond ~24�28px; displayed size stays the same after that.
-- [ ] �Saved� toast shows a box glyph instead of the expected symbol/character (font/glyph missing).
+The tracker on Forgejo is the source of the tasks: `https://git.aor.fyi/nibzard/scribe/issues`.
+`ISSUES.md` is an index of the issues. This file has the work that has no issue: the checks
+that need the device, the measurements, and the questions for the owner. Write the date and
+the result next to a line when you do the check.
 
-## UX / Features
-- [ ] Add subtle text margins/insets (left + right, not just narrower wrap); provide 3 margin size options in settings.
-- [ ] "Switch project" menu: rename to "Projects" and enable delete with Cmd/Win+D (confirm archive vs hard delete).
-- [ ] Clarify project model (projects vs notes/pages); adjust management UX as needed.
-- [ ] Add Croatian (HR) keyboard: enable in settings + support UTF-8 characters (Croatian diacritics) in input/editor/rendering.
-- [ ] Add brightness adjustment in settings + keyboard shortcut to change brightness.
+The firmware is from `main` after 2026-12-22. Each check names the result that the device must
+show.
+
+## Checks that need the device
+
+### Keys and power (step 12, issue #29)
+
+- [ ] Ctrl+Shift+Left and Ctrl+Shift+Right select word by word. A held key selects one word
+  for each repeat.
+- [ ] A held Shift+Right extends the selection. A held Ctrl+Left jumps from word to word.
+  The repeat comes 0.5 s after the press, then each 35 ms. Try a USB keyboard and a Bluetooth
+  keyboard.
+- [ ] Menu → Sleep. The power button and a touch wake the device. A keyboard key does not wake
+  it. The document is on the card after the wake.
+- [ ] The power measurements in the table below.
+
+### Screens and strings
+
+- [ ] The five checks at the end of `DOCS.MD` section 3.12 (the card, the saves, USB drive
+  mode, the power button, a manuscript of 1 MiB).
+- [ ] The changes under "Unreleased" in `CHANGELOG.md` that need a check: the seven in the first
+  paragraph of the section, and the entries with "check on the device".
+- [ ] Settings → Diagnostics: the rows move with the keys and with touch. The row "LVGL" shows
+  a number.
+- [ ] Each screen with a list at the scale of the device, and at the scales 100 and 150.
+- [ ] Settings → Font size: the picker opens with the list on the first open (the old note
+  said "only a vertical line").
+- [ ] The box of the Esc menu: its height must be the height of its rows.
+- [ ] The cursor of the editor stays on its character after a paragraph with many spaces and
+  accented letters.
+- [ ] The recovery screen: **Restore** and **Keep saved** with the keys and with touch, in the
+  two orientations. Up, Down, and Tab change the choice, Enter runs it, and Esc keeps the
+  text of the card.
+- [ ] Wi-Fi: a scan shows the networks. A connection ends well. The status changes.
+
+### The table of the power measurements (issue #32)
+
+Conditions for each row: the device on the battery, the brightness at 50, the same document
+open, the same radio state, and a USB-C power meter between the charger and the device. A USB
+cable to a computer changes the sleep: the device may not sleep.
+
+| State | How to measure | Current (mA) | Time |
+|-------|----------------|--------------|------|
+| Boot | From the reset to the editor, the mean of 30 s | | |
+| Editor without input | 1 min after the last key | | |
+| Editor without input | 5 min after the last key, Auto-sleep Off | | |
+| Typing | A sentence each 2 s, the mean of 1 min | | |
+| Light sleep | 1 min after Menu → Sleep | | |
+| Wake | From the power button to the editor | | |
+| Wi-Fi connected | 1 min with the Wi-Fi on and no transfer | | |
+| Backup upload | One upload of 100 KiB | | |
+| AI request | One request with an answer of 500 words | | |
+| USB drive mode | 1 min with the cable in the computer | | |
+| Send to Computer | One send of 10,000 characters | | |
+| Power off | 1 min after Menu → Power off | | |
+
+## Open work without an issue
+
+Each line has the file or the document with the details.
+
+- **The card.** The device does not see that a card leaves. The next save or the check after a
+  sleep mounts the card again. An autosave that fails retries each second while the card
+  refuses the write (`DOCS.MD` 3.12).
+- **A large manuscript.** The UI task reads the manuscript at the open. The device does not
+  answer the keys during the read (`DOCS.MD` 3.12, check 5).
+- **The settings at a power off.** A failed write of the settings at a power off loses the
+  change (`flushSettings()` in `ui_app.cpp`).
+- **The storage screen.** `StorageManager::writeReadTest()` calls the C library directly, and
+  a short write leaves a partial `.rw_test` file. `StorageManager` has no host test.
+- **The `.env` import.** `importEnvFile()` reports a missing file and an unreadable file in the
+  same way. `env_importer.cpp` does not compile on the host.
+- **The start of the Wi-Fi manager.** `UIApp::init()` ignores the result of `WiFiManager::init()`
+  (`ui_app.cpp`). The device shows no message when the Wi-Fi stack does not start.
+- **The CMake tests on the device.** The branch of `test/CMakeLists.txt` for ESP-IDF lists only
+  the tests through `test_keybinding`.
+- **The save logic.** The decisions are in `main/save_coordinator.h` with tests. The glue on the
+  UI task stays in `app_main.cpp`. `export_in_progress_` is shared by the export to the card and
+  Send to Computer.
+- **The audio.** `AudioManager` has no caller.
+- **The reset reason.** No code of the firmware records `esp_reset_reason()`.
+- **The task watchdog.** `CONFIG_ESP_TASK_WDT_PANIC` is off.
+- **The clock.** `rtc_ready` in `rtc_time.cpp` is a plain `bool` that the network task writes.
+  `isTimeSynced()` is true only after a time server sets the clock in the session.
+- **The LVGL memory.** The pool of the device is 128 KiB. LVGL stops in an endless loop when
+  its largest free block is smaller than a temporary layer of a draw (`DOCS.MD` 3.11). Each row
+  of `lv_list_add_button()` costs about 800 bytes on the host, and a text row about 310.
+- **The theme dracula.** The color of the selection is the color of the background of a list.
+- **The row of the theme.** The swatches take clicks that do nothing.
+- **`app_main.cpp`.** The file includes `<memory>` twice, and `rtc_time.h` seems unused.
+
+## Questions for the owner
+
+- **The font size picker.** It offers sizes from 14 to 240 in steps of 2, but the firmware has
+  fonts in 15 sizes from 14 to 72 px (`fonts.cpp`). A size above 72 shows the text at 72 px.
+  A list with only the 15 sizes is honest, and it has 99 rows less.
+- **A serif font.** Issue #5 is closed, but the three families are sans-serif: Montserrat,
+  DejaVu Sans, and Ubuntu. A serif family needs a new set of generated fonts.
+- **The way out with touch.** Help and the close of some screens need a key today: Help ("Press
+  Esc to close"), the Menu, Projects, New Project, USB storage, and the first-run screen. A
+  user with touch only cannot leave them.
+- **"Projects" and the model of the projects.** The menu entry is "Projects". The archive of a
+  project is Ctrl+D, Delete, or Cmd/Win+D with a confirmation. The device never deletes a
+  manuscript. The plan has rename, duplicate, and restore in UX6. The model of projects and
+  notes is an open question.
+- **The toast after USB drive mode.** The toast "No .env found" comes after each USB drive
+  mode without a `.env` file on the card. The message is right. A user who never uses `.env`
+  sees it each time. Keep it, or show it only when the card had a file?
+- **The files of the Codex loop.** `loop.ps1`, `.PROMPT.md`, `.FLASH.md`, and `.MERGE.md` are in
+  the repository. They are the automation of a Windows machine. Keep them, or move them out of
+  the repository?
+- **`REMEDIATION_PLAN.md`.** It is a link to `docs/plans/remediation.md`. Keep the link, or use
+  the path in the documents?
+- **The CI.** The workflow fetches ESP-IDF v5.5.1. The development machine has v5.5.2.
+- **The release.** The changes under "Unreleased" in `CHANGELOG.md` wait for the checks on the
+  device. `PROJECT_VER` is 0.2.0.
+
+## The old entries of this file
+
+The file had these entries before 2026-12-22. Each one has its state.
+
+- Cursor drifts left from typed text. **Needs a check on the device** (above). The editor
+  measures the text with the real fonts now.
+- The recovery dialog: the buttons do nothing. **Needs a check on the device.** The screen is
+  `screen_recovery.cpp`: two buttons with click handlers, and the keys Up, Down, Tab, Enter,
+  and Esc.
+- Wi-Fi: no scan, no connection. **Needs a check on the device.** The Wi-Fi screen has a scan,
+  a list of networks, a password form, and the status.
+- The keyboard layout cycles through 4 options. **Done.** The menu has "Keyboard layout" with
+  five layouts: US, UK, German, French, and Croatian. US is the default.
+- The box of the Esc menu is taller than its rows. **Needs a check on the device** (above).
+- The font size picker shows a vertical line at the first open. **Needs a check on the device**
+  (above). See the question on the picker.
+- The font size stops at 24 to 28 px. **Done, with a limit.** The editor has fonts in 15 sizes
+  from 14 to 72 px in three families. Above 72 px the text stays at 72 px.
+- The "Saved" toast shows a box. **Done.** The text is `hud.saved`: "Saved".
+- Margins with 3 sizes. **Done.** Settings → Margins: Small, Medium, Large.
+- "Switch project" is "Projects". **Done.** The key is `menu.switch_project`. A hard delete is
+  not a feature: see the questions.
+- The model of projects and notes. **Open.** See the questions.
+- The Croatian keyboard. **Done.** The layout is in the menu and in the settings. The fonts have
+  the Croatian letters.
+- The brightness in the settings and with a shortcut. **Done.** Settings → Brightness, and
+  Ctrl+Shift+Up and Ctrl+Shift+Down.
