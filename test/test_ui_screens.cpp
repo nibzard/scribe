@@ -43,6 +43,7 @@
 
 #include <cJSON.h>
 #include <algorithm>
+#include <climits>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -1241,12 +1242,30 @@ void test_advanced_back_is_reachable_at_each_ui_scale(void) {
 // The Diagnostics screen
 // ============================================================================
 
+// The text of a row of a list, without its icon. A row is a button with a label
+// (`lv_list_add_button()`), or a label with an icon before the text (`Theme::createTextRow()`).
+// The icon is a symbol of LVGL: its bytes are above ASCII.
+std::string rowText(lv_obj_t* list, lv_obj_t* row) {
+    if (!lv_obj_check_type(row, &lv_label_class)) {
+        return lv_list_get_button_text(list, row);
+    }
+    std::string text = lv_label_get_text(row);
+    size_t start = 0;
+    while (start < text.size() && (static_cast<unsigned char>(text[start]) & 0x80) != 0) {
+        ++start;
+    }
+    while (start < text.size() && text[start] == ' ') {
+        ++start;
+    }
+    return text.substr(start);
+}
+
 // The texts of the rows of a list, in order.
 std::vector<std::string> listTexts(lv_obj_t* list) {
     std::vector<std::string> texts;
     const uint32_t count = lv_obj_get_child_count(list);
     for (uint32_t i = 0; i < count; ++i) {
-        texts.push_back(lv_list_get_button_text(list, lv_obj_get_child(list, i)));
+        texts.push_back(rowText(list, lv_obj_get_child(list, i)));
     }
     return texts;
 }
@@ -1260,30 +1279,39 @@ struct RowTextWidth {
 
 RowTextWidth rowTextWidth(lv_obj_t* row) {
     lv_obj_update_layout(row);
-    for (uint32_t i = 0; i < lv_obj_get_child_count(row); ++i) {
-        lv_obj_t* child = lv_obj_get_child(row, i);
-        if (!lv_obj_check_type(child, &lv_label_class)) {
-            continue;
+    // The text of a button is in its label. A text row is a label (`Theme::createTextRow()`).
+    lv_obj_t* label = nullptr;
+    if (lv_obj_check_type(row, &lv_label_class)) {
+        label = row;
+    } else {
+        for (uint32_t i = 0; i < lv_obj_get_child_count(row) && label == nullptr; ++i) {
+            lv_obj_t* child = lv_obj_get_child(row, i);
+            if (lv_obj_check_type(child, &lv_label_class)) {
+                label = child;
+            }
         }
-        // A label of one line, with the text and the font of the row, has the width of the text.
-        lv_obj_t* measure = lv_label_create(row);
-        lv_label_set_text(measure, lv_label_get_text(child));
-        lv_label_set_long_mode(measure, LV_LABEL_LONG_MODE_CLIP);
-        lv_obj_set_style_text_font(measure, lv_obj_get_style_text_font(child, LV_PART_MAIN), 0);
-        lv_obj_set_style_text_letter_space(measure, lv_obj_get_style_text_letter_space(child, LV_PART_MAIN), 0);
-        lv_obj_update_layout(measure);
-        const int32_t text = lv_obj_get_width(measure);
-        lv_obj_delete(measure);
-        lv_obj_update_layout(row);
-        // The row clips its children. The text is visible up to the end of the content of the row.
-        lv_area_t label_area;
-        lv_area_t content;
-        lv_obj_get_coords(child, &label_area);
-        lv_obj_get_content_coords(row, &content);
-        const int32_t place = std::min(lv_obj_get_width(child), content.x2 - label_area.x1 + 1);
-        return {text, place};
     }
-    return {0, 0};
+    if (label == nullptr) {
+        return {0, 0};
+    }
+    // A label of one line, with the text and the font of the row, has the width of the text.
+    lv_obj_t* measure = lv_label_create(row);
+    lv_label_set_text(measure, lv_label_get_text(label));
+    lv_label_set_long_mode(measure, LV_LABEL_LONG_MODE_CLIP);
+    lv_obj_set_style_text_font(measure, lv_obj_get_style_text_font(label, LV_PART_MAIN), 0);
+    lv_obj_set_style_text_letter_space(measure, lv_obj_get_style_text_letter_space(label, LV_PART_MAIN), 0);
+    lv_obj_update_layout(measure);
+    const int32_t text = lv_obj_get_width(measure);
+    lv_obj_delete(measure);
+    lv_obj_update_layout(row);
+    // The row clips its text. The text is visible up to the end of the content of the row.
+    lv_area_t label_area;
+    lv_area_t content;
+    lv_obj_get_coords(label, &label_area);
+    lv_obj_get_content_coords(row, &content);
+    const int32_t place = label == row ? content.x2 - content.x1 + 1
+                                       : std::min(lv_obj_get_width(label), content.x2 - label_area.x1 + 1);
+    return {text, place};
 }
 
 // True when the row of a list has the selection.
@@ -1536,7 +1564,7 @@ void test_diagnostics_rows_fit_at_each_scale(void) {
             if (width.text > width.place) {
                 char message[160];
                 std::snprintf(message, sizeof(message), "scale %d: the row \"%s\" has %ld px of %ld px\n", scale,
-                              lv_list_get_button_text(probe.list(), row), static_cast<long>(width.text),
+                              rowText(probe.list(), row).c_str(), static_cast<long>(width.text),
                               static_cast<long>(width.place));
                 report += message;
             }
@@ -1555,7 +1583,7 @@ void test_diagnostics_back_closes_the_screen_with_a_touch(void) {
         DiagnosticsProbe probe;
         lv_obj_t* list = probe.list();
         lv_obj_t* back = lv_obj_get_child(list, lv_obj_get_child_count(list) - 1);
-        TEST_ASSERT_EQUAL_STRING(Strings::getInstance().get("common.back"), lv_list_get_button_text(list, back));
+        TEST_ASSERT_EQUAL_STRING(Strings::getInstance().get("common.back"), rowText(list, back).c_str());
         char message[96];
         std::snprintf(message, sizeof(message), "scale %d: the list is on the display", scale);
         TEST_ASSERT_TRUE_MESSAGE(isOnTheDisplay(list), message);
@@ -1576,6 +1604,282 @@ void test_diagnostics_back_closes_the_screen_with_a_touch(void) {
         TEST_ASSERT_EQUAL_INT_MESSAGE(1, probe.closed, message);
         if (scale == 100) ui_test::shot("diagnostics");
     }
+}
+
+// ============================================================================
+// Text rows
+// ============================================================================
+
+// Two lists at the same distance from the sides of the screen: the first has a row from
+// `lv_list_add_button()`, the second the same row from `Theme::createTextRow()`, with the same icon
+// and the same text. The button row has the color of the text of the theme, as the rows of the
+// lists of Scribe set it: the default theme of LVGL gives its label another white.
+struct BothRows {
+    lv_obj_t* button_list = nullptr;
+    lv_obj_t* text_list = nullptr;
+    // The list of the text row is this number of pixels below the list of the button row.
+    int32_t dy = 0;
+    lv_obj_t* button = nullptr;
+    lv_obj_t* label = nullptr;  // The label of the button.
+    lv_obj_t* text = nullptr;   // The text row.
+};
+
+BothRows bothRows(const char* icon) {
+    BothRows rows;
+    rows.button_list = Theme::createList(lv_screen_active());
+    lv_obj_set_pos(rows.button_list, 0, 0);
+    lv_obj_set_size(rows.button_list, Theme::fitWidth(560, 40), LV_SIZE_CONTENT);
+    rows.button = lv_list_add_button(rows.button_list, icon, "Text of the row");
+    lv_obj_set_style_text_color(rows.button, Theme::getColors().text, LV_PART_MAIN);
+    // The label is the last child of the button.
+    rows.label = lv_obj_get_child(rows.button, lv_obj_get_child_count(rows.button) - 1);
+
+    rows.text_list = Theme::createList(lv_screen_active());
+    lv_obj_align_to(rows.text_list, rows.button_list, LV_ALIGN_OUT_BOTTOM_LEFT, 0, 12);
+    lv_obj_set_size(rows.text_list, Theme::fitWidth(560, 40), LV_SIZE_CONTENT);
+    rows.text = Theme::createTextRow(rows.text_list, icon, "Text of the row");
+
+    lv_obj_update_layout(rows.text_list);
+    lv_obj_update_layout(rows.button_list);
+    rows.dy = lv_obj_get_y(rows.text_list) - lv_obj_get_y(rows.button_list);
+    return rows;
+}
+
+// A color for the message of a test, for example "rgb(41,40,49)".
+std::string rgb(lv_color_t color) {
+    char text[40];
+    std::snprintf(text, sizeof(text), "rgb(%u,%u,%u)", color.red, color.green, color.blue);
+    return text;
+}
+
+// The area of the list of the button row on the screen. A finger on a row changes the area of the
+// row, thus the test reads the area of the list before.
+lv_area_t listArea(const BothRows& rows) {
+    lv_area_t area;
+    lv_obj_get_coords(rows.button_list, &area);
+    return area;
+}
+
+// The pixels that differ between the image of the two lists, or "" when each pixel has the same
+// color. `right` is the first column that can differ: after an icon, the text of a text row is one
+// pixel more to the right, thus the columns from the text of a button row can differ. `INT32_MAX`
+// compares each column. The function draws the screen.
+std::string pixelDifferences(const BothRows& rows, const lv_area_t& area, int32_t right) {
+    lv_area_t of_button = area;
+    lv_area_t of_text = area;
+    of_text.y1 += rows.dy;
+    of_text.y2 += rows.dy;
+    of_button.x2 = std::min(of_button.x2, right - 1);
+    of_text.x2 = std::min(of_text.x2, right - 1);
+    const std::vector<lv_color_t> button = ui_test::pixels(of_button);
+    const std::vector<lv_color_t> text = ui_test::pixels(of_text);
+    size_t count = 0;
+    size_t first = 0;
+    for (size_t i = 0; i < button.size(); ++i) {
+        if (!lv_color_eq(button[i], text[i])) {
+            if (count == 0) {
+                first = i;
+            }
+            ++count;
+        }
+    }
+    std::string description;
+    if (count > 0) {
+        const int32_t width = of_button.x2 - of_button.x1 + 1;
+        char line[240];
+        std::snprintf(line, sizeof(line),
+                      "%u pixels differ. The first is at %d,%d in the list: %s with a button row and %s with a"
+                      " text row",
+                      static_cast<unsigned>(count), static_cast<int>(first % width),
+                      static_cast<int>(first / width), rgb(button[first]).c_str(), rgb(text[first]).c_str());
+        description = line;
+    }
+    return description;
+}
+
+// A text row looks like a row of a list from `lv_list_add_button()`: it has the same size, the
+// same padding, the same colors, and the same line under the row. The image of a list with a text
+// row has the pixels of the image of a list with a button row, at rest and under a finger. The
+// display gives the padding. The test reads the rows on the display of the device and on the
+// display of the simulator, with a dark theme and with a light theme, with an icon and without an
+// icon.
+void test_a_text_row_has_the_look_of_a_row_of_a_list(void) {
+    struct DisplaySize {
+        int width;
+        int height;
+        const char* name;
+    };
+    static const DisplaySize sizes[] = {
+        {ui_test::kDeviceWidth, ui_test::kDeviceHeight, "the display of the device"},
+        {ui_test::kSimulatorWidth, ui_test::kSimulatorHeight, "the display of the simulator"},
+    };
+    static const char* const themes[] = {"dracula", "scribe_light"};
+    static const char* const icons[] = {nullptr, LV_SYMBOL_WIFI};
+    for (const DisplaySize& size : sizes) {
+        for (const char* theme : themes) {
+            for (const char* icon : icons) {
+                ui_test::begin(size.width, size.height, theme);
+                const BothRows rows = bothRows(icon);
+                char where[96];
+                char line[320];
+                std::snprintf(where, sizeof(where), "%s, theme %s, %s", size.name, theme,
+                              icon ? "with an icon" : "without an icon");
+                std::string report;
+                const auto same = [&report, &where, &line](const char* what, int32_t of_button, int32_t of_text) {
+                    if (of_button != of_text) {
+                        std::snprintf(line, sizeof(line), "%s: the %s is %ld on a button row and %ld on a text row\n",
+                                      where, what, static_cast<long>(of_button), static_cast<long>(of_text));
+                        report += line;
+                    }
+                };
+                same("height", lv_obj_get_height(rows.button), lv_obj_get_height(rows.text));
+                same("width", lv_obj_get_width(rows.button), lv_obj_get_width(rows.text));
+                same("x", lv_obj_get_x(rows.button), lv_obj_get_x(rows.text));
+                same("padding on top", lv_obj_get_style_pad_top(rows.button, LV_PART_MAIN),
+                     lv_obj_get_style_pad_top(rows.text, LV_PART_MAIN));
+                same("padding at the bottom", lv_obj_get_style_pad_bottom(rows.button, LV_PART_MAIN),
+                     lv_obj_get_style_pad_bottom(rows.text, LV_PART_MAIN));
+                same("padding on the left", lv_obj_get_style_pad_left(rows.button, LV_PART_MAIN),
+                     lv_obj_get_style_pad_left(rows.text, LV_PART_MAIN));
+                same("padding on the right", lv_obj_get_style_pad_right(rows.button, LV_PART_MAIN),
+                     lv_obj_get_style_pad_right(rows.text, LV_PART_MAIN));
+                same("width of the line under the row", lv_obj_get_style_border_width(rows.button, LV_PART_MAIN),
+                     lv_obj_get_style_border_width(rows.text, LV_PART_MAIN));
+                same("side of the line under the row", lv_obj_get_style_border_side(rows.button, LV_PART_MAIN),
+                     lv_obj_get_style_border_side(rows.text, LV_PART_MAIN));
+                same("radius", lv_obj_get_style_radius(rows.button, LV_PART_MAIN),
+                     lv_obj_get_style_radius(rows.text, LV_PART_MAIN));
+                same("opacity of the background", lv_obj_get_style_bg_opa(rows.button, LV_PART_MAIN),
+                     lv_obj_get_style_bg_opa(rows.text, LV_PART_MAIN));
+                same("space between the lines",
+                     lv_obj_get_style_text_line_space(rows.label, LV_PART_MAIN),
+                     lv_obj_get_style_text_line_space(rows.text, LV_PART_MAIN));
+                same("space between the letters",
+                     lv_obj_get_style_text_letter_space(rows.label, LV_PART_MAIN),
+                     lv_obj_get_style_text_letter_space(rows.text, LV_PART_MAIN));
+                TEST_ASSERT_EMPTY_MESSAGE(report.c_str(), report.c_str());
+
+                // The colors: the text has the color of the theme (the default theme of LVGL gives
+                // another white to the label of a button row), the line under the row is the grey
+                // of a row of a list, and the row with the selection has the color of the
+                // selection and keeps the color of the text.
+                TEST_ASSERT_TRUE_MESSAGE(lv_color_eq(Theme::getColors().text,
+                                                     lv_obj_get_style_text_color(rows.text, LV_PART_MAIN)),
+                                         "the text of a text row does not have the color of the text of the theme");
+                TEST_ASSERT_EQUAL_STRING_MESSAGE(
+                    rgb(lv_obj_get_style_border_color(rows.button, LV_PART_MAIN)).c_str(),
+                    rgb(lv_obj_get_style_border_color(rows.text, LV_PART_MAIN)).c_str(),
+                    "the line under a text row has not the color of the line under a button row");
+                TEST_ASSERT_TRUE(lv_obj_get_style_border_width(rows.text, LV_PART_MAIN) > 0);
+                // The row has the color of a card of the default theme of LVGL. The selection of the
+                // theme `dracula` has the color of the background of the list: without the color of
+                // the card, the row with the selection would look like the other rows.
+                TEST_ASSERT_EQUAL_STRING_MESSAGE(
+                    rgb(lv_obj_get_style_bg_color(rows.button, LV_PART_MAIN)).c_str(),
+                    rgb(lv_obj_get_style_bg_color(rows.text, LV_PART_MAIN)).c_str(),
+                    "a text row has not the color of the background of a button row");
+                if (std::strcmp(theme, "dracula") == 0) {
+                    TEST_ASSERT_FALSE(lv_color_eq(lv_obj_get_style_bg_color(rows.text, LV_PART_MAIN),
+                                                  Theme::getColors().fg));
+                }
+                lv_obj_add_state(rows.text, LV_STATE_CHECKED);
+                TEST_ASSERT_TRUE(lv_color_eq(Theme::getColors().selection,
+                                             lv_obj_get_style_bg_color(rows.text, LV_PART_MAIN)));
+                TEST_ASSERT_EQUAL(LV_OPA_COVER, lv_obj_get_style_bg_opa(rows.text, LV_PART_MAIN));
+                TEST_ASSERT_TRUE(lv_color_eq(Theme::getColors().text,
+                                             lv_obj_get_style_text_color(rows.text, LV_PART_MAIN)));
+
+                // The image of the two lists without a selection and without a finger on the rows.
+                // Without an icon, each pixel has the same color in the two images. With an icon,
+                // the text of a text row is one pixel more to the right: the pixels left of the
+                // text have the same color.
+                lv_obj_remove_state(rows.text, LV_STATE_CHECKED);
+                const lv_area_t area = listArea(rows);
+                lv_area_t area_of_label;
+                lv_obj_get_coords(rows.label, &area_of_label);
+                const int32_t right = icon ? area_of_label.x1 : INT32_MAX;
+                std::string difference = pixelDifferences(rows, area, right);
+                std::snprintf(line, sizeof(line), "%s: %s\n", where, difference.c_str());
+                TEST_ASSERT_EMPTY_MESSAGE(difference.c_str(), line);
+
+                // A finger on the rows: the rows get darker and grow to the sides of the list, in
+                // the same way. The pixel is in the padding of the text row.
+                lv_area_t area_of_text;
+                lv_obj_get_coords(rows.text, &area_of_text);
+                const int32_t x = area_of_text.x1 + 2;
+                const int32_t y = area_of_text.y1 + 2;
+                const lv_color_t at_rest = ui_test::pixel(x, y);
+                lv_obj_add_state(rows.button, LV_STATE_PRESSED);
+                lv_obj_add_state(rows.text, LV_STATE_PRESSED);
+                difference = pixelDifferences(rows, area, right);
+                std::snprintf(line, sizeof(line), "%s, with a finger on the rows: %s\n", where, difference.c_str());
+                TEST_ASSERT_EMPTY_MESSAGE(difference.c_str(), line);
+                const lv_color_t pressed = ui_test::pixel(x, y);
+                std::snprintf(line, sizeof(line),
+                              "%s: a finger on a text row does not change the color of the row\n", where);
+                TEST_ASSERT_FALSE_MESSAGE(lv_color_eq(at_rest, pressed), line);
+                printf("  %s: the background of a text row is %s at rest and %s with a finger on it.\n", where,
+                       rgb(at_rest).c_str(), rgb(pressed).c_str());
+                lv_obj_clear_state(rows.button, LV_STATE_PRESSED);
+                lv_obj_clear_state(rows.text, LV_STATE_PRESSED);
+                printf("  %s: the padding of a row is %d px.\n", where,
+                       static_cast<int>(lv_obj_get_style_pad_top(rows.text, LV_PART_MAIN)));
+            }
+        }
+    }
+}
+
+// A text row costs less than half of a row from `lv_list_add_button()`. The rows of the Diagnostics
+// screen stay in the pool of 128 KiB of the device after the first visit. The long mode of a label
+// starts an animation before the layout gives the row its width. The animation costs 152 bytes a
+// row for less than 50 ms, and the test waits for its end.
+void test_a_text_row_costs_less_than_half_of_a_button_row(void) {
+    constexpr int kRows = 17;
+    const char* text = "Internal RAM: 300/768 KB (largest 100)";
+    const auto cost = [kRows, text](bool text_rows) {
+        ui_test::begin();
+        lv_obj_t* list = Theme::createList(lv_screen_active());
+        lv_obj_set_size(list, Theme::fitWidth(560, 40), LV_SIZE_CONTENT);
+        ui_test::runFor(1);
+        const size_t before = ui_test::pool().used;
+        for (int i = 0; i < kRows; ++i) {
+            if (text_rows) {
+                Theme::createTextRow(list, LV_SYMBOL_WIFI, text);
+            } else {
+                lv_list_add_button(list, LV_SYMBOL_WIFI, text);
+            }
+        }
+        ui_test::runFor(200);
+        return ui_test::pool().used - before;
+    };
+    const size_t buttons = cost(false);
+    const size_t texts = cost(true);
+    char message[160];
+    std::snprintf(message, sizeof(message), "17 rows of a button use %u bytes of the pool, 17 text rows use %u bytes",
+                  static_cast<unsigned>(buttons), static_cast<unsigned>(texts));
+    printf("  %s.\n", message);
+    TEST_ASSERT_TRUE_MESSAGE(texts * 2 < buttons, message);
+}
+
+// The colors of a text row come from the theme. A row that exists when the theme changes has the
+// colors of the new theme, and a new row has them too.
+void test_the_text_rows_take_the_colors_of_the_theme(void) {
+    ui_test::begin();
+    lv_obj_t* list = Theme::createList(lv_screen_active());
+    lv_obj_set_size(list, 400, LV_SIZE_CONTENT);
+    lv_obj_t* row = Theme::createTextRow(list, nullptr, "Text");
+    lv_obj_add_state(row, LV_STATE_CHECKED);
+    const lv_color_t text_of_the_dark_theme = lv_obj_get_style_text_color(row, LV_PART_MAIN);
+    const lv_color_t selection_of_the_dark_theme = lv_obj_get_style_bg_color(row, LV_PART_MAIN);
+
+    Theme::applyTheme("scribe_light");
+    lv_obj_t* new_row = Theme::createTextRow(list, nullptr, "Text");
+    const Theme::Colors& light = Theme::getColors();
+    TEST_ASSERT_TRUE(lv_color_eq(light.text, lv_obj_get_style_text_color(row, LV_PART_MAIN)));
+    TEST_ASSERT_TRUE(lv_color_eq(light.selection, lv_obj_get_style_bg_color(row, LV_PART_MAIN)));
+    TEST_ASSERT_TRUE(lv_color_eq(light.text, lv_obj_get_style_text_color(new_row, LV_PART_MAIN)));
+    TEST_ASSERT_FALSE(lv_color_eq(text_of_the_dark_theme, light.text));
+    TEST_ASSERT_FALSE(lv_color_eq(selection_of_the_dark_theme, light.selection));
 }
 
 // ============================================================================
@@ -1620,8 +1924,8 @@ void test_the_screens_together_leave_memory_in_the_pool(void) {
         first_run_bytes = ui_test::pool().used - before.used - settings_bytes - menu_bytes;
         TEST_ASSERT_TRUE(first_run_bytes < 8u * 1024u);
 
-        // The Diagnostics screen has seventeen rows in its list. Each row costs about 870 bytes
-        // of the pool.
+        // The Diagnostics screen has seventeen text rows in its list. Each row costs about 290
+        // bytes of the pool on the host.
         ScreenDiagnostics diagnostics_screen;
         diagnostics_screen.init();
         diagnostics_screen.show();
@@ -1630,7 +1934,7 @@ void test_the_screens_together_leave_memory_in_the_pool(void) {
         char message[96];
         std::snprintf(message, sizeof(message), "the Diagnostics screen uses %u bytes",
                       static_cast<unsigned>(diagnostics_bytes));
-        TEST_ASSERT_TRUE_MESSAGE(diagnostics_bytes < 18u * 1024u, message);
+        TEST_ASSERT_TRUE_MESSAGE(diagnostics_bytes < 8u * 1024u, message);
 
         // A list is open on the screen that is on top.
         settings_screen.show();
@@ -1694,9 +1998,9 @@ std::vector<ProjectListItem> sixProjects() {
 //
 // LVGL draws the children of an object in a temporary layer when the object clips them at its
 // rounded corners (the default theme gives this clip to each `lv_list`), and when they have a
-// transform, a blend mode, a layer opacity, or a bitmap mask. The layer needs one block of the
-// pool of `width * radius * 4` bytes at each redraw of the ends of the object. When the largest
-// free block is smaller, LVGL gives no error and stops in an endless loop.
+// scale, a rotation or a skew, a blend mode, a layer opacity, or a bitmap mask. The layer needs one
+// block of the pool of `width * radius * 4` bytes at each redraw of the ends of the object. When
+// the largest free block is smaller, LVGL gives no error and stops in an endless loop.
 //
 // The screens that need a service of the device are not in these tests, thus the test reads the
 // sources. The theme is the one place that may make a list, and it removes the clip there.
@@ -1723,7 +2027,12 @@ std::vector<std::string> sourcesThatMakeALayer() {
                 // their corners and do not clip: the next test reads the property.
                 const bool list_or_clip = std::strcmp(what, "lv_list_create(") == 0 ||
                                           std::strcmp(what, "clip_corner(") == 0;
-                const bool allowed = theme && list_or_clip;
+                // The width and the height of a transform change the area of an object only. LVGL
+                // makes a layer for a scale, a rotation and a skew (`calculate_layer_type` in
+                // lv_obj_style.c). The theme gives a width of a transform to a row under a finger.
+                const char* property = at == std::string::npos ? "" : line.c_str() + at;
+                const bool width_of_a_transform = std::strncmp(property, "transform_width(", 16) == 0;
+                const bool allowed = theme && (list_or_clip || width_of_a_transform);
                 if (at == std::string::npos || line.find("//") < at || allowed) {
                     continue;
                 }
@@ -1957,13 +2266,13 @@ void test_all_the_screens_together_leave_memory_in_the_pool(void) {
         find_bar.hide();
         ui_test::runFor(50);
 
-        // The Diagnostics screen has seventeen rows in its list. Each row costs about 870 bytes
-        // of the pool.
+        // The Diagnostics screen has seventeen text rows in its list. Each row costs about 290
+        // bytes of the pool on the host.
         ScreenDiagnostics diagnostics;
         diagnostics.init();
         diagnostics.show();
         ui_test::runFor(50);
-        measure("the Diagnostics screen", 18u * 1024u);
+        measure("the Diagnostics screen", 8u * 1024u);
     }
     groupIsGone("group 2");
 
@@ -2184,6 +2493,9 @@ int main(void) {
     RUN_TEST(test_diagnostics_moves_the_selection_with_the_keys);
     RUN_TEST(test_diagnostics_rows_fit_at_each_scale);
     RUN_TEST(test_diagnostics_back_closes_the_screen_with_a_touch);
+    RUN_TEST(test_a_text_row_has_the_look_of_a_row_of_a_list);
+    RUN_TEST(test_a_text_row_costs_less_than_half_of_a_button_row);
+    RUN_TEST(test_the_text_rows_take_the_colors_of_the_theme);
     RUN_TEST(test_first_run_fits_at_each_ui_scale);
     RUN_TEST(test_the_list_and_the_menu_fit_at_each_ui_scale);
     RUN_TEST(test_each_string_key_of_the_sources_is_in_en_json);

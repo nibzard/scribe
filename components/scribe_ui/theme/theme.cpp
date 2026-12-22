@@ -4,6 +4,7 @@
 #include <lvgl.h>
 #include "themes/default/lv_theme_default.h"
 #include <cstring>
+#include <string>
 
 static const char* TAG = "SCRIBE_THEME";
 
@@ -252,6 +253,94 @@ const char* getCurrentThemeId() {
     return getThemeByIndex(current_theme_index).id;
 }
 
+// The styles of a text row (`createTextRow`). Each row has the three styles, and no row has a local
+// style: a row costs its label and its text. The styles live for the life of LVGL. `applyTheme()`
+// gives them the padding of the display and the colors of the theme.
+lv_style_t text_row_style;
+lv_style_t text_row_selected_style;
+lv_style_t text_row_pressed_style;
+bool text_row_styles_ready = false;
+
+// The padding of a row of a list in the default theme of LVGL (`PAD_SMALL` in lv_theme_default.c).
+// The display gives the number of pixels through its DPI and its size. A text row has the same
+// padding, thus it has the height of a row from `lv_list_add_button()`.
+static int32_t listRowPad(lv_display_t* display) {
+    const int32_t dpi = lv_display_get_dpi(display);
+    const int32_t greater = LV_MAX(lv_display_get_horizontal_resolution(display),
+                                   lv_display_get_vertical_resolution(display));
+    const int32_t base = greater <= 320 ? 10 : greater < 720 ? 12 : 14;
+    return LV_DPX_CALC(dpi, base);
+}
+
+// The width that a row of a list gains on each side under a finger (`PAD_DEF` in
+// lv_theme_default.c, the style `list_item_grow`). It is the horizontal padding of the list: the
+// row covers the padding of the list while a finger is on it.
+static int32_t listRowGrow(lv_display_t* display) {
+    const int32_t dpi = lv_display_get_dpi(display);
+    const int32_t greater = LV_MAX(lv_display_get_horizontal_resolution(display),
+                                   lv_display_get_vertical_resolution(display));
+    const int32_t base = greater <= 320 ? 16 : greater < 720 ? 20 : 24;
+    return LV_DPX_CALC(dpi, base);
+}
+
+static void updateTextRowStyles(lv_display_t* display, const ThemeDefinition& theme) {
+    if (!text_row_styles_ready) {
+        lv_style_init(&text_row_style);
+        lv_style_init(&text_row_selected_style);
+        lv_style_init(&text_row_pressed_style);
+        lv_style_set_width(&text_row_style, LV_PCT(100));
+        lv_style_set_radius(&text_row_style, 0);
+        lv_style_set_bg_opa(&text_row_style, LV_OPA_COVER);
+        lv_style_set_border_side(&text_row_style, LV_BORDER_SIDE_BOTTOM);
+        lv_style_set_bg_opa(&text_row_selected_style, LV_OPA_COVER);
+        // A finger on the row makes each color of the row darker (the style `pressed` of the
+        // default theme), and the row grows to the sides of the list (the style `list_item_grow`).
+        // The two styles change the colors and the area of the row only: a recolor and a width of a
+        // transform do not make a temporary layer.
+        lv_style_set_recolor(&text_row_pressed_style, lv_color_black());
+        lv_style_set_recolor_opa(&text_row_pressed_style, 35);
+        text_row_styles_ready = true;
+    }
+    const int32_t dpi = lv_display_get_dpi(display);
+    lv_style_set_pad_all(&text_row_style, listRowPad(display));
+    lv_style_set_pad_column(&text_row_style, listRowPad(display));
+    lv_style_set_border_width(&text_row_style, LV_DPX_CALC(dpi, 1));
+    // The colors are those of a row of a list in the default theme of LVGL: the row has the color
+    // of a card over the background of the list, the line under the row is grey, and the text keeps
+    // its color on the row that has the selection.
+    lv_style_set_bg_color(&text_row_style, theme.dark ? lv_color_hex(0x282b30) : lv_color_white());
+    lv_style_set_border_color(&text_row_style,
+                              theme.dark ? lv_color_hex(0x2f3237) : lv_palette_lighten(LV_PALETTE_GREY, 2));
+    lv_style_set_text_color(&text_row_style, theme.colors.text);
+    lv_style_set_bg_color(&text_row_selected_style, theme.colors.selection);
+    lv_style_set_transform_width(&text_row_pressed_style, listRowGrow(display));
+}
+
+lv_obj_t* createList(lv_obj_t* parent) {
+    lv_obj_t* list = lv_list_create(parent);
+    // The theme of LVGL sets the clip at the corners. A local style has the last word.
+    lv_obj_set_style_clip_corner(list, false, 0);
+    return list;
+}
+
+lv_obj_t* createTextRow(lv_obj_t* list, const char* icon, const char* text) {
+    // The theme of the display is not applied yet: a row makes the styles for its list.
+    if (!text_row_styles_ready) {
+        updateTextRowStyles(lv_obj_get_display(list), *findTheme(getCurrentThemeId()));
+    }
+    std::string label = icon ? std::string(icon) + "   " : "";
+    label += text;
+    lv_obj_t* row = lv_label_create(list);
+    lv_label_set_text(row, label.c_str());
+    // A text that is wider than the row scrolls, as the text of a row from `lv_list_add_button()`.
+    lv_label_set_long_mode(row, LV_LABEL_LONG_MODE_SCROLL_CIRCULAR);
+    lv_obj_add_flag(row, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_style(row, &text_row_style, 0);
+    lv_obj_add_style(row, &text_row_selected_style, LV_STATE_CHECKED);
+    lv_obj_add_style(row, &text_row_pressed_style, LV_STATE_PRESSED);
+    return row;
+}
+
 void applyTheme(const char* theme_id) {
     const ThemeDefinition* theme = findTheme(theme_id);
     if (!theme) {
@@ -272,6 +361,10 @@ void applyTheme(const char* theme_id) {
                                                      ui_font ? ui_font : LV_FONT_DEFAULT);
         lv_display_set_theme(disp, lv_theme);
 #endif
+        updateTextRowStyles(disp, *theme);
+        lv_obj_report_style_change(&text_row_style);
+        lv_obj_report_style_change(&text_row_selected_style);
+        lv_obj_report_style_change(&text_row_pressed_style);
     }
 
     lv_obj_t* scr = lv_screen_active();
@@ -295,13 +388,6 @@ void applyScreenStyle(lv_obj_t* screen) {
     lv_obj_set_style_bg_color(screen, colors.bg, 0);
     lv_obj_set_style_bg_opa(screen, LV_OPA_COVER, 0);
     lv_obj_set_style_text_color(screen, colors.text, 0);
-}
-
-lv_obj_t* createList(lv_obj_t* parent) {
-    lv_obj_t* list = lv_list_create(parent);
-    // The theme of LVGL sets the clip at the corners. A local style has the last word.
-    lv_obj_set_style_clip_corner(list, false, 0);
-    return list;
 }
 
 const Colors& getColors() {

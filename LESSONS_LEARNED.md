@@ -500,9 +500,9 @@ need the device are in `docs/plans/remediation.md` and in `/notes/`.
 - **Each row of a list costs memory in the pool of LVGL.** The pool of the device is 128 KiB.
   A row of `lv_list_add_button` with a selection style costs about 870 bytes, and the rows
   stay in the pool after the first visit. Three new rows on the Diagnostics screen made the
-  test of the pool fail: the screen uses 16,440 bytes with 17 rows. Count the bytes when you
+  test of the pool fail: the screen used 16,440 bytes with 17 rows. Count the bytes when you
   add rows, and keep a test that measures each screen. A label in a column costs about 380
-  bytes.
+  bytes. A row of one text costs less: see the notes of part 6 below.
 - **LVGL gives no error when the pool has no block for a temporary layer.** The default theme
   of LVGL 9.4 gives each `lv_list` a clip at its rounded corners. For that clip LVGL draws the
   ends of the list in a temporary buffer of `width * radius * 4` bytes from the pool. When the
@@ -528,3 +528,39 @@ need the device are in `docs/plans/remediation.md` and in `/notes/`.
   only after a time server sets the clock in the session. After a boot, the board clock can
   have the correct time while the flag is false. The report says "not synchronized since the
   boot" and shows the time: "not synchronized" alone was wrong.
+
+Notes of step 10, part 6 (the text rows):
+
+- **A row of one text is a label, not a button.** A row from `lv_list_add_button()` is a button
+  with an image and a label: about 800 bytes of the pool on the host. A label with three styles
+  that all the rows share has the same look and costs about 310 bytes. `Theme::createTextRow()`
+  makes it.
+- **Read the numbers of a look in the source of the theme.** The padding of a row of a list and
+  the growth of a row under a finger come from `lv_theme_default.c`. Each one depends on the DPI
+  (dots per inch) and on the size of the display. Copy the rule, not the number of one display.
+- **Put what all the rows share in a style that lives for the life of LVGL.** The first style of
+  an object makes its list of styles. A local style on each row costs bytes on each row, and a
+  change of the theme must set it again on each row. Call `lv_obj_report_style_change()` after a
+  change of a shared style.
+- **The color of a selection is not the color of a background.** In the theme `dracula`,
+  `colors.selection` is also the color of the background of a list. A selected row without a
+  background of its own was invisible. A text row has the color of a card, and its selected
+  style puts the color of the selection over it.
+- **Compare images, not properties.** A test that compared the size and the colors of two rows
+  passed while the style of a row under a finger had a property wrong (`transform_height`, which
+  the default theme does not set). The comparison of the pixels of the two lists found it: 596
+  pixels. `ui_test::pixel()` and `ui_test::pixels()` read the frame after a draw. The frame is
+  RGB565: decode 5, 6, and 5 bits. `lv_color_t` has 3 bytes in LVGL 9.4, not 2.
+- **The first row pays for the shared styles.** Measure many rows and divide. One text row alone
+  costs its bytes and the properties of the three styles.
+- **A label with the long mode `SCROLL_CIRCULAR` starts an animation.** The animation costs 152
+  bytes for less than 50 ms, until the layout gives the label its width and the text fits. Wait
+  200 ms before you read the pool, or compare two measures that wait the same time.
+- **A width of a transform makes no layer.** LVGL makes a temporary layer for a scale, a
+  rotation, a skew, a layer opacity, or a blend mode (`calculate_layer_type` in
+  `lv_obj_style.c`). A width, a height, and a translation of a transform change the area of the
+  object only. The growth of a row under a finger is `transform_width`, thus the scan of the
+  sources allows it in `theme.cpp` and in no other file.
+- **A pixel of the text after an icon can differ.** A row of a list puts a gap of the theme
+  between its image and its label. A text row has the same gap with three spaces, and a space
+  grows with the font. Compare the pixels after an icon from the first column of the text.

@@ -244,7 +244,7 @@ idf.py -B build-wokwi -D SDKCONFIG=build-wokwi/sdkconfig -D SDKCONFIG_DEFAULTS="
 
 ### 3.1.1 Host Tests and Host Benchmark
 
-Host tests need no device. Twenty test programs with 458 tests run in about one minute.
+Host tests need no device. Twenty test programs with 459 tests run in about one minute.
 
 ```bash
 make -C test run
@@ -284,7 +284,12 @@ Diagnostics screen (the rows at each scale of the interface, the keys, the touch
 facts that the reader gives), the strings of the user interface (each key of the sources is in the
 file, and each character has a glyph in each font at each scale), the memory that each screen
 needs, and the lists of the interface (no source makes a temporary layer, and no list clips its
-children at the corners). `test/test_ui_screens.cpp` has 45 tests.
+children at the corners), and the text rows (`Theme::createTextRow()`): the look of a row next to
+a row from `lv_list_add_button()`, the memory that each needs, and the colors after a change of
+the theme. `test/test_ui_screens.cpp` has 48 tests.
+
+`ui_test::pixel(x, y)` and `ui_test::pixels(area)` read the color of the pixels of the screen
+after a draw (`test/ui/ui_test_support.h`).
 
 ```bash
 make -C test ui                                   # build and run
@@ -988,7 +993,8 @@ list:
   is not a reason to keep it.
 
 After part 1, 69 functions of the components of the repository were in no ELF. Each one has one
-of four decisions. Part 3 gives four of them a use and removes one, and part 5 gives one a use: 63 are in no ELF
+of four decisions. Part 3 gives four of them a use and removes one, part 5 gives one a use, and part 6
+gives one a use: 62 are in no ELF
 today.
 
 **A planned step uses the function.**
@@ -997,7 +1003,7 @@ today.
 |-----------|------|-----|
 | `EditorCore::selectWord()` | UX3 | A double tap selects a word. `test_editor_agreement` compares it with the reference. |
 | `ProjectLibrary::updateProject(const ProjectInfo&)` | UX6 | Rename keeps the ID of the project. Two tests of `library.json` use it. |
-| `Theme::isDark()`, `getCurrentThemeId()`, `getDefaultThemeId()`, `getThemeIdByIndex()` | UX2 | The list of the four themes, and Paper for a new installation. |
+| `Theme::isDark()`, `getDefaultThemeId()`, `getThemeIdByIndex()` | UX2 | The list of the four themes, and Paper for a new installation. `getCurrentThemeId()` has a use since part 6. |
 | `WiFiManager::deinitWiFiStack()`, `powerOffModule()` | Step 12, #34 | The Wi-Fi chip gets power only when necessary. |
 | `WiFiPolicy::nextAutomaticMs()` | Step 12, #34 | The time of the next automatic connection. |
 | The close callbacks of `ScreenFirstRun`, `ScreenHelp`, `ScreenMenu`, `ScreenNewProject`, `ScreenProjects`, and `ScreenUsbStorage` | UX3, UX5 | Touch must exit each flow. Today only a key closes these screens. |
@@ -1076,17 +1082,16 @@ its code is in the history of git.
 
 **The result.** The two builds have no warning.
 
-| Binary | Before step 10 | After part 1 | After part 2 | After part 3 | After part 4 | After part 5 | Difference |
-|--------|----------------|--------------|--------------|--------------|--------------|--------------|------------|
-| Device | 6,943,632 bytes | 6,942,688 bytes | 5,658,208 bytes | 5,661,408 bytes | 5,661,968 bytes | 5,662,912 bytes | −1,280,720 bytes |
-| Simulator | 6,828,640 bytes | 6,827,392 bytes | 5,542,912 bytes | 5,546,128 bytes | 5,546,176 bytes | 5,546,752 bytes | −1,281,888 bytes |
+| Binary | Before step 10 | After part 1 | After part 2 | After part 3 | After part 4 | After part 5 | After part 6 | Difference |
+|--------|----------------|--------------|--------------|--------------|--------------|--------------|--------------|------------|
+| Device | 6,943,632 bytes | 6,942,688 bytes | 5,658,208 bytes | 5,661,408 bytes | 5,661,968 bytes | 5,662,912 bytes | 5,663,376 bytes | −1,280,256 bytes |
+| Simulator | 6,828,640 bytes | 6,827,392 bytes | 5,542,912 bytes | 5,546,128 bytes | 5,546,176 bytes | 5,546,752 bytes | 5,548,080 bytes | −1,280,560 bytes |
 
 Part 1 changes the binaries little: the linker dropped most of the removed functions before.
 The gain is in the source: about 700 lines less, and each function that stays has a caller, a
 test that needs it, or a reason in the tables above. Part 2 removes 1,284,480 bytes in each
 binary: the TrueType files, with their alignment. After part 2 come the units for the
-Diagnostics screen and its report: together they add 3,200 bytes to the binary of the device and
-3,216 bytes to the simulator.
+Diagnostics screen and its report: together they add 5,168 bytes to each binary.
 
 The tests of the screens cover the Back item of the Advanced settings: with the keys (Down
 around the list to Back, Up from the first item, then Enter) and with the touch screen, at each
@@ -1126,11 +1131,11 @@ LVGL next to the memory for DMA. `Charge: 77% (Charging)` has no space at its en
 `Speaker:` and `Microphones:` are gone: the audio path opens when a sound plays, thus the two
 lines said nothing. The string `diagnostics.export` is gone too: no code used it.
 
-The rows of a list cost memory in the pool of LVGL, 128 KiB on the device. A row of the
-Diagnostics screen costs about 870 bytes with its selection style, and the rows stay in the pool
-after the first visit. The test of the pool measures the screen after the other screens: the
-limit for the Diagnostics screen is 18 KiB, and the screen uses 16,440 bytes with its 17 rows.
-The row “LVGL” of the screen shows the real number on the device.
+The rows of a list cost memory in the pool of LVGL, 128 KiB on the device, and the 17 rows of
+the Diagnostics screen stay in the pool after the first visit. Part 6 makes each row a text row.
+The test of the pool measures the screen after the other screens: the screen went from 16,128
+bytes to 7,000 bytes on the host. The row “LVGL” of the screen shows the real number on the
+device.
 
 Part 3 adds 1,184 bytes to the binary of the device and 1,168 bytes to the simulator. These
 checks need the device:
@@ -1195,7 +1200,7 @@ compile, with its limit:
 
 | Screen | Limit | Screen | Limit |
 |--------|-------|--------|-------|
-| Editor with the HUD | 12 KiB | Diagnostics | 18 KiB |
+| Editor with the HUD | 12 KiB | Diagnostics | 8 KiB |
 | Menu | 16 KiB | Advanced settings | 12 KiB |
 | Projects | 12 KiB | USB storage | 4 KiB |
 | Form of a new project | 8 KiB | Dialog of power off | 4 KiB |
@@ -1207,7 +1212,7 @@ compile, with its limit:
 
 The pointers of the host have 64 bits. Thus the screens together need more than the pool of
 128 KiB on the host, and the test makes them in three groups. Each group gives its memory back.
-Together the screens use 103,768 bytes on the host. The device has 32-bit pointers and needs
+Together the screens use 94,656 bytes on the host. The device has 32-bit pointers and needs
 less, but it also has the screens that need its services. The row “LVGL” of the Diagnostics
 screen shows the real number there.
 
@@ -1231,6 +1236,47 @@ dispatcher covers the two keys. Part 5 adds 944 bytes to the binary of the devic
 to the simulator. The keys need a check on the device: hold Shift and press
 Page Up and Page Down in a document of three pages or more. The selection must start at the
 cursor and end one screen of rows less one from it, and the text must stay as it was.
+
+**Part 6: the text rows.** A row from `lv_list_add_button()` is a button with an image and a
+label. Each row of the Diagnostics screen also had a style of its own for the selection. On the
+host, 17 rows with the text of the screen cost 13,544 bytes of the pool. `Theme::createTextRow()`
+makes a row of one text: a label, with the icon as the first characters of its text. Three styles
+that all the rows share give the row the look of a row of a list in the default theme of LVGL:
+
+- The padding, the width, the line under the row, and the color of a card.
+- The color of the selection of the theme for a row with `LV_STATE_CHECKED`.
+- Under a finger, colors that are darker, and a growth to the sides of the list.
+
+The 17 text rows cost 5,312 bytes: 312 bytes for a row. The Diagnostics screen uses 7,000 bytes
+on the host, and its limit in the test of the pool is 8 KiB. Three tests cover the rows:
+
+- `test_a_text_row_has_the_look_of_a_row_of_a_list` puts a row from `lv_list_add_button()` and a
+  text row in two lists. It compares the size, the padding, the colors, and the pixels of the two
+  lists at rest and with a finger on the row. It does this on the display of the device and on the
+  display of the simulator, with a dark theme and with a light theme, with an icon and without.
+  Each pixel has the same color. The one difference is the text after an icon: it is one pixel
+  more to the right, and the distance grows with the font.
+- `test_a_text_row_costs_less_than_half_of_a_button_row` measures the pool.
+- `test_the_text_rows_take_the_colors_of_the_theme` changes the theme and reads the rows that
+  exist.
+
+The first 50 ms in the life of a row cost 152 bytes more: the long mode of a label starts an
+animation, and it ends when the layout gives the row its width. The test of the sources allows
+`transform_width` in `theme.cpp` only: the growth of a row under a finger changes no pixel outside
+the row, and it makes no temporary layer. `Theme::getCurrentThemeId()` has a use since this part:
+a row makes the styles before the display has its theme.
+
+Use `Theme::createTextRow()` for a row with one text and one icon, and for a list with many rows.
+A row with a value, a switch, or two controls stays a row from `lv_list_add_button()`.
+
+Part 6 adds 464 bytes to the binary of the device and 1,328 bytes to the simulator. These checks
+need the device:
+
+1. Open Settings, Advanced, Diagnostics. Each row shows its icon and its text on one line, with
+   the line under the row. The text after an icon is one pixel more to the right than before at
+   the default scale of the interface.
+2. Put a finger on a row with a fact. The row gets darker and grows to the sides of the list.
+   The selection moves to the row.
 
 ## 4. Chapter 1: USB Storage + .env Import
 

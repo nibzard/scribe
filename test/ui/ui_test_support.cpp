@@ -158,6 +158,19 @@ void* checkedDrawBufMalloc(size_t size, lv_color_format_t color_format) {
     return block;
 }
 
+// A pixel of the frame (RGB565, 2 bytes) as a color with 8 bits for each component. The PPM file
+// of `shot()` has the same numbers.
+lv_color_t frameColor(int32_t x, int32_t y, int32_t width) {
+    const uint16_t pixel_value = static_cast<uint16_t>(
+        frame[(static_cast<size_t>(y) * width + x) * 2] |
+        (frame[(static_cast<size_t>(y) * width + x) * 2 + 1] << 8));
+    lv_color_t color;
+    color.red = static_cast<uint8_t>(((pixel_value >> 11) & 31) * 255 / 31);
+    color.green = static_cast<uint8_t>(((pixel_value >> 5) & 63) * 255 / 63);
+    color.blue = static_cast<uint8_t>((pixel_value & 31) * 255 / 31);
+    return color;
+}
+
 }  // namespace
 
 void begin(int width, int height, const char* theme_id) {
@@ -371,6 +384,31 @@ void printObject(lv_obj_t* obj, int depth) {
 void printTree(lv_obj_t* root) {
     lv_obj_update_layout(root);
     printObject(root, 0);
+}
+
+std::vector<lv_color_t> pixels(const lv_area_t& area) {
+    lv_obj_invalidate(lv_screen_active());
+    lv_refr_now(nullptr);
+    const int32_t width = lv_display_get_horizontal_resolution(display);
+    const int32_t height = lv_display_get_vertical_resolution(display);
+    const int32_t columns = area.x2 - area.x1 + 1;
+    const int32_t lines = area.y2 - area.y1 + 1;
+    std::vector<lv_color_t> colors(static_cast<size_t>(columns) * static_cast<size_t>(lines));
+    for (int32_t line = 0; line < lines; ++line) {
+        const int32_t y = area.y1 + line;
+        for (int32_t column = 0; column < columns; ++column) {
+            const int32_t x = area.x1 + column;
+            if (x < 0 || y < 0 || x >= width || y >= height) {
+                continue;
+            }
+            colors[static_cast<size_t>(line) * columns + column] = frameColor(x, y, width);
+        }
+    }
+    return colors;
+}
+
+lv_color_t pixel(int x, int y) {
+    return pixels(lv_area_t{x, y, x, y})[0];
 }
 
 void shot(const char* name) {

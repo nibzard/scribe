@@ -8,6 +8,7 @@
 
 #include <lvgl.h>
 #include <cstddef>
+#include <vector>
 
 #include "diagnostics_facts.h"
 
@@ -90,6 +91,14 @@ bool configValue(const char* name, long& value);
 
 // Prints the objects of the tree with their coordinates, for a test that needs them.
 void printTree(lv_obj_t* root);
+
+// The colors of the pixels of the area, row by row, in the coordinates of the screen. The function
+// draws the screen first. A pixel outside the screen is black.
+std::vector<lv_color_t> pixels(const lv_area_t& area);
+
+// The color of a pixel of the screen, in the coordinates of the screen. The function draws the
+// screen first.
+lv_color_t pixel(int x, int y);
 
 // Writes the image of the screen to `<SCRIBE_UI_SHOTS>/<name>.ppm` when the variable
 // SCRIBE_UI_SHOTS has the path of a folder. The file is a PPM image. Convert it to see it:

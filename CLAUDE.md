@@ -109,6 +109,7 @@ Queues and helpers:
 - **Piece table snapshots**: `EditorSnapshot` copies only the piece list (not the buffers), enabling safe concurrent saves.
 - **Save protocol**: A save writes `autosave.tmp`, gives the complete file the name `autosave.new`, then puts it in place of `manuscript.md`. After a power loss, `recovery.cpp` puts the files in a known state, and the recovery screen offers the new text.
 - **LVGL lists**: Make each list with `Theme::createList()`, not with `lv_list_create()`. The default theme of LVGL gives a list a clip at rounded corners. That clip needs a temporary buffer from the pool of LVGL, and LVGL stops in an endless loop when the pool has no block for it. The tests of the screens fail when a draw asks for a temporary buffer. Give no object a transform, a blend mode, a layer opacity, or a bitmap mask.
+- **Rows of one text**: Make a row that shows one text (with an icon or without) with `Theme::createTextRow()`. The row has the look of a row from `lv_list_add_button()` and costs about 310 bytes of the pool of LVGL, where that row costs about 800. Use `lv_list_add_button()` for a row with a switch, a value, or more than one control.
 
 ### Storage Layout
 

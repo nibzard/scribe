@@ -423,6 +423,20 @@ Lower priority:
   and Page Down: one screen of rows less one. `EditorCore::moveCursorPageSelect()` had no
   caller before. `SPECS.md` section 4.2 has the keys.
 
+### Changed: the rows of the Diagnostics screen (docs/plans/remediation.md, step 10, part 6)
+- Each row of the Diagnostics screen is a label with three styles that all the rows share
+  (`Theme::createTextRow()`), not a button with an image and a label. The row has the look of a
+  row of a list of LVGL: the padding, the line under the row, the color of a selection, and under
+  a finger the darker colors and the growth to the sides of the list.
+- The rows cost less memory in the pool of LVGL. On the host, 17 rows went from 13,544 bytes to
+  5,312 bytes. The Diagnostics screen went from 16,128 bytes to 7,000 bytes in the test of the
+  pool, and the screens together went from 103,768 bytes to 94,656 bytes.
+- The text after an icon is one pixel more to the right than before at the default scale of the
+  interface. The distance grows with the font at a larger scale.
+- Three tests compare the image of a list with a text row and with a button row, measure the
+  pool, and read the colors after a change of the theme. `test/test_ui_screens.cpp` has 48 tests.
+  `make -C test run` has 20 test programs with 459 tests.
+
 ## v0.2.0 - 2026-01-30
 ### Changed
 - Tightened the automation workflow to require PRs to link issues and close them after merge.

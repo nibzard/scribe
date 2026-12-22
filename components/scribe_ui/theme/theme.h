@@ -81,6 +81,17 @@ void applyScreenStyle(lv_obj_t* screen);
 // The rows of the lists of Scribe do not reach the corners, thus the list does not clip.
 lv_obj_t* createList(lv_obj_t* parent);
 
+// A row of a list that shows one text, with an icon of LVGL before the text. `icon` can be null.
+// Use it for a list with many rows that stay in the memory, and for a row that has one text and
+// one icon. The row is a label, and the icon is the first characters of its text. A row costs about
+// 310 bytes of the pool on the host. A row from `lv_list_add_button()` is a button with an image
+// and a label, and costs about 800 bytes. The size, the colors, the line under the row, and the
+// darker colors under a finger (when the row grows to the sides of the list) are those of a row
+// from `lv_list_add_button()`. The text after an icon is one pixel more to the right, and the
+// distance grows with the font. The row takes the touch: it sends `LV_EVENT_CLICKED`. The state
+// `LV_STATE_CHECKED` shows the color of a selection.
+lv_obj_t* createTextRow(lv_obj_t* list, const char* icon, const char* text);
+
 // Get current colors
 const Colors& getColors();
 

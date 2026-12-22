@@ -101,18 +101,10 @@ void ScreenDiagnostics::refreshData() {
 }
 
 lv_obj_t* ScreenDiagnostics::addRow(const char* icon, const char* text) {
-    lv_obj_t* row = lv_list_add_button(info_list_, icon, text);
-    // The icon and the text do not take the touch: the row does.
-    const uint32_t children = lv_obj_get_child_count(row);
-    for (uint32_t i = 0; i < children; ++i) {
-        lv_obj_remove_flag(lv_obj_get_child(row, i), LV_OBJ_FLAG_CLICKABLE);
-    }
-    // The selected row has the color of a selection and keeps the color of the text.
-    const Theme::Colors& colors = Theme::getColors();
-    lv_obj_set_style_bg_color(row, colors.selection, LV_PART_MAIN | LV_STATE_CHECKED);
-    lv_obj_set_style_bg_opa(row, LV_OPA_COVER, LV_PART_MAIN | LV_STATE_CHECKED);
-    lv_obj_set_style_text_color(row, colors.text, LV_PART_MAIN | LV_STATE_CHECKED);
-    lv_obj_set_style_text_color(row, colors.text, LV_PART_MAIN);
+    // A row is a label with the icon and the text. The screen has 17 rows, and the rows stay in the
+    // memory after the first visit. A row that is a button with an image and a label costs three
+    // times more (see `Theme::createTextRow()`).
+    lv_obj_t* row = Theme::createTextRow(info_list_, icon, text);
     lv_obj_add_event_cb(row, &ScreenDiagnostics::onRowClicked, LV_EVENT_CLICKED, this);
     rows_.push_back(row);
     return row;

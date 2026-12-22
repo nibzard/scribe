@@ -1025,8 +1025,9 @@ screen), the Settings screen, the menu, the first-run screen, the Back item of t
 settings, the Diagnostics screen (the rows at each scale of the interface, the keys, the touch
 screen), the memory that each screen needs from the 128 KiB pool of LVGL, the lists of the
 interface (each list comes from `Theme::createList()`, no list clips its children at rounded
-corners, and no draw asks LVGL for a temporary buffer), and the strings of the user interface.
-`test/test_ui_screens.cpp` has 45 tests.
+corners, and no draw asks LVGL for a temporary buffer), the text rows (`Theme::createTextRow()`:
+the look, the memory, and the colors after a change of the theme), and the strings of the user
+interface. `test/test_ui_screens.cpp` has 48 tests.
 
 The target needs the LVGL of the component manager, which is in the tree after
 `idf.py reconfigure`. The CI (continuous integration) has a checkout of the tag `v9.4.0`:
