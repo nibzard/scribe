@@ -38,6 +38,12 @@ jobs:
 
       # The Forgejo tool talks to the host of the repository. Its tests use a small
       # server on the runner and need no token. The tests of the tool that lists
-      # the unused code read a small map of the link.
+      # the unused code read a small map of the link. The tests of the two tools
+      # of the configuration write small trees in a temporary folder.
       - name: Test the tools
-        run: python3 -m unittest tools/test_forgejo.py tools/test_unused_code.py
+        run: python3 -m unittest tools/test_forgejo.py tools/test_unused_code.py tools/test_check_managed_components.py tools/test_check_sdkconfig.py
+
+      # The repository tracks the sources of `managed_components/`. The check compares
+      # each file with the manifest of the registry and with the local patches.
+      - name: Check the managed components
+        run: python3 tools/check_managed_components.py
