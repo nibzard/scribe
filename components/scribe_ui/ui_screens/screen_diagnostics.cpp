@@ -1,18 +1,8 @@
 #include "screen_diagnostics.h"
-#include "../../scribe_services/battery.h"
-#include "../../scribe_services/audio_manager.h"
-#include "../../scribe_services/imu_manager.h"
-#include "../../scribe_services/soc_temperature.h"
-#include "../../scribe_storage/storage_manager.h"
-#include "../../scribe_utils/localization.h"
+#include "diagnostics_facts.h"
+#include "localization.h"
 #include "../theme/theme.h"
-#include <esp_chip_info.h>
-#include <esp_flash.h>
-#include <esp_heap_caps.h>
 #include <esp_log.h>
-#include <esp_private/esp_clk.h>
-#include <esp_system.h>
-#include <esp_timer.h>
 #include <cstdio>
 
 static const char* TAG = "SCRIBE_SCREEN_DIAGNOSTICS";
@@ -124,102 +114,70 @@ void ScreenDiagnostics::updateSystemInfo() {
     lv_obj_clean(info_list_);
 
     char buf[128];
+    // The screen and the diagnostics report read the facts of the device together.
+    const DeviceFacts f = readDeviceFacts();
 
     // Chip
-    esp_chip_info_t chip_info;
-    esp_chip_info(&chip_info);
-    const char* chip_name = "Unknown";
-    switch (chip_info.model) {
-        case CHIP_ESP32P4:
-            chip_name = "ESP32-P4";
-            break;
-        case CHIP_ESP32S3:
-            chip_name = "ESP32-S3";
-            break;
-        default:
-            break;
-    }
-    snprintf(buf, sizeof(buf), "Chip: %s %d cores", chip_name, chip_info.cores);
+    snprintf(buf, sizeof(buf), "Chip: %s %d cores", f.chip_name.c_str(), f.cores);
     addInfoRow(nullptr, buf);
 
     // CPU frequency
-    snprintf(buf, sizeof(buf), "CPU: %d MHz", esp_clk_cpu_freq() / 1000000);
+    snprintf(buf, sizeof(buf), "CPU: %d MHz", f.cpu_mhz);
     addInfoRow(LV_SYMBOL_BARS, buf);
 
     // Flash size
-    uint32_t flash_size = 0;
-    if (esp_flash_get_size(nullptr, &flash_size) != ESP_OK) {
-        flash_size = 0;
-    }
-    snprintf(buf, sizeof(buf), "Flash: %lu MB",
-             static_cast<unsigned long>(flash_size / (1024U * 1024U)));
+    snprintf(buf, sizeof(buf), "Flash: %lu MB", static_cast<unsigned long>(f.flash_mb));
     addInfoRow(LV_SYMBOL_SD_CARD, buf);
 
     // Internal RAM
-    size_t internal_free = heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024;
-    size_t internal_total = heap_caps_get_total_size(MALLOC_CAP_INTERNAL) / 1024;
-    size_t internal_largest = heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL) / 1024;
-    snprintf(buf, sizeof(buf), "Internal RAM: %zu/%zu KB (largest %zu)",
-             internal_free, internal_total, internal_largest);
+    snprintf(buf, sizeof(buf), "Internal RAM: %zu/%zu KB (largest %zu)", f.internal_free_kb,
+             f.internal_total_kb, f.internal_largest_kb);
     addInfoRow(LV_SYMBOL_BATTERY_FULL, buf);
 
     // PSRAM
-    size_t psram_total = heap_caps_get_total_size(MALLOC_CAP_SPIRAM) / 1024;
-    if (psram_total > 0) {
-        size_t psram_free = heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024;
-        size_t psram_largest = heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024;
-        snprintf(buf, sizeof(buf), "PSRAM: %zu/%zu KB (largest %zu)",
-                 psram_free, psram_total, psram_largest);
+    if (f.has_psram) {
+        snprintf(buf, sizeof(buf), "PSRAM: %zu/%zu KB (largest %zu)", f.psram_free_kb, f.psram_total_kb,
+                 f.psram_largest_kb);
     } else {
         snprintf(buf, sizeof(buf), "PSRAM: not available");
     }
     addInfoRow(LV_SYMBOL_BATTERY_FULL, buf);
 
     // Storage
-    StorageManager& storage = StorageManager::getInstance();
-    snprintf(buf, sizeof(buf), "SD card: %s",
-             storage.isMounted() ? "Mounted" : "Not mounted");
+    snprintf(buf, sizeof(buf), "SD card: %s", f.card_mounted ? "Mounted" : "Not mounted");
     addInfoRow(LV_SYMBOL_SD_CARD, buf);
 
     // Battery
-    Battery& battery = Battery::getInstance();
-    snprintf(buf, sizeof(buf), "Battery: %d%% %s",
-             battery.getPercentage(),
-             battery.isCharging() ? "(Charging)" : "");
+    snprintf(buf, sizeof(buf), "Battery: %d%% %s", f.battery_percent,
+             f.battery_charging ? "(Charging)" : "");
     addInfoRow(LV_SYMBOL_CHARGE, buf);
 
     // Uptime
-    snprintf(buf, sizeof(buf), "Uptime: %llu s", esp_timer_get_time() / 1000000);
+    snprintf(buf, sizeof(buf), "Uptime: %llu s", static_cast<unsigned long long>(f.uptime_s));
     addInfoRow(LV_SYMBOL_REFRESH, buf);
 
     // Audio + IMU status
-    AudioManager& audio = AudioManager::getInstance();
-    snprintf(buf, sizeof(buf), "Audio: %s",
-             audio.isAvailable() ? "open (speaker, mics)" : "opens on demand");
+    snprintf(buf, sizeof(buf), "Audio: %s", f.audio_open ? "open (speaker, mics)" : "opens on demand");
     addInfoRow(LV_SYMBOL_VOLUME_MAX, buf);
 
-    ImuManager& imu = ImuManager::getInstance();
-    snprintf(buf, sizeof(buf), "IMU: %s", imu.isAvailable() ? "Ready" : "Not detected");
+    snprintf(buf, sizeof(buf), "IMU: %s", f.imu_ready ? "Ready" : "Not detected");
     addInfoRow(LV_SYMBOL_GPS, buf);
 
     // Temperature of the chip
-    float die_c = 0.0f;
-    if (soc_temperature::readCelsius(die_c)) {
-        snprintf(buf, sizeof(buf), "SoC: %.1f C", die_c);
+    if (f.soc_available) {
+        snprintf(buf, sizeof(buf), "SoC: %.1f C", static_cast<double>(f.soc_celsius));
     } else {
         snprintf(buf, sizeof(buf), "SoC: no value");
     }
     addInfoRow(LV_SYMBOL_CHARGE, buf);
 
     // Internal memory that DMA can reach. The LVGL buffers and the Wi-Fi driver use it.
-    const uint32_t dma_caps = MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL;
     snprintf(buf, sizeof(buf), "DMA heap: %u KB free, %u KB block",
-             static_cast<unsigned>(heap_caps_get_free_size(dma_caps) / 1024),
-             static_cast<unsigned>(heap_caps_get_largest_free_block(dma_caps) / 1024));
+             static_cast<unsigned>(f.dma_free_kb), static_cast<unsigned>(f.dma_largest_kb));
     addInfoRow(LV_SYMBOL_DRIVE, buf);
 
     // SDK version
-    snprintf(buf, sizeof(buf), "ESP-IDF: %s", esp_get_idf_version());
+    snprintf(buf, sizeof(buf), "ESP-IDF: %s", f.idf_version);
     addInfoRow(nullptr, buf);
 
     addBackRow();

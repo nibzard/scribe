@@ -24,30 +24,31 @@ std::string lines(std::initializer_list<const char*> list) {
 DiagnosticsFacts completeFacts() {
     DiagnosticsFacts f;
     f.version = "0.2.0";
-    f.time_iso = "2026-12-22T09:00:00Z";
-    f.chip_name = "ESP32-P4";
-    f.cores = 2;
-    f.cpu_mhz = 360;
-    f.flash_mb = 16;
-    f.internal_free_kb = 300;
-    f.internal_total_kb = 768;
-    f.internal_largest_kb = 100;
-    f.has_psram = true;
-    f.psram_free_kb = 30720;
-    f.psram_total_kb = 32768;
-    f.psram_largest_kb = 1024;
-    f.uptime_s = 123;
-    f.idf_version = "v5.5.2";
-    f.card_mounted = true;
-    f.card_free_mb = 1177;
-    f.battery_percent = 77;
-    f.battery_charging = true;
-    f.wifi_enabled = true;
-    f.wifi_connected = true;
-    f.ssid = "net";
-    f.speaker_ready = true;
-    f.microphones_ready = true;
-    f.imu_ready = true;
+    DeviceFacts& d = f.device;
+    d.time_iso = "2026-12-22T09:00:00Z";
+    d.chip_name = "ESP32-P4";
+    d.cores = 2;
+    d.cpu_mhz = 360;
+    d.flash_mb = 16;
+    d.internal_free_kb = 300;
+    d.internal_total_kb = 768;
+    d.internal_largest_kb = 100;
+    d.has_psram = true;
+    d.psram_free_kb = 30720;
+    d.psram_total_kb = 32768;
+    d.psram_largest_kb = 1024;
+    d.uptime_s = 123;
+    d.idf_version = "v5.5.2";
+    d.card_mounted = true;
+    d.card_free_mb = 1177;
+    d.battery_percent = 77;
+    d.battery_charging = true;
+    d.wifi_enabled = true;
+    d.wifi_connected = true;
+    d.ssid = "net";
+    d.speaker_ready = true;
+    d.microphones_ready = true;
+    d.imu_ready = true;
     f.theme_id = "dracula";
     f.font_size = 16;
     f.keyboard_layout = "US (English)";
@@ -105,9 +106,9 @@ void test_the_report_has_a_section_for_each_group_of_facts(void) {
 // A device without PSRAM says so. The numbers of the PSRAM have no meaning then.
 void test_without_psram_the_report_says_that_psram_is_not_available(void) {
     DiagnosticsFacts f = completeFacts();
-    f.has_psram = false;
-    f.psram_free_kb = 30720;
-    f.psram_total_kb = 32768;
+    f.device.has_psram = false;
+    f.device.psram_free_kb = 30720;
+    f.device.psram_total_kb = 32768;
     std::string report = formatDiagnosticsReport(f);
     const std::string no_psram = "PSRAM: not available\n";
     const size_t position = report.find(no_psram);
@@ -120,19 +121,19 @@ void test_without_psram_the_report_says_that_psram_is_not_available(void) {
 // The card can be absent, mounted, or mounted but given to the computer (USB drive mode).
 void test_the_report_shows_the_state_of_the_card(void) {
     DiagnosticsFacts f = completeFacts();
-    f.card_mounted = false;
-    f.card_free_mb = 1177;
+    f.device.card_mounted = false;
+    f.device.card_free_mb = 1177;
     std::string report = formatDiagnosticsReport(f);
     TEST_ASSERT_TRUE(report.find("SD card: Not mounted\nFree space: 0 MB\n") != std::string::npos);
 
     f = completeFacts();
-    f.card_suspended = true;
+    f.device.card_suspended = true;
     report = formatDiagnosticsReport(f);
     TEST_ASSERT_TRUE(report.find("SD card: Not available\nFree space: 1177 MB\n") != std::string::npos);
 
     f = completeFacts();
-    f.card_mounted = false;
-    f.card_suspended = true;
+    f.device.card_mounted = false;
+    f.device.card_suspended = true;
     report = formatDiagnosticsReport(f);
     TEST_ASSERT_TRUE(report.find("SD card: Not mounted\n") != std::string::npos);
 }
@@ -140,22 +141,22 @@ void test_the_report_shows_the_state_of_the_card(void) {
 // The name of the network is in the report only when the device is connected to it.
 void test_the_report_shows_the_ssid_only_when_wifi_is_connected(void) {
     DiagnosticsFacts f = completeFacts();
-    f.wifi_connected = false;
-    f.ssid = "net";
+    f.device.wifi_connected = false;
+    f.device.ssid = "net";
     std::string report = formatDiagnosticsReport(f);
     TEST_ASSERT_TRUE(report.find("Connected: no\n\n") != std::string::npos);
     TEST_ASSERT_TRUE(report.find("SSID:") == std::string::npos);
 
     f = completeFacts();
-    f.ssid = "";
+    f.device.ssid = "";
     report = formatDiagnosticsReport(f);
     TEST_ASSERT_TRUE(report.find("Connected: yes\n\n") != std::string::npos);
     TEST_ASSERT_TRUE(report.find("SSID:") == std::string::npos);
 
     // Wi-Fi can be on (the stack runs) without a connection.
     f = completeFacts();
-    f.wifi_enabled = false;
-    f.wifi_connected = false;
+    f.device.wifi_enabled = false;
+    f.device.wifi_connected = false;
     report = formatDiagnosticsReport(f);
     TEST_ASSERT_TRUE(report.find("Enabled: no\nConnected: no\n") != std::string::npos);
 }
@@ -163,10 +164,10 @@ void test_the_report_shows_the_ssid_only_when_wifi_is_connected(void) {
 // Each switch of the report is "yes" or "no", and the mode of the Wi-Fi is a word.
 void test_the_report_shows_yes_and_no_for_each_switch(void) {
     DiagnosticsFacts f = completeFacts();
-    f.battery_charging = false;
-    f.speaker_ready = false;
-    f.microphones_ready = false;
-    f.imu_ready = false;
+    f.device.battery_charging = false;
+    f.device.speaker_ready = false;
+    f.device.microphones_ready = false;
+    f.device.imu_ready = false;
     f.backup_enabled = false;
     f.wifi_auto = false;
     const std::string report = formatDiagnosticsReport(f);
@@ -178,7 +179,7 @@ void test_the_report_shows_yes_and_no_for_each_switch(void) {
 // A line is cut at 255 characters. A name of a network can be longer.
 void test_a_long_line_is_cut_at_255_characters(void) {
     DiagnosticsFacts f = completeFacts();
-    f.ssid = std::string(400, 'n');
+    f.device.ssid = std::string(400, 'n');
     const std::string report = formatDiagnosticsReport(f);
     const size_t start = report.find("SSID: ");
     TEST_ASSERT_TRUE(start != std::string::npos);

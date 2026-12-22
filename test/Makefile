@@ -173,10 +173,11 @@ UI_CXXFLAGS = $(CXXFLAGS) -I$(UI_DIR) -I$(UI_VERSION_DIR) -I$(LVGL_DIR) -I$(LVGL
               -I$(COMPONENTS)/scribe_ui/theme -I$(COMPONENTS)/scribe_ui/ui_screens \
               -DSCRIBE_ROOT='"$(ROOT_DIR)"'
 
-# The screens that need no device service. The other screens (Wi-Fi, backup, diagnostics, and
-# so on) include the headers of the services.
-UI_SCREEN_NAMES = confirm_dialog dialog_power_off screen_advanced screen_ai_prompt screen_editor \
-                  screen_export screen_find screen_first_run screen_help screen_menu \
+# The screens that need no device service. The Diagnostics screen reads the facts of the device
+# through `readDeviceFacts()`: ui_test_support gives its own facts. The other screens (Wi-Fi,
+# backup, and so on) include the headers of the services.
+UI_SCREEN_NAMES = confirm_dialog dialog_power_off screen_advanced screen_ai_prompt screen_diagnostics \
+                  screen_editor screen_export screen_find screen_first_run screen_help screen_menu \
                   screen_new_project screen_projects screen_recovery screen_settings \
                   screen_usb_storage
 UI_SCREENS = $(addsuffix .cpp,$(addprefix $(COMPONENTS)/scribe_ui/ui_screens/,$(UI_SCREEN_NAMES)))

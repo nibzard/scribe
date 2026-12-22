@@ -350,6 +350,15 @@ Lower priority:
   the update, as after each change of `sdkconfig.defaults`.
 - The TrueType files stay in `assets/fonts/`: `tools/generate_editor_fonts.js` reads them.
 
+### Changed: one reader for the facts of the diagnostics
+- `readDeviceFacts()` (`components/scribe_services/diagnostics_facts.h`) reads the facts of the
+  device for the Diagnostics screen and for the diagnostics report. Before, each had its own
+  code for the chip, the memory, the card and the battery. The report is the same.
+- `WiFiManager::getMacAddress()` gives the address that the worker task read at the start of the
+  driver. Before, the call waited for the Wi-Fi chip on the task of the caller.
+- The Diagnostics screen is in the tests of the screens: it shows the facts that the reader
+  gives, and its row "Back" closes the screen with a touch, at each scale of the interface.
+
 ## v0.2.0 - 2026-01-30
 ### Changed
 - Tightened the automation workflow to require PRs to link issues and close them after merge.

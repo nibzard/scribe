@@ -913,7 +913,8 @@ scribe/
     app_main.cpp               Entry point, tasks, event routing, save logic
     app_event.h                Event and EventType values
     app_build_info.h           Version
-    diagnostics_report.cpp     Text report of the Diagnostics screen
+    diagnostics_report.cpp     Collects the facts and the settings of the diagnostics report
+    diagnostics_text.cpp       The text of the diagnostics report, with no I/O
   components/
     scribe_editor/             Piece table, editor core, undo stack, line layout
     scribe_input/              Keyboard host, key map, key repeat, keybindings

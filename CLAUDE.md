@@ -136,7 +136,8 @@ Queues and helpers:
 - `components/scribe_storage/autosave.cpp`: Atomic save logic.
 - `components/scribe_storage/file_io.h`: The table of the C library file functions of the storage code. The host tests put hooks in it.
 - `main/save_coordinator.h`: The decisions of the save logic (when a save starts, what a command that waits does, what a result means). Pure logic with host tests.
-- `main/diagnostics_text.h`: The text of the diagnostics report, made from facts (`DiagnosticsFacts`). Pure logic with host tests. `main/diagnostics_report.cpp` reads the facts on the device.
+- `components/scribe_services/diagnostics_facts.h`: The facts of the device (`DeviceFacts`) for the Diagnostics screen and the diagnostics report. `readDeviceFacts()` reads them on the UI task. The header has no dependency on the hardware: the tests of the screens give their own facts.
+- `main/diagnostics_text.h`: The text of the diagnostics report, made from the facts of the device and the settings (`DiagnosticsFacts`). Pure logic with host tests. `main/diagnostics_report.cpp` adds the settings.
 - `SPECS.md`: Product spec (UX copy, keybindings, data model). Use for strings/behavior questions.
 - `docs/plans/remediation.md`: Reliability and writing-experience plan in numbered steps. The issues on Forgejo are the execution tracker. `ISSUES.md` is an index of them.
 

@@ -9,6 +9,12 @@
 #include <lvgl.h>
 #include <cstddef>
 
+#include "diagnostics_facts.h"
+
+// The reader of the facts of the device (components/scribe_services/diagnostics_facts.h). The
+// tests of the screens stand in for it: a screen shows what the reader gives.
+DeviceFacts readDeviceFacts();
+
 namespace ui_test {
 
 // The size of the display of the device in landscape, and the size of the simulator.
@@ -61,6 +67,10 @@ Pool pool();
 
 // The text of a label.
 const char* text(lv_obj_t* label);
+
+// The facts that `readDeviceFacts()` gives. Change them before a screen reads them. `begin()`
+// gives the facts of a device where everything is on.
+DeviceFacts& deviceFacts();
 
 // A value of the configuration of LVGL: `name` is the macro of lv_conf.h without "LV_"
 // (for example "MEM_SIZE_KILOBYTES"). The function returns false when the name is not in its

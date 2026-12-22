@@ -6,8 +6,8 @@
 // the limit here: when it is full, the device stops.
 //
 // The tests cover the keyboard layout (US is the default, and the list of the layouts is easy to
-// open), the Settings screen, the menu, the first-run screen, the touch screen, the strings of
-// the user interface, and the memory that the screens need.
+// open), the Settings screen, the menu, the first-run screen, the Diagnostics screen, the touch
+// screen, the strings of the user interface, and the memory that the screens need.
 //
 // The tests that read sdkconfig.defaults and the sources of the screens need SCRIBE_ROOT, the
 // root of the repository. The Makefile and CMakeLists.txt set it.
@@ -18,6 +18,7 @@
 #include "keymap.h"
 #include "localization.h"
 #include "screen_advanced.h"
+#include "screen_diagnostics.h"
 #include "screen_first_run.h"
 #include "screen_menu.h"
 #include "screen_settings.h"
@@ -1207,17 +1208,144 @@ void test_advanced_back_is_reachable_at_each_ui_scale(void) {
 }
 
 // ============================================================================
+// The Diagnostics screen
+// ============================================================================
+
+// The texts of the rows of a list, in order.
+std::vector<std::string> listTexts(lv_obj_t* list) {
+    std::vector<std::string> texts;
+    const uint32_t count = lv_obj_get_child_count(list);
+    for (uint32_t i = 0; i < count; ++i) {
+        texts.push_back(lv_list_get_button_text(list, lv_obj_get_child(list, i)));
+    }
+    return texts;
+}
+
+// The Diagnostics screen with a record of each close. The tests give the facts of the device.
+class DiagnosticsProbe {
+public:
+    ScreenDiagnostics screen;
+    int closed = 0;
+
+    DiagnosticsProbe() {
+        screen.init();
+        screen.setCloseCallback([this]() { ++closed; });
+        screen.show();
+        ui_test::runFor(50);
+    }
+
+    // The list is the second child of the screen, below the title.
+    lv_obj_t* list() const { return lv_obj_get_child(lv_screen_active(), 1); }
+
+    std::vector<std::string> rows() const { return listTexts(list()); }
+};
+
+// The screen shows the facts that the reader gives: one row for each fact, then the row to go
+// back. The diagnostics report writes the same facts.
+void test_diagnostics_shows_the_facts_that_the_reader_gives(void) {
+    DiagnosticsProbe probe;
+    const std::vector<std::string> expected = {
+        "Chip: ESP32-P4 2 cores",
+        "CPU: 360 MHz",
+        "Flash: 16 MB",
+        "Internal RAM: 300/768 KB (largest 100)",
+        "PSRAM: 30720/32768 KB (largest 1024)",
+        "SD card: Mounted",
+        "Battery: 77% (Charging)",
+        "Uptime: 123 s",
+        "Audio: open (speaker, mics)",
+        "IMU: Ready",
+        "SoC: 42.5 C",
+        "DMA heap: 180 KB free, 64 KB block",
+        "ESP-IDF: v5.5.2",
+        Strings::getInstance().get("common.back"),
+    };
+    TEST_ASSERT_EQUAL_size_t(expected.size(), probe.rows().size());
+    for (size_t i = 0; i < expected.size() && i < probe.rows().size(); ++i) {
+        TEST_ASSERT_EQUAL_STRING_MESSAGE(expected[i].c_str(), probe.rows()[i].c_str(), expected[i].c_str());
+    }
+
+    // A device without the optional parts says so in each row.
+    DeviceFacts& d = ui_test::deviceFacts();
+    d.has_psram = false;
+    d.card_mounted = false;
+    d.battery_charging = false;
+    d.audio_open = false;
+    d.imu_ready = false;
+    d.soc_available = false;
+    d.chip_name = "Unknown";
+    d.cores = 1;
+    probe.screen.refreshData();
+    ui_test::runFor(50);
+    std::vector<std::string> rows = probe.rows();
+    TEST_ASSERT_EQUAL_size_t(expected.size(), rows.size());
+    const char* const changed[] = {"Chip: Unknown 1 cores", "PSRAM: not available", "SD card: Not mounted",
+                                   "Battery: 77% ", "Audio: opens on demand", "IMU: Not detected",
+                                   "SoC: no value"};
+    for (const char* text : changed) {
+        bool found = false;
+        for (const std::string& row : rows) {
+            found = found || row == text;
+        }
+        std::string message = std::string("the list has no row \"") + text + "\"";
+        TEST_ASSERT_TRUE_MESSAGE(found, message.c_str());
+    }
+
+    // The screen reads the facts each time that it shows: a new value is in the list.
+    d.cpu_mhz = 240;
+    probe.screen.show();
+    ui_test::runFor(50);
+    rows = probe.rows();
+    TEST_ASSERT_EQUAL_STRING("CPU: 240 MHz", rows[1].c_str());
+    TEST_ASSERT_EQUAL_INT(0, probe.closed);
+}
+
+// "Back" is the last row of the list. A touch on it closes the screen, at each scale of the
+// interface, and a touch on a row with a fact does nothing.
+void test_diagnostics_back_closes_the_screen_with_a_touch(void) {
+    static const int scales[] = {50, 75, 100, 125, 150};
+    for (int scale : scales) {
+        ui_test::begin();
+        Theme::setUiScalePercent(scale);
+        DiagnosticsProbe probe;
+        lv_obj_t* list = probe.list();
+        lv_obj_t* back = lv_obj_get_child(list, lv_obj_get_child_count(list) - 1);
+        TEST_ASSERT_EQUAL_STRING(Strings::getInstance().get("common.back"), lv_list_get_button_text(list, back));
+        char message[96];
+        std::snprintf(message, sizeof(message), "scale %d: the list is on the display", scale);
+        TEST_ASSERT_TRUE_MESSAGE(isOnTheDisplay(list), message);
+
+        // A row with a fact does not close the screen.
+        lv_obj_t* row = lv_obj_get_child(list, 0);
+        showRow(row);
+        int x = 0;
+        int y = 0;
+        ui_test::center(row, x, y);
+        ui_test::tap(x, y);
+        TEST_ASSERT_EQUAL_INT(0, probe.closed);
+
+        showRow(back);
+        ui_test::center(back, x, y);
+        ui_test::tap(x, y);
+        std::snprintf(message, sizeof(message), "scale %d: a touch on \"Back\" goes back", scale);
+        TEST_ASSERT_EQUAL_INT_MESSAGE(1, probe.closed, message);
+        if (scale == 100) ui_test::shot("diagnostics");
+    }
+}
+
+// ============================================================================
 // The memory of the screens
 // ============================================================================
 
 // The screens of the firmware live together: the app makes them once and keeps them. The pool
 // of LVGL on the device is 128 KiB and does not grow. When it is full, the device stops. The
-// test makes the three screens, opens the list, and gives the memory back.
+// test makes the four screens, opens the list, and gives the memory back.
 void test_the_screens_together_leave_memory_in_the_pool(void) {
     const ui_test::Pool before = ui_test::pool();
     size_t settings_bytes = 0;
     size_t menu_bytes = 0;
     size_t first_run_bytes = 0;
+    size_t diagnostics_bytes = 0;
     size_t picker_bytes = 0;
     {
         ScreenSettings settings_screen;
@@ -1247,11 +1375,20 @@ void test_the_screens_together_leave_memory_in_the_pool(void) {
         first_run_bytes = ui_test::pool().used - before.used - settings_bytes - menu_bytes;
         TEST_ASSERT_TRUE(first_run_bytes < 8u * 1024u);
 
+        // The Diagnostics screen has fourteen rows in its list.
+        ScreenDiagnostics diagnostics_screen;
+        diagnostics_screen.init();
+        diagnostics_screen.show();
+        ui_test::runFor(50);
+        diagnostics_bytes = ui_test::pool().used - before.used - settings_bytes - menu_bytes - first_run_bytes;
+        TEST_ASSERT_TRUE(diagnostics_bytes < 16u * 1024u);
+
         // A list is open on the screen that is on top.
         settings_screen.show();
         settings_screen.openPicker("keyboard_layout");
         ui_test::runFor(50);
-        picker_bytes = ui_test::pool().used - before.used - settings_bytes - menu_bytes - first_run_bytes;
+        picker_bytes =
+            ui_test::pool().used - before.used - settings_bytes - menu_bytes - first_run_bytes - diagnostics_bytes;
         TEST_ASSERT_TRUE(picker_bytes < 4u * 1024u);
     }
     // The screens are gone. The display needs a screen before it refreshes again. The timers
@@ -1264,12 +1401,14 @@ void test_the_screens_together_leave_memory_in_the_pool(void) {
     // Each object came back, with the screen of this test.
     TEST_ASSERT_TRUE(after.used <= before.used + 1024);
     printf("  Pool of LVGL: %u bytes free of %u. The Settings screen uses %u, the menu %u, the"
-           " first-run screen %u, an open list %u. The three screens together use %u bytes.\n",
+           " first-run screen %u, the Diagnostics screen %u, an open list %u. The four screens"
+           " together use %u bytes.\n",
            static_cast<unsigned>(after.capacity - after.free),
            static_cast<unsigned>(after.capacity), static_cast<unsigned>(settings_bytes),
            static_cast<unsigned>(menu_bytes), static_cast<unsigned>(first_run_bytes),
-           static_cast<unsigned>(picker_bytes),
-           static_cast<unsigned>(settings_bytes + menu_bytes + first_run_bytes + picker_bytes));
+           static_cast<unsigned>(diagnostics_bytes), static_cast<unsigned>(picker_bytes),
+           static_cast<unsigned>(settings_bytes + menu_bytes + first_run_bytes + diagnostics_bytes +
+                                 picker_bytes));
 }
 
 // The screens draw with the fonts of the device. The image of each screen goes to
@@ -1347,6 +1486,8 @@ int main(void) {
     RUN_TEST(test_first_run_the_tip_is_above_the_row_on_the_device);
     RUN_TEST(test_advanced_back_goes_back_with_the_keys_and_with_a_touch);
     RUN_TEST(test_advanced_back_is_reachable_at_each_ui_scale);
+    RUN_TEST(test_diagnostics_shows_the_facts_that_the_reader_gives);
+    RUN_TEST(test_diagnostics_back_closes_the_screen_with_a_touch);
     RUN_TEST(test_first_run_fits_at_each_ui_scale);
     RUN_TEST(test_the_list_and_the_menu_fit_at_each_ui_scale);
     RUN_TEST(test_each_string_key_of_the_sources_is_in_en_json);

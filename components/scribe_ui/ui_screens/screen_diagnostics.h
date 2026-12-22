@@ -3,7 +3,8 @@
 #include <lvgl.h>
 #include <functional>
 
-// Diagnostics screen - System info, logs export, hardware test
+// The Diagnostics screen: the facts of the device in a list (`diagnostics_facts.h`), and a row
+// to go back. The app exports the diagnostics report with the Enter key.
 class ScreenDiagnostics {
 public:
     using CloseCallback = std::function<void()>;

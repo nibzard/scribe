@@ -302,7 +302,9 @@ and no I/O; `app_main.cpp` reports what happened and does what the decision says
 `test_diagnostics_report` builds the text of the diagnostics report (`main/diagnostics_text.h`)
 from facts that the test sets: the sections of the report, the state of the card, the name of
 the network only when the device is connected, and the labels of the settings.
-`main/diagnostics_report.cpp` reads the facts on the device; it does not make the text.
+`main/diagnostics_report.cpp` adds the settings to the facts of the device; it does not make
+the text. `readDeviceFacts()` (`components/scribe_services/diagnostics_facts.h`) reads the facts
+of the device, for the report and for the Diagnostics screen.
 
 `test_editor_agreement` makes 80,000 random edits (16 seeds, ASCII and UTF-8) in `EditorCore`.
 After each operation, it compares the text, the counts, the cursor, the selection, the undo
@@ -563,7 +565,10 @@ responsibilities and the core files to start with.
     waits for the save (`requestAction` and `PendingAction`).
 - `main/app_event.h`: Central event types and payloads for inter-task routing.
 - `main/diagnostics_report.h` + `main/diagnostics_report.cpp`: Build the diagnostics report
-  and write it to `Logs/` on the card.
+  from the facts of the device (`components/scribe_services/diagnostics_facts.h`) and the
+  settings, and write it to `Logs/` on the card.
+- `main/diagnostics_text.h` + `main/diagnostics_text.cpp`: the text of the report, made from
+  facts that have no dependency on the hardware. The host tests compare the text.
 - `main/app_build_info.h`: Reads the firmware version from the app description of the binary.
   The version is `PROJECT_VER` in `CMakeLists.txt`.
 
@@ -663,6 +668,10 @@ responsibilities and the core files to start with.
 - `components/scribe_services/power_manager.*`: Sleep/awake, auto-sleep, battery callbacks.
 - `components/scribe_services/battery.*`: Battery percent/charging status via INA226.
 - `components/scribe_services/rtc_time.*`: SNTP + RTC time sync utilities.
+- `components/scribe_services/soc_temperature.*`: the temperature of the chip through its sensor.
+- `components/scribe_services/diagnostics_facts.*`: the facts of the device (`DeviceFacts`) for
+  the Diagnostics screen and the diagnostics report. `readDeviceFacts()` reads the chip, the
+  memory, the card, the battery, Wi-Fi, the audio path and the IMU in one call, on the UI task.
 - `components/scribe_services/audio_manager.*`: ES8388 speaker + ES7210 mic support.
 - `components/scribe_services/imu_manager.*`: BMI270 IMU init + polling.
 

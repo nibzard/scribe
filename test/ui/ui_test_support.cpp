@@ -12,6 +12,11 @@
 #include <string>
 #include <vector>
 
+// The reader of the device gives the facts of the test (ui_test::deviceFacts()).
+DeviceFacts readDeviceFacts() {
+    return ui_test::deviceFacts();
+}
+
 namespace ui_test {
 namespace {
 
@@ -25,6 +30,47 @@ int pointer_x = 0;
 int pointer_y = 0;
 bool pointer_down = false;
 std::string shots_folder;
+DeviceFacts device_facts;
+
+// The facts of a device where everything is on and measured.
+DeviceFacts defaultDeviceFacts() {
+    DeviceFacts d;
+    d.chip_name = "ESP32-P4";
+    d.cores = 2;
+    d.cpu_mhz = 360;
+    d.flash_mb = 16;
+    d.internal_free_kb = 300;
+    d.internal_total_kb = 768;
+    d.internal_largest_kb = 100;
+    d.dma_free_kb = 180;
+    d.dma_largest_kb = 64;
+    d.has_psram = true;
+    d.psram_free_kb = 30720;
+    d.psram_total_kb = 32768;
+    d.psram_largest_kb = 1024;
+    d.uptime_s = 123;
+    d.idf_version = "v5.5.2";
+    d.soc_available = true;
+    d.soc_celsius = 42.5f;
+    d.time_iso = "2026-12-22T09:00:00Z";
+    d.clock_synced = true;
+    d.card_mounted = true;
+    d.card_free_mb = 1177;
+    d.battery_percent = 77;
+    d.battery_charging = true;
+    d.battery_measured = true;
+    d.battery_cell_voltage = 3.85f;
+    d.wifi_enabled = true;
+    d.wifi_connected = true;
+    d.ssid = "net";
+    d.ip = "192.168.1.5";
+    d.mac = "24:6F:28:AA:BB:CC";
+    d.audio_open = true;
+    d.speaker_ready = true;
+    d.microphones_ready = true;
+    d.imu_ready = true;
+    return d;
+}
 
 // LVGL calls the function with each area that it drew.
 void flush(lv_display_t* disp, const lv_area_t* area, uint8_t* pixels) {
@@ -102,6 +148,8 @@ void begin(int width, int height, const char* theme_id) {
         shots_folder = folder;
     }
 
+    // A test can change the facts of the device: the next test starts with the default facts.
+    device_facts = defaultDeviceFacts();
     // A test can change the scale of the interface: the next test starts at the default.
     Theme::setUiScalePercent(Theme::UI_SCALE_DEFAULT);
     Theme::applyTheme(theme_id);
@@ -176,6 +224,10 @@ Pool pool() {
 
 const char* text(lv_obj_t* label) {
     return lv_label_get_text(label);
+}
+
+DeviceFacts& deviceFacts() {
+    return device_facts;
 }
 
 bool configValue(const char* name, long& value) {

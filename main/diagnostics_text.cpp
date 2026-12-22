@@ -24,52 +24,53 @@ const char* yesNo(bool value) {
 }  // namespace
 
 std::string formatDiagnosticsReport(const DiagnosticsFacts& f) {
+    const DeviceFacts& d = f.device;
     std::string report;
     report.reserve(2048);
 
     appendLine(report, "Scribe diagnostics");
     appendLine(report, "Version: %s", f.version);
-    appendLine(report, "Timestamp: %s", f.time_iso.c_str());
+    appendLine(report, "Timestamp: %s", d.time_iso.c_str());
     report += '\n';
 
     report += "System\n";
-    appendLine(report, "Chip: %s (%d cores)", f.chip_name.c_str(), f.cores);
-    appendLine(report, "CPU: %d MHz", f.cpu_mhz);
-    appendLine(report, "Flash: %lu MB", static_cast<unsigned long>(f.flash_mb));
-    appendLine(report, "Internal RAM: %zu/%zu KB (largest %zu)", f.internal_free_kb, f.internal_total_kb,
-               f.internal_largest_kb);
-    if (f.has_psram) {
-        appendLine(report, "PSRAM: %zu/%zu KB (largest %zu)", f.psram_free_kb, f.psram_total_kb,
-                   f.psram_largest_kb);
+    appendLine(report, "Chip: %s (%d cores)", d.chip_name.c_str(), d.cores);
+    appendLine(report, "CPU: %d MHz", d.cpu_mhz);
+    appendLine(report, "Flash: %lu MB", static_cast<unsigned long>(d.flash_mb));
+    appendLine(report, "Internal RAM: %zu/%zu KB (largest %zu)", d.internal_free_kb,
+               d.internal_total_kb, d.internal_largest_kb);
+    if (d.has_psram) {
+        appendLine(report, "PSRAM: %zu/%zu KB (largest %zu)", d.psram_free_kb, d.psram_total_kb,
+                   d.psram_largest_kb);
     } else {
         appendLine(report, "PSRAM: not available");
     }
-    appendLine(report, "Uptime: %llu s", static_cast<unsigned long long>(f.uptime_s));
-    appendLine(report, "ESP-IDF: %s", f.idf_version);
+    appendLine(report, "Uptime: %llu s", static_cast<unsigned long long>(d.uptime_s));
+    appendLine(report, "ESP-IDF: %s", d.idf_version);
     report += '\n';
 
     report += "Storage\n";
     appendLine(report, "SD card: %s",
-               f.card_mounted ? (f.card_suspended ? "Not available" : "Mounted") : "Not mounted");
-    appendLine(report, "Free space: %zu MB", static_cast<size_t>(f.card_mounted ? f.card_free_mb : 0));
+               d.card_mounted ? (d.card_suspended ? "Not available" : "Mounted") : "Not mounted");
+    appendLine(report, "Free space: %zu MB", static_cast<size_t>(d.card_mounted ? d.card_free_mb : 0));
     report += '\n';
 
     report += "Battery\n";
-    appendLine(report, "Charge: %d%% %s", f.battery_percent, f.battery_charging ? "(Charging)" : "");
+    appendLine(report, "Charge: %d%% %s", d.battery_percent, d.battery_charging ? "(Charging)" : "");
     report += '\n';
 
     report += "WiFi\n";
-    appendLine(report, "Enabled: %s", yesNo(f.wifi_enabled));
-    appendLine(report, "Connected: %s", yesNo(f.wifi_connected));
-    if (f.wifi_connected && !f.ssid.empty()) {
-        appendLine(report, "SSID: %s", f.ssid.c_str());
+    appendLine(report, "Enabled: %s", yesNo(d.wifi_enabled));
+    appendLine(report, "Connected: %s", yesNo(d.wifi_connected));
+    if (d.wifi_connected && !d.ssid.empty()) {
+        appendLine(report, "SSID: %s", d.ssid.c_str());
     }
     report += '\n';
 
     report += "Audio/IMU\n";
-    appendLine(report, "Speaker: %s", yesNo(f.speaker_ready));
-    appendLine(report, "Microphones: %s", yesNo(f.microphones_ready));
-    appendLine(report, "IMU: %s", f.imu_ready ? "ready" : "not detected");
+    appendLine(report, "Speaker: %s", yesNo(d.speaker_ready));
+    appendLine(report, "Microphones: %s", yesNo(d.microphones_ready));
+    appendLine(report, "IMU: %s", d.imu_ready ? "ready" : "not detected");
     report += '\n';
 
     report += "Settings\n";
