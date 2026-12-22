@@ -140,7 +140,10 @@ Each line has the file or the document with the details.
   needs the license texts and the names of the authors. Add a file with the notices?
 - **`REMEDIATION_PLAN.md`.** It is a link to `docs/plans/remediation.md`. Keep the link, or use
   the path in the documents?
-- **The CI.** The workflow fetches ESP-IDF v5.5.1. The development machine has v5.5.2.
+- **The CI.** The workflow fetches ESP-IDF v5.5.1. The development machine has v5.5.2. The
+  workflow uses `actions/checkout@v4`, which runs on Node.js 20. GitHub starts it with Node.js
+  24. Each run of the mirror prints a warning (three runs read on 2026-12-22). Move to the
+  version of the action for Node.js 24?
 - **The release.** The changes under "Unreleased" in `CHANGELOG.md` wait for the checks on the
   device. `PROJECT_VER` is 0.2.0.
 
