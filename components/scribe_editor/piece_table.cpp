@@ -196,7 +196,7 @@ bool PieceTable::maybeCompact(size_t max_pieces) {
         return true;
     }
     const size_t unused = unusedBytes();
-    if (unused > kMinUnusedBytes && unused > total_length_) {
+    if ((unused > kMinUnusedBytes && unused > total_length_) || unused > kMaxUnusedBytes) {
         compact();
         return true;
     }
@@ -249,8 +249,12 @@ SnapshotShare& SnapshotShare::operator=(const SnapshotShare& other) {
 SnapshotShare::SnapshotShare(SnapshotShare&& other) noexcept : count_(std::move(other.count_)) {}
 
 SnapshotShare& SnapshotShare::operator=(SnapshotShare&& other) noexcept {
-    // The share of this object goes to `other`. The destructor of `other` decrements the count.
-    count_.swap(other.count_);
+    if (this != &other) {
+        // Release this object's share immediately so the moved-from snapshot does not hold
+        // a stale share count alive while its buffer pointer is null.
+        if (count_) count_->fetch_sub(1, std::memory_order_release);
+        count_ = std::move(other.count_);
+    }
     return *this;
 }
 

@@ -36,13 +36,13 @@ public:
 
     UndoStack() = default;
 
-    // Changes the limits. The change applies to the commands that are pushed later.
+    // Changes the limits and trims the stack immediately.
     void setLimits(size_t max_commands, size_t max_text_bytes);
 
     // Record a command for undo. Commands that can be redone are discarded. The function
     // returns false when the command has more text than `kMaxUndoableEditBytes`: then the
     // command is not recorded and the stack is empty.
-    bool push(const Command& cmd);
+    bool push(Command cmd);
 
     // Perform undo
     Command undo();

@@ -50,6 +50,8 @@ void EditorCore::load(const std::string& text) {
     cursor_ = Cursor{0, 0, 0};
     selection_ = Selection{0, 0};
     undo_stack_.clear();
+    undo_history_lost_ = false;
+    edit_refused_ = false;
     line_count_ = 1 + countNewlines(text, 0, text.size());
     updateWordCount();
     anchor_valid_ = false;
@@ -307,8 +309,9 @@ bool EditorCore::insert(const std::string& text) {
     const bool replaces = hasSelection();
     const size_t pos = replaces ? selection_.min() : cursor_.pos;
     const size_t removed_len = replaces ? selection_.length() : 0;
+    const size_t remaining = getLength() - removed_len;
     const size_t added_lines = countNewlines(text, 0, text.size());
-    if (text.size() > kMaxDocumentBytes - (getLength() - removed_len) ||
+    if (remaining > kMaxDocumentBytes || text.size() > kMaxDocumentBytes - remaining ||
         (line_count_ + added_lines > kMaxDocumentLines &&
          line_count_ + added_lines - countNewlines(text_cache_, pos, pos + removed_len) > kMaxDocumentLines)) {
         // The document is at the size limit of the device. The edit does not go in: a larger
@@ -316,16 +319,23 @@ bool EditorCore::insert(const std::string& text) {
         edit_refused_ = true;
         return false;
     }
-    const std::string replaced = replaces ? text_cache_.substr(pos, removed_len) : std::string();
+    const bool undoable =
+        (replaces ? (removed_len <= UndoStack::kMaxUndoableEditBytes &&
+                     text.size() <= UndoStack::kMaxUndoableEditBytes - removed_len)
+                  : (text.size() <= UndoStack::kMaxUndoableEditBytes));
+    std::string replaced = (replaces && undoable) ? text_cache_.substr(pos, removed_len) : std::string();
 
     const bool extend_line = !replaces && !added_lines;
     editText(pos, removed_len, text);
 
     // The replacement of the selection is one undo step. A user sees "type over a word" as one
     // action, thus one undo brings the word back.
-    if (replaces) {
+    if (!undoable) {
+        undo_stack_.clear();
+        undo_history_lost_ = true;
+    } else if (replaces) {
         undo_history_lost_ |= !undo_stack_.push(
-            Command{CommandType::REPLACE, pos, text, removed_len, replaced});
+            Command{CommandType::REPLACE, pos, text, removed_len, std::move(replaced)});
     } else {
         undo_history_lost_ |= !undo_stack_.push(
             Command{CommandType::INSERT, pos, text, text.length(), std::string()});
@@ -352,10 +362,16 @@ void EditorCore::removeRange(size_t start, size_t end) {
     if (start >= end) return;
 
     const size_t length = end - start;
-    const std::string deleted = text_cache_.substr(start, length);
+    const bool undoable = length <= UndoStack::kMaxUndoableEditBytes;
+    std::string deleted = undoable ? text_cache_.substr(start, length) : std::string();
     editText(start, length, "");
-    undo_history_lost_ |= !undo_stack_.push(
-        Command{CommandType::DELETE, start, deleted, length, std::string()});
+    if (!undoable) {
+        undo_stack_.clear();
+        undo_history_lost_ = true;
+    } else {
+        undo_history_lost_ |= !undo_stack_.push(
+            Command{CommandType::DELETE, start, std::move(deleted), length, std::string()});
+    }
 
     cursor_.pos = start;
     clearSelection();

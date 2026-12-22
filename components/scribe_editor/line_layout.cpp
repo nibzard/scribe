@@ -269,7 +269,11 @@ int32_t LineLayout::posToX(const std::string& text, size_t pos) const {
     if (pos > text.size()) pos = text.size();
     const VisualRow& row = rows_[posToRow(pos)];
     if (pos <= row.start) return 0;
-    return charWidth(text.data(), row.start, pos - row.start);
+    size_t end = pos;
+    if (end > row.start + row.length && text[end - 1] == '\r') {
+        --end;
+    }
+    return charWidth(text.data(), row.start, end - row.start);
 }
 
 size_t LineLayout::xToPos(const std::string& text, size_t row, int32_t x) const {

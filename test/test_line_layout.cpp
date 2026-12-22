@@ -298,6 +298,12 @@ void test_pos_to_x(void) {
     TEST_ASSERT_EQUAL(0, layout.posToX("hello world again", 0));
     TEST_ASSERT_EQUAL(30, layout.posToX("hello world again", 3));
     TEST_ASSERT_EQUAL(0, layout.posToX("hello world again", 6));  // Start of the second row
+
+    // CRLF: pos at '\n' (after hidden '\r') must clamp to visible row length.
+    const std::string crlf = "abc\r\ndef";
+    layout.rebuild(crlf);
+    TEST_ASSERT_EQUAL(30, layout.posToX(crlf, 3));
+    TEST_ASSERT_EQUAL(30, layout.posToX(crlf, 4));
 }
 
 void test_move_by_rows_keeps_the_goal_column(void) {

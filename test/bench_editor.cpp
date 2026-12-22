@@ -210,6 +210,9 @@ void appends(const char* label, const std::string& text, size_t position, Save s
     EditorSnapshot held;
     print(label, measure(
         [&] {
+            if (worker) {
+                worker->finish();
+            }
             editor.emplace();
             editor->load(text);
             editor->moveCursor(position);
