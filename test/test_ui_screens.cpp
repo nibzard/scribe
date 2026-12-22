@@ -1006,6 +1006,7 @@ void test_each_string_key_of_the_sources_is_in_en_json(void) {
         "components/scribe_ui/widgets/text_view.cpp",
         "components/scribe_ui/widgets/toast.cpp",
         "main/app_main.cpp",
+        "main/storage_task.cpp",
         "main/diagnostics_report.cpp",
     };
     std::vector<std::string> files(sources, sources + sizeof(sources) / sizeof(sources[0]));

@@ -788,7 +788,7 @@ We use **one “UI thread”** as the owner of LVGL and editor state.
 2. `kbd_host`  
    - USB HID host keyboard read  
    - Converts to `KeyEvent` and posts to `g_event_queue`
-3. `storage_task`  
+3. `storage_task` (`main/storage_task.cpp`)  
    - Receives `StorageRequest` with immutable document snapshot  
    - Serializes snapshot to SD safely (tmp + rename + snapshot rotate)  
    - Also: export, library flush, mount, format, USB drive mode, power off
@@ -805,7 +805,7 @@ Other tasks: `imu_task` (IMU samples), `audio_play` (sound playback), `lvgl_tick
 
 ### 6.3 Event queues
 - `g_event_queue`: `Event` values for the UI task. Input events, commands, results of the storage task, battery events. The UI task is the only reader.
-- `g_storage_queue`: `StorageRequest` pointers for the storage task: save, export, export of logs, library flush, mount, format, verify card, USB drive mode enter and exit, power off.
+- `g_storage_queue` (`main/storage_task.cpp`): `StorageRequest` pointers for the storage task: save, export, export of logs, library flush, mount, format, verify card, USB drive mode enter and exit, power off. The UI task is the only writer, and the storage task is the only reader. The functions that put an event in `g_event_queue` are in `main/app_event.h`.
 - `ai_event_queue_`: the deltas and the result of an AI request, for the UI task.
 - `wifi_event_queue_`: messages for the Wi‑Fi task.
 - `ui_call_queue_`: functions that another task wants to run on the UI task (`UIApp::runOnUi`).
@@ -919,7 +919,8 @@ scribe/
   diagram.json, wokwi.toml     Wokwi simulator
   main/
     app_main.cpp               Entry point, tasks, event routing, save logic
-    app_event.h                Event and EventType values
+    app_event.h/.cpp           Event and EventType values, and the functions that put an event in the queue
+    storage_task.h/.cpp        The storage task: its queue and the handlers of its requests
     app_build_info.h           Version
     diagnostics_report.cpp     Collects the facts and the settings of the diagnostics report
     diagnostics_text.cpp       The text of the diagnostics report, with no I/O

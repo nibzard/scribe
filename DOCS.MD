@@ -601,13 +601,18 @@ responsibilities and the core files to start with.
 #### 3.6.1 Application Entry + Tasks
 - `main/app_main.cpp`:
   - Initializes NVS, storage, services, UI, editor, and task loops.
-  - Owns the event queue (`g_event_queue`) and storage queue.
+  - Makes the event queue (`g_event_queue`) and the queue of the storage task
+    (`initStorageQueue()` in `main/storage_task.h`).
   - Starts the tasks. `ui_task` owns LVGL and the editor. `kbd_host` reads the keyboard.
     `storage_task` does all work on the SD card. `wifi_mgr`, `backup_sync`, `ai_gen`, and
     `send_task` each run in the background. The main task reads the battery.
   - Saves the open document before a command that needs the text on the card. The command
     waits for the save (`requestAction` and `PendingAction`).
-- `main/app_event.h`: Central event types and payloads for inter-task routing.
+- `main/app_event.h` + `main/app_event.cpp`: Central event types and payloads for inter-task
+  routing, and the functions that put an event in the queue of the UI task.
+- `main/storage_task.h` + `main/storage_task.cpp`: the storage task. It makes the queue of
+  the requests, takes one request at a time, and sends the result of each request to the UI
+  task as an event.
 - `main/storage_request.h` + `main/storage_request.cpp`: the types of the requests that the
   UI task puts in the queue of the storage task (`StorageRequest`, `StorageRequestType`) and
   the numbers in the events of the results. The UI task and the storage task agree on these
@@ -1363,6 +1368,7 @@ need the device:
   - `components/scribe_ui/ui_screens/screen_advanced.cpp`
 - Events:
   - `main/app_event.h`
+  - `main/app_event.cpp`
   - `main/app_main.cpp`
 - Strings:
   - `assets/strings/en.json`

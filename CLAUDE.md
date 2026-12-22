@@ -64,7 +64,7 @@ Scribe is firmware for a distraction-free writing device on ESP32-P4 + M5Tab5 ha
 | Task | Work |
 |------|------|
 | `ui_task` | Owns LVGL and `EditorCore`. Reads `g_event_queue`, runs the periodic work and the queued UI calls, then `lv_timer_handler()`. |
-| `storage_task` | Does all work on the SD card: save, export, library flush, mount, format, check after sleep, USB drive mode, power off. |
+| `storage_task` (`main/storage_task.cpp`) | Does all work on the SD card: save, export, library flush, mount, format, check after sleep, USB drive mode, power off. |
 | `kbd_host` | Reads the USB keyboard and puts `KeyEvent` values in `g_event_queue`. |
 | `wifi_mgr` | Runs the Wi-Fi logic: scan, connect, reconnect. The system event task only posts messages to it. |
 | `backup_sync` | Uploads the cloud backup to GitHub. |
@@ -74,8 +74,8 @@ Scribe is firmware for a distraction-free writing device on ESP32-P4 + M5Tab5 ha
 Other tasks: `imu_task` (IMU samples), `audio_play` (sound playback), `lvgl_tick` (simulator only). The main task reads the battery.
 
 Queues and helpers:
-- `g_event_queue`: `Event` values for the UI task (`main/app_event.h`). The UI task is the only reader.
-- `g_storage_queue`: `StorageRequest` pointers for the storage task.
+- `g_event_queue`: `Event` values for the UI task (`main/app_event.h`). The UI task is the only reader. `postEvent()` and `postResultEvent()` in `main/app_event.h` put an event in it.
+- `g_storage_queue` (`main/storage_task.cpp`): `StorageRequest` pointers for the storage task. The UI task is the only writer (`queueStorageRequest()` in `main/storage_task.h`), and the storage task is the only reader.
 - `UIApp::runOnUi(fn)`: runs a function on the UI task. Use it when another task must change the screen. `runOnUiWaiting` waits for a free place in the queue.
 
 ### Component Ownership
@@ -132,7 +132,8 @@ Queues and helpers:
 ### Key Files
 
 - `main/app_main.cpp`: Entry point, task creation, event routing, save logic.
-- `main/app_event.h`: `Event` and `EventType` values for the queues.
+- `main/app_event.h`: `Event` and `EventType` values for the queues, and the functions that put an event in the queue of the UI task (`main/app_event.cpp`).
+- `main/storage_task.h`: The queue and the task for each operation on the SD card. The handlers of the requests are in `main/storage_task.cpp`. All LVGL calls stay on `ui_task`: the task sends the results as events.
 - `components/scribe_ui/ui_app.cpp`: Screen manager, LVGL lifecycle.
 - `components/scribe_editor/piece_table.cpp`: Core data structure.
 - `components/scribe_storage/autosave.cpp`: Atomic save logic.

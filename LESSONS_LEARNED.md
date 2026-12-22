@@ -593,3 +593,19 @@ Notes of step 11 (the responsibilities of the tasks):
   file both leave `found` false; only `error` tells them apart. The pure function that reads
   the result must say which combinations it had. A test on the real storage code is better:
   `env_importer.cpp` does not compile on the host today, because it calls the services.
+- **Cut by line, and compare the bodies.** The storage task left `app_main.cpp` as a block
+  of 350 lines that a script cut between two markers. A second script compared the body of
+  each moved function with the old file, and the body of each function that stayed. A copy
+  of 436 lines that a person or a model types again has an error sooner or later.
+- **A function that becomes public changes its signature only.** `static` goes away, and
+  the default arguments go to the header. The first build failed because the script put the
+  bodies of the functions in the header. Read each new file before you start a build.
+- **Remove an include when its names are gone.** After the cut, seven includes of
+  `app_main.cpp` had no name left that uses them: search for the names that the header
+  declares, such as `writeDiagnosticsReport`, `restoreVerified`, `unlink`, and `errno`.
+  The next build is the proof.
+- **A test that lists the sources must follow the code.** `test_ui_screens` checks that
+  each key of the strings is in `en.json`. It reads a list of files, and the keys of the
+  format status moved from `app_main.cpp` to `storage_task.cpp`. Without a change of the
+  list, the test covers less and does not fail. Add the new file to each list when you move
+  code.

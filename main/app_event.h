@@ -84,3 +84,28 @@ struct Event {
 
 // Global queue handle (set in app_main)
 extern QueueHandle_t g_event_queue;
+
+// ---- The functions that put an event in the queue -----------------------------------------
+// The definitions are in `app_event.cpp`. The UI task is the only reader of the queue.
+
+// Put an event in the queue of the UI task. The function does not wait. Call it from a
+// callback, or from a task that must not wait for the UI task.
+void postEvent(EventType type, int int_param = 0, uint32_t param2 = 0, uint64_t u64_param = 0);
+
+// Put an event in the queue that only wakes the UI task. The UI task runs its periodic
+// work and the calls of `runOnUi` after each event, so the event needs no data. A full
+// queue drops the event without a log line: the next tick comes at once, and a queued
+// call runs at the next event.
+void postWakeEvent(EventType type);
+
+// Like `postEvent`, but the function waits for a free place. The UI task must receive the
+// result. Call it from the storage task only: the UI task never waits for the storage task.
+void postResultEvent(EventType type, int int_param = 0, uint32_t param2 = 0,
+                     uint64_t u64_param = 0);
+
+// An event with a `std::string` for the UI task. The UI task deletes the string. The
+// function returns false when the queue is full and it drops the event.
+bool postStringEvent(EventType type, const std::string& value);
+
+// Take the `std::string` of an event and delete it.
+bool takeStringParam(const Event& event, std::string& out);

@@ -457,6 +457,17 @@ Lower priority:
 - `test_storage_request` has 16 tests. `make -C test run` has 21 test programs with 475
   tests. Check on the device: leave USB drive mode with no `.env` file on the card.
 
+### Changed: the storage task has its own file (docs/plans/remediation.md, step 11, part 3)
+- `main/storage_task.cpp` has the storage task, its queue, and the handlers of its requests.
+  `main/storage_task.h` has `initStorageQueue()`, `queueStorageRequest()`, and
+  `queueSimpleRequest()`. The code came from `app_main.cpp` without a change: a script
+  compared the body of each function. `app_main.cpp` is 438 lines shorter.
+- `main/app_event.cpp` has the functions that put an event in the queue of the UI task:
+  `postEvent()`, `postWakeEvent()`, `postResultEvent()`, `postStringEvent()`, and
+  `takeStringParam()`. Their declarations are in `main/app_event.h`.
+- The log lines of the storage task have the tag `SCRIBE_STORAGE_TASK`, and the lines about
+  a dropped event have `SCRIBE_EVENTS`. Before, the tag of both was `SCRIBE_MAIN`.
+
 ## v0.2.0 - 2026-01-30
 ### Changed
 - Tightened the automation workflow to require PRs to link issues and close them after merge.
