@@ -564,3 +564,9 @@ Notes of step 10, part 6 (the text rows):
 - **A pixel of the text after an icon can differ.** A row of a list puts a gap of the theme
   between its image and its label. A text row has the same gap with three spaces, and a space
   grows with the font. Compare the pixels after an icon from the first column of the text.
+- **The widest list is not at the largest scale.** `Theme::fitWidth()` gives the smaller of the
+  width at the scale and the width of the display less its margins, and the margins grow with
+  the scale. The list of the Diagnostics screen is 1,180 px wide at scale 125 and 1,160 px at
+  scale 150. A table gave 46,400 bytes as the largest temporary buffer, and the test printed
+  47,200. Evaluate a rule with two terms at each scale, and compare a computed table with what
+  a test prints.

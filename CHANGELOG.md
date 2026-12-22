@@ -400,8 +400,8 @@ Lower priority:
 - The lists of the interface need no temporary buffer. The default theme of LVGL gives a list
   a clip at its rounded corners, and LVGL draws the top and the bottom of the list in a
   temporary buffer from the pool of LVGL. The buffer has `width * radius * 4` bytes: 12,000 to
-  22,400 bytes for a list of Scribe at the default scale of the interface, and 44,800 to 46,400
-  bytes for a wide list at the scales 100 and 150. When the largest free block of the pool is
+  22,400 bytes for a list of Scribe at the default scale of the interface, and up to 47,200
+  bytes for the widest list, at the scale 125. When the largest free block of the pool is
   smaller, LVGL gives no error and stops in an endless loop. The device then draws nothing
   more until a reset.
 - `Theme::createList()` makes each list and removes the clip. No row of a list reaches a

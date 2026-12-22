@@ -1154,15 +1154,17 @@ takes the buffer from the pool of 128 KiB at each redraw of the ends of the list
 10 pixels. Each of the eight lists of the firmware had the clip. A list is wider at a larger scale
 of the interface, thus its buffer is larger:
 
-| List | Width at scales 50, 100, 150 | Buffer at scales 50, 100, 150 |
-|------|-------------------------------|-------------------------------|
-| Menu, Export | 300, 600, 900 px | 12,000, 24,000, 36,000 bytes |
-| Projects, Settings, Advanced | 350, 700, 1,050 px | 14,000, 28,000, 42,000 bytes |
-| Wi-Fi, Storage | 360, 720, 1,080 px | 14,400, 28,800, 43,200 bytes |
-| Diagnostics | 560, 1,120, 1,160 px | 22,400, 44,800, 46,400 bytes |
+| List | Width at scales 50, 100, 125, 150 | Buffer at scales 50, 100, 125, 150 |
+|------|------------------------------------|--------------------------------------|
+| Menu, Export | 300, 600, 750, 900 px | 12,000, 24,000, 30,000, 36,000 bytes |
+| Projects, Settings, Advanced | 350, 700, 875, 1,050 px | 14,000, 28,000, 35,000, 42,000 bytes |
+| Wi-Fi, Storage | 360, 720, 900, 1,080 px | 14,400, 28,800, 36,000, 43,200 bytes |
+| Diagnostics | 560, 1,120, 1,180, 1,160 px | 22,400, 44,800, 47,200, 46,400 bytes |
 
-`Theme::fitWidth()` stops a list at the width of the display less its margins. The list of the
-Diagnostics screen is 1,160 px wide at scale 150.
+`Theme::fitWidth()` gives the smaller of two widths: the width at the scale, and the width of
+the display less its margins. The margins grow with the scale. Thus the list of the Diagnostics
+screen is at its widest at scale 125: 1,180 px, and 47,200 bytes for the buffer. It is the
+largest buffer of the firmware.
 
 LVGL gives no error when the largest free block of the pool is smaller than the buffer: the
 draw task waits for the buffer, and the task of the UI loops and draws nothing more. The task
@@ -1192,8 +1194,9 @@ Three tests keep the property:
 - `tearDown` fails each test when a draw asked LVGL for a temporary buffer. The support of the
   tests puts its function in the table that gives the memory of a draw buffer
   (`lv_draw_buf_get_handlers()`, a header private to LVGL). No draw of the firmware asks for that
-  memory for another purpose: the 45 tests ask zero times with the clip removed. With the clip
-  back on, 44 tests fail with the count and the size of the layers.
+  memory for another purpose: the 48 tests ask zero times with the clip removed. With the clip
+  back on, 34 tests fail with the count and the size of the layers. The 14 that pass draw no
+  list: the tests of the first-run screen, of the strings, and of the sources.
 
 `test_all_the_screens_together_leave_memory_in_the_pool` makes each screen that the tests
 compile, with its limit:
