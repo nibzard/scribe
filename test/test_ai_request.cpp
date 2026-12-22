@@ -224,6 +224,11 @@ void test_the_task_of_the_request_reads_the_number_while_the_ui_task_changes_it(
             ++reads;
         }
     });
+    // The reader must run before the loop starts. Under load, the scheduler can start the new
+    // thread after the loop: no read is in the test, and the test says nothing about a race.
+    while (reads.load() == 0) {
+        std::this_thread::yield();
+    }
     constexpr uint32_t kRequests = 20000;
     for (uint32_t i = 0; i < kRequests; ++i) {
         state.cancel();
