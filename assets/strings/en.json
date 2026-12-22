@@ -369,7 +369,7 @@
     "how_to_write_title": "How to write",
     "how_to_write_body": "Start typing. The screen is your page.",
     "shortcuts_title": "Shortcuts",
-    "shortcuts_body": "Esc - Menu\nF1 / Hold Space - Status\nCtrl+S - Save\nCtrl+F - Find\nCtrl+E - Export\nCtrl+N - New project\nCtrl+O - Projects\nCtrl+M - Toggle mode\nCtrl+Shift+Up/Down - Brightness\nCmd+P / Win+P - AI prompt\nCtrl+Q - Power off\nCtrl+Z / Ctrl+Shift+Z - Undo/Redo\nCtrl+Y - Redo\nCtrl+C/X/V - Copy/Cut/Paste",
+    "shortcuts_body": "Esc - Menu\nF1 / Hold Space - Status\nCtrl+S - Save\nCtrl+F - Find\nCtrl+E - Export\nCtrl+N - New project\nCtrl+O - Projects\nCtrl+M - Toggle mode\nCtrl+Shift+Up/Down - Brightness\nCmd+P / Win+P - AI prompt\nCtrl+Q - Power off\nCtrl+Z / Ctrl+Shift+Z - Undo/Redo\nCtrl+Y - Redo\nCtrl+C/X/V - Copy/Cut/Paste\nCtrl+Left/Right - By word\nCtrl+Shift+Left/Right - Select words",
     "saving_title": "How saving works",
     "saving_body": "Your work is saved automatically. Press Ctrl+S to save manually and create snapshots.",
     "export_title": "How to export",

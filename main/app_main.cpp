@@ -1128,6 +1128,12 @@ extern "C" void app_main(void)
     g_keybindings.setMoveWordRightCallback([]() {
         if (g_editor) g_editor->moveCursorWord(1);
     });
+    g_keybindings.setSelectWordLeftCallback([]() {
+        if (g_editor) g_editor->moveCursorWordSelect(-1);
+    });
+    g_keybindings.setSelectWordRightCallback([]() {
+        if (g_editor) g_editor->moveCursorWordSelect(1);
+    });
     g_keybindings.setMoveDocStartCallback([]() {
         if (g_editor) g_editor->moveCursorDocumentStart();
     });

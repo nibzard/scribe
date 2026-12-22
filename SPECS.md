@@ -590,7 +590,7 @@ The report has the facts of the screen and more: the state of the clock, the lar
 - `help.how_to_write_title` → **How to write**
 - `help.how_to_write_body` → **Start typing. The screen is your page.**
 - `help.shortcuts_title` → **Shortcuts**
-- `help.shortcuts_body` → **Esc - Menu<br>F1 / Hold Space - Status<br>Ctrl+S - Save<br>Ctrl+F - Find<br>Ctrl+E - Export<br>Ctrl+N - New project<br>Ctrl+O - Projects<br>Ctrl+M - Toggle mode<br>Ctrl+Shift+Up/Down - Brightness<br>Cmd+P / Win+P - AI prompt<br>Ctrl+Q - Power off<br>Ctrl+Z / Ctrl+Shift+Z - Undo/Redo<br>Ctrl+Y - Redo<br>Ctrl+C/X/V - Copy/Cut/Paste**
+- `help.shortcuts_body` → **Esc - Menu<br>F1 / Hold Space - Status<br>Ctrl+S - Save<br>Ctrl+F - Find<br>Ctrl+E - Export<br>Ctrl+N - New project<br>Ctrl+O - Projects<br>Ctrl+M - Toggle mode<br>Ctrl+Shift+Up/Down - Brightness<br>Cmd+P / Win+P - AI prompt<br>Ctrl+Q - Power off<br>Ctrl+Z / Ctrl+Shift+Z - Undo/Redo<br>Ctrl+Y - Redo<br>Ctrl+C/X/V - Copy/Cut/Paste<br>Ctrl+Left/Right - By word<br>Ctrl+Shift+Left/Right - Select words**
 - `help.saving_title` → **How saving works**
 - `help.saving_body` → **Your work is saved automatically. Press Ctrl+S to save manually and create snapshots.**
 - `help.export_title` → **How to export**
@@ -630,6 +630,7 @@ The report has the facts of the screen and more: the state of the clock, the lar
 | **Arrow keys** | Move cursor |
 | **Shift + arrows** | Select |
 | **Ctrl+← / Ctrl+→** | Jump by word |
+| **Ctrl+Shift+← / Ctrl+Shift+→** | Select word by word. The spaces after a word are a part of the selection |
 | **Home / End** | Line start/end |
 | **Ctrl+Home / Ctrl+End** | Document start/end |
 | **Page Up / Page Down** | Scroll by page |
@@ -644,6 +645,13 @@ The report has the facts of the screen and more: the state of the clock, the lar
 | **Ctrl+S** | “Save now” reassurance. The device saves at once. It makes a snapshot when the document changed since the last snapshot |
 | **Ctrl+M** | Toggle Draft / Revise |
 | **Cmd+P / Win+P** | AI prompt (only if AI is enabled; otherwise a toast tells how to turn AI on) |
+
+**The repeat of a held key.** A held key repeats 0.5 s after the press, then every 35 ms:
+characters, the arrow keys, Home, End, Page Up, Page Down, Backspace, and Delete. The repeat
+keeps Shift and Ctrl: a held Shift+Right extends the selection, a held Ctrl+Left jumps from
+word to word, and a held Ctrl+Shift+Right selects one word for each repeat. Enter, Tab, Space,
+and the function keys do not repeat. Each other key with Ctrl or Cmd runs one time for each
+press.
 
 ### 4.3 Editor — Revise Mode
 Everything in Draft Mode, plus:
@@ -1000,14 +1008,14 @@ ESP-IDF for Unity and cJSON, and no device.
 
 - `test_piece_table`: insert and delete, snapshots, compaction, a small piece list while typing
 - `test_undo_stack`: undo and redo, the limits of the stack
-- `test_editor_core`: edit operations, UTF-8 (Unicode Transformation Format, 8-bit) characters, selection, movement by screen row, the piece list after random edits
+- `test_editor_core`: edit operations, UTF-8 (Unicode Transformation Format, 8-bit) characters, selection (also word by word), movement by screen row, the piece list after random edits
 - `test_line_layout`: the rows of a wrapped line, and movement by row
 - `test_editor_agreement`: 80,000 random edits against a plain-string reference, and the text of snapshots made on a second thread
 - `test_keymap`: the characters of each keyboard layout (US, UK, German, French, Croatian), dead keys, AltGr (right Alt), Caps Lock. US is the default layout, and the settings file names the same five layouts.
 - `test_key_report_tracker`: the keys that a report of the keyboard pressed and released, and the repeat timing
 - `test_ble_hid`: the devices that the Bluetooth keyboard accepts
-- `test_key_pipeline`: reports of the keyboard to key events, the repeat of a held key, the reset
-- `test_keybinding`: the shortcuts of the keyboard, text input, and the clipboard
+- `test_key_pipeline`: reports of the keyboard to key events, the repeat of a held key (also with Shift and Ctrl), the reset
+- `test_keybinding`: the shortcuts of the keyboard, text input, the selection word by word, and the clipboard
 - `test_send_text`: the loop of "Send to Computer" on a fake of a computer, and what the Export screen shows after a send
 - `test_fonts`: the generated fonts have each character that the keyboard layouts type, and each font has a Latin font
 - `test_wifi_policy`: the two modes of the Wi-Fi, the on-demand holders, the backoff, the grace period

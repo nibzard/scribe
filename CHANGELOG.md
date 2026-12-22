@@ -539,6 +539,19 @@ Bluetooth keyboard needs a check on the device.
   again. A `.env` file that is missing gives `NotFound`, and the screen of Advanced comes back.
   The build for the simulator checks the value of `CONFIG_SCRIBE_WOKWI_SIM`.
 
+### Added: the selection word by word (issue #29)
+- Ctrl+Shift+Left and Ctrl+Shift+Right select the text word by word. The boundary is the
+  boundary of Ctrl+Left and Ctrl+Right: the spaces after a word are a part of the selection.
+  A held key repeats, and each repeat selects one more word.
+- The Help screen lists the two shortcuts: "Ctrl+Left/Right - By word" and
+  "Ctrl+Shift+Left/Right - Select words".
+- `SPECS.md` section 4.2 has a paragraph on the repeat of a held key: the keys that repeat,
+  the repeat with Shift and Ctrl, and the keys that do not repeat.
+- Five tests: three in `test_editor_core`, one in `test_keybinding`, and one in
+  `test_key_pipeline`. `make -C test run` has 22 test programs with 521 tests.
+- Check on the device: Ctrl+Shift+Left and Ctrl+Shift+Right, and a held key that selects one
+  word for each repeat.
+
 ## v0.2.0 - 2026-01-30
 ### Changed
 - Tightened the automation workflow to require PRs to link issues and close them after merge.

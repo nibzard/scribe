@@ -34,6 +34,9 @@ public:
     void setSelectDownCallback(MoveCallback cb) { select_down_cb_ = cb; }
     void setMoveWordLeftCallback(ActionCallback cb) { move_word_left_cb_ = cb; }
     void setMoveWordRightCallback(ActionCallback cb) { move_word_right_cb_ = cb; }
+    // Ctrl+Shift+Left and Ctrl+Shift+Right. Without a callback, the key selects one character.
+    void setSelectWordLeftCallback(ActionCallback cb) { select_word_left_cb_ = cb; }
+    void setSelectWordRightCallback(ActionCallback cb) { select_word_right_cb_ = cb; }
     void setMoveHomeCallback(ActionCallback cb) { move_home_cb_ = cb; }
     void setMoveEndCallback(ActionCallback cb) { move_end_cb_ = cb; }
     void setMovePageUpCallback(ActionCallback cb) { move_page_up_cb_ = cb; }
@@ -85,6 +88,8 @@ private:
     MoveCallback select_down_cb_;
     ActionCallback move_word_left_cb_;
     ActionCallback move_word_right_cb_;
+    ActionCallback select_word_left_cb_;
+    ActionCallback select_word_right_cb_;
     ActionCallback move_home_cb_;
     ActionCallback move_end_cb_;
     ActionCallback move_page_up_cb_;

@@ -73,6 +73,7 @@ Common shortcuts (see `components/scribe_input/keybinding.cpp`):
 - AI prompt: Meta/Cmd/Win+P
 - Brightness: Ctrl+Shift+Up/Down
 - Move by page: Page Up, Page Down. Select by page: Shift+Page Up, Shift+Page Down
+- Jump by word: Ctrl+Left, Ctrl+Right. Select word by word: Ctrl+Shift+Left, Ctrl+Shift+Right
 - Export: Ctrl+E
 - Switch project: Ctrl+O
 - New project: Ctrl+N
@@ -248,7 +249,7 @@ idf.py -B build-wokwi -D SDKCONFIG=build-wokwi/sdkconfig -D SDKCONFIG_DEFAULTS="
 
 ### 3.1.1 Host Tests and Host Benchmark
 
-Host tests need no device. Twenty-two test programs with 516 tests run in about one minute.
+Host tests need no device. Twenty-two test programs with 521 tests run in about one minute.
 
 ```bash
 make -C test run

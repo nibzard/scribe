@@ -44,6 +44,8 @@ public:
         dispatcher.setSelectDownCallback([this](int) { actions.push_back("select_down"); });
         dispatcher.setMoveWordLeftCallback(action("word_left"));
         dispatcher.setMoveWordRightCallback(action("word_right"));
+        dispatcher.setSelectWordLeftCallback(action("select_word_left"));
+        dispatcher.setSelectWordRightCallback(action("select_word_right"));
         dispatcher.setMoveHomeCallback(action("home"));
         dispatcher.setMoveEndCallback(action("end"));
         dispatcher.setMovePageUpCallback(action("page_up"));
@@ -232,6 +234,29 @@ void test_editor_shift_page_keys_extend_the_selection(void) {
     TEST_ASSERT_EQUAL_STRING("page_up page_down ", plain_actions.c_str());
 }
 
+// Ctrl+Shift+Left and Ctrl+Shift+Right select the text word by word (issue #29). A held key
+// repeats: each repeat selects one more word. Without a callback for the word, the key
+// selects one character: Ctrl has no meaning then.
+void test_ctrl_shift_arrows_select_word_by_word(void) {
+    Recorder r;
+    TEST_ASSERT_TRUE(r.dispatcher.processEvent(Recorder::press(K::LEFT, true, true)));
+    TEST_ASSERT_TRUE(r.dispatcher.processEvent(Recorder::press(K::RIGHT, true, true)));
+    KeyEvent held = Recorder::press(K::LEFT, true, true);
+    held.repeat = true;
+    TEST_ASSERT_TRUE(r.dispatcher.processEvent(held));
+    TEST_ASSERT_EQUAL_STRING("select_word_left select_word_right select_word_left",
+                             r.sequence().c_str());
+
+    KeybindingDispatcher plain;
+    std::string plain_actions;
+    plain.setSelectLeftCallback([&plain_actions](int) { plain_actions += "select_left "; });
+    plain.setSelectRightCallback([&plain_actions](int) { plain_actions += "select_right "; });
+    plain.setMoveWordLeftCallback([&plain_actions] { plain_actions += "word_left "; });
+    TEST_ASSERT_TRUE(plain.processEvent(Recorder::press(K::LEFT, true, true)));
+    TEST_ASSERT_TRUE(plain.processEvent(Recorder::press(K::RIGHT, true, true)));
+    TEST_ASSERT_EQUAL_STRING("select_left select_right ", plain_actions.c_str());
+}
+
 void test_editing_shortcuts(void) {
     Recorder r;
     TEST_ASSERT_TRUE(r.dispatcher.processEvent(Recorder::press(K::Z, true)));
@@ -356,6 +381,7 @@ int main(void) {
     RUN_TEST(test_editor_shortcuts);
     RUN_TEST(test_editor_shortcuts_two);
     RUN_TEST(test_editor_shift_page_keys_extend_the_selection);
+    RUN_TEST(test_ctrl_shift_arrows_select_word_by_word);
     RUN_TEST(test_editing_shortcuts);
     RUN_TEST(test_undo_redo_variants);
     RUN_TEST(test_clipboard_shortcuts);

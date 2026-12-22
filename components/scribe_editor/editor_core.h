@@ -61,6 +61,8 @@ public:
     void moveCursorLineSelect(int delta);
     void moveCursorPageSelect(int direction);
     void moveCursorWord(int direction);  // -1 left, 1 right
+    // Extends the selection by one word. The start of the selection stays. -1 left, 1 right
+    void moveCursorWordSelect(int direction);
     void moveCursorLineEnd();
     void moveCursorLineStart();
     void moveCursorDocumentStart();
