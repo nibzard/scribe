@@ -174,8 +174,9 @@ def resolve_repo(base_url):
     origin = origin_url()
     origin_host, repo = repo_from_origin(origin)
     if not repo:
+        # `origin` is empty or a path: a clone of a folder has no remote on a host.
         raise ConfigurationError(
-            "The repository has no remote `origin` on {host}.\n"
+            f"The repository has no remote `origin` on `{host}`.\n"
             "Set FORGEJO_REPO to `owner/name`, or run the command in the repository.")
     if origin_host != host:
         raise ConfigurationError(

@@ -266,7 +266,7 @@ The CI workflow builds the same tests with CMake. Set `IDF_PATH` to the director
 ESP-IDF, or pass the path of `unity.c` with `-D UNITY_SRC=<path>` and the path of `cJSON.c`
 with `-D CJSON_SRC=<path>`.
 
-The CI also runs the tests of the four tools in `tools/` (99 tests) and the check of the managed
+The CI also runs the tests of the four tools in `tools/` (102 tests) and the check of the managed
 components (section 3.14):
 
 ```bash
@@ -1033,8 +1033,10 @@ command, it prints the list of the commands.
 - The file of `--body-file` is text in UTF-8. `-` reads the standard input, thus no shell
   sees the text.
 - `FORGEJO_URL` names another host. `FORGEJO_REPO` names another repository as `owner/name`.
-- The tests are `python3 -m unittest tools/test_forgejo.py`. They use a small server on the
-  host and need no token. The CI runs them.
+- The tests are `python3 -m unittest tools/test_forgejo.py`. They use a small server on this
+  computer and need no token. The tests of the remote of a repository make an empty repository
+  with git in a temporary folder: the checkout of the test has any remote or none. The CI runs
+  the tests on the GitHub mirror, where the remote of the checkout is not on the host.
 
 **The CI.** Forgejo has no runner for Actions today. `.github/workflows/host-tests.yml` runs
 on the GitHub mirror after each push: it builds the host tests with CMake and runs them
@@ -1930,7 +1932,7 @@ stop of the configuration.
 | A tree without git | The command with `--include` puts the patch on each component, and the tool passes. |
 | The patch made again with the steps above | The result is the same file, byte for byte. |
 
-The host suites pass: 22 programs with 521 tests, the 50 tests of the screens, and the 99 tests of
+The host suites pass: 22 programs with 521 tests, the 50 tests of the screens, and the 102 tests of
 the tools. The checks do not run on Windows. A checkout with CRLF line ends has no test.
 
 The device has two checks. The fonts must show each letter of the five keyboard layouts on the

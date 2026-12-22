@@ -598,7 +598,10 @@ Bluetooth keyboard needs a check on the device.
   has the lines of the tool, the repair of each line, and the procedure after an update of a
   component.
 - The CI runs `tools/check_managed_components.py` and the tests of the four tools in
-  `tools/` (99 tests).
+  `tools/` (102 tests).
+- `tools/forgejo.py` names the host in its message when a repository has no remote on the
+  host. The message printed `{host}`. Its tests make an empty repository for the remote: the
+  checkout of the test can have any remote.
 
 ### Removed: the tracked logs (docs/plans/remediation.md, step 13)
 - The seven files `idf_*.log` at the root of the repository are not in the repository anymore.

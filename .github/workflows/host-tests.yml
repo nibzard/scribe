@@ -37,7 +37,9 @@ jobs:
         run: ctest --test-dir build-host-tests --output-on-failure
 
       # The Forgejo tool talks to the host of the repository. Its tests use a small
-      # server on the runner and need no token. The tests of the tool that lists
+      # server on the runner and need no token. Its tests of the remote of a
+      # repository make an empty repository with git in a temporary folder, because
+      # the remote of this checkout is on GitHub. The tests of the tool that lists
       # the unused code read a small map of the link. The tests of the two tools
       # of the configuration write small trees in a temporary folder.
       - name: Test the tools

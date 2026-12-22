@@ -31,6 +31,7 @@ import forgejo  # noqa: E402
 
 REPO = "nibzard/scribe"
 TOKEN = "token-for-the-tests"
+TOOL = pathlib.Path(__file__).resolve().with_name("forgejo.py")
 
 
 class Record:
@@ -343,10 +344,23 @@ class ErrorTests(ForgejoTestCase):
 
     def test_an_origin_on_another_host_stops_the_command(self):
         self.origin = "git@github.com:nibzard/scribe"
-        status, _, err, records = self.call("issue", "list", environment={
+        status, out, err, records = self.call("issue", "list", environment={
             "FORGEJO_TOKEN": TOKEN, "FORGEJO_URL": self.url})
-        self.assertEqual((status, records), (2, []))
-        self.assertIn("`github.com`", err)
+        self.assertEqual((status, records, out), (2, [], ""))
+        # The message names the host of the remote and the host of the command.
+        self.assertIn("The remote `origin` is on `github.com`, not on `127.0.0.1`.\n"
+                      "This machine is not configured for the host.", err)
+
+    def test_no_remote_on_the_host_stops_the_command_and_names_the_host(self):
+        # A repository without a remote, and a clone of a folder: its remote is a path.
+        for origin in ("", "/home/user/scribe"):
+            with self.subTest(origin=origin):
+                self.origin = origin
+                status, out, err, records = self.call("issue", "list", environment={
+                    "FORGEJO_TOKEN": TOKEN, "FORGEJO_URL": self.url})
+                self.assertEqual((status, records, out), (2, [], ""))
+                self.assertIn("The repository has no remote `origin` on `127.0.0.1`.\n"
+                              "Set FORGEJO_REPO to `owner/name`, or run the command in the repository.", err)
 
     def test_a_refused_request_prints_the_message_of_the_host(self):
         self.answer("POST", f"{ROOT}/issues", 422, {"message": "Title cannot be empty."})
@@ -418,21 +432,63 @@ class AddressTests(unittest.TestCase):
                 self.assertEqual(forgejo.repo_from_origin(url), (None, None))
 
 
-class RepositoryTests(unittest.TestCase):
-    """The command in a real repository with no token: nothing goes out."""
+@contextlib.contextmanager
+def temporary_repository(origin=None):
+    """An empty repository on the disk, with `origin` at `origin` when `origin` is given.
 
-    def test_the_command_in_this_repository_names_the_pages_of_the_tracker(self):
-        root = pathlib.Path(__file__).resolve().parent.parent
-        environment = {name: value for name, value in os.environ.items()
-                       if name not in ("FORGEJO_TOKEN", "FORGEJO_REPO", "FORGEJO_URL")}
-        result = subprocess.run([sys.executable, str(root / "tools" / "forgejo.py"), "issue", "list"],
-                                cwd=root, env=environment, capture_output=True, text=True, check=False)
+    The rules of git of the user and of the system have no effect in the repository and in the
+    command of the test: a rule can change the address of a remote to the address of the host.
+    """
+    folder = tempfile.mkdtemp()
+    environment = dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
+    try:
+        subprocess.run(["git", "init", "--quiet"], cwd=folder, env=environment,
+                       capture_output=True, check=True)
+        if origin is not None:
+            subprocess.run(["git", "remote", "add", "origin", origin], cwd=folder, env=environment,
+                           capture_output=True, check=True)
+        yield folder, environment
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+
+
+@unittest.skipUnless(shutil.which("git"), "the tool reads the remote of a repository with git")
+class RepositoryTests(unittest.TestCase):
+    """The command in a repository on the disk, with the git of the machine. There is no token:
+    nothing goes out. The tests read the remote through git, where the other tests give it."""
+
+    @staticmethod
+    def command_in(folder, environment, *arguments):
+        """Run the tool in `folder`. The three variables of the configuration have no value."""
+        environment = {name: value for name, value in environment.items()
+                       if not name.startswith("FORGEJO_")}
+        return subprocess.run([sys.executable, TOOL, *arguments], cwd=folder, env=environment,
+                              capture_output=True, text=True, check=False)
+
+    def test_the_remote_of_the_repository_names_the_pages_of_the_repository(self):
+        with temporary_repository("git@git.aor.fyi:nibzard/scribe") as (folder, environment):
+            result = self.command_in(folder, environment, "issue", "list")
         self.assertEqual(result.returncode, 2, result.stderr)
         self.assertEqual(result.stdout, "")
         self.assertIn("FORGEJO_TOKEN is empty", result.stderr)
-        # The remote is on the host, thus the message has the pages of the repository.
-        self.assertIn("issues", result.stderr)
-        self.assertNotIn("is on `github.com`", result.stderr)
+        self.assertIn(f"https://git.aor.fyi/{REPO}/issues", result.stderr)
+
+    def test_a_remote_on_another_host_stops_the_command(self):
+        # A checkout that a service of a different host made: its remote is not on the host.
+        with temporary_repository("https://github.com/nibzard/scribe") as (folder, environment):
+            result = self.command_in(folder, environment, "issue", "list")
+        self.assertEqual((result.returncode, result.stdout), (2, ""), result.stderr)
+        self.assertIn("The remote `origin` is on `github.com`, not on `git.aor.fyi`.", result.stderr)
+        self.assertNotIn("FORGEJO_TOKEN is empty", result.stderr)
+
+    def test_no_remote_on_the_host_stops_the_command(self):
+        # A clone of a folder on this computer, and a repository without a remote.
+        for origin in (None, "/home/user/scribe"):
+            with self.subTest(origin=origin), temporary_repository(origin) as (folder, environment):
+                result = self.command_in(folder, environment, "issue", "list")
+            self.assertEqual((result.returncode, result.stdout), (2, ""), result.stderr)
+            self.assertIn("The repository has no remote `origin` on `git.aor.fyi`.", result.stderr)
+            self.assertNotIn("FORGEJO_TOKEN is empty", result.stderr)
 
     def test_the_usage_names_each_command(self):
         root = pathlib.Path(__file__).resolve().parent.parent
