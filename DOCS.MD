@@ -177,7 +177,14 @@ Key files:
 
 ### 2.8 Help + Diagnostics
 - Help screen surfaces usage tips and shortcuts.
-- Diagnostics screen shows system status and device information.
+- Diagnostics screen shows the facts of the device in a list: one row for each fact, then the
+  row “Back”. The list is 560 px wide and 600 px tall at the default scale of the interface,
+  and it takes the height down to the line with the keys at the other scales.
+- The Up and Down keys (and Tab and Shift+Tab) move the selection through the rows. Enter
+  selects the row: a row with a fact exports the diagnostics report, and “Back” closes the
+  screen. Esc closes the screen.
+- A touch on “Back” closes the screen. A touch on a row with a fact moves the selection there.
+  A drag scrolls the list.
 
 Key files:
 - Help screen: `components/scribe_ui/ui_screens/screen_help.cpp`
@@ -1056,6 +1063,16 @@ binary: the TrueType files, with their alignment.
 The tests of the screens cover the Back item of the Advanced settings: with the keys (Down
 around the list to Back, Up from the first item, then Enter) and with the touch screen, at each
 scale of the interface.
+
+**The Diagnostics screen.** The screen had an incomplete path too. Its row “Back” was the last
+row of a list that only a touch could scroll, and no key moved the selection. Step 10 gives the
+screen the keys of the Advanced settings: Up and Down move the selection, and Enter selects the
+row (a fact exports the report, and “Back” closes the screen). The list is also wider. At the
+default scale of the interface it was 380 px, and the rows “Internal RAM” and “PSRAM” did not
+fit. The tests of the screens move the selection through the rows, select a fact row and the row
+“Back”, and compare the text of each row with the place of the row at the scales 50, 75, 100,
+125, and 150. The change adds 592 bytes to the binary of the device and 608 bytes to the
+simulator.
 
 ## 4. Chapter 1: USB Storage + .env Import
 

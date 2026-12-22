@@ -150,6 +150,9 @@ public:
     // Show diagnostics
     void showDiagnostics();
 
+    // Exports the diagnostics report. The storage task writes the report.
+    void exportDiagnostics();
+
     // Show advanced settings
     void showAdvanced();
 

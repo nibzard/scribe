@@ -485,3 +485,15 @@ need the device are in `docs/plans/remediation.md` and in `/notes/`.
   code read. When you turn a path off, also stop the build of what only that path reads. The
   size of the binary did not change with the functions that part 1 removed. It changed by
   1.28 MB here.
+- **The default scale of the interface is 50, not 100.** `Theme::UI_SCALE_DEFAULT` is 50, and
+  `scalePx(base)` gives `base` at that scale. `ui_test::begin()` sets it for each test. A
+  screenshot at the start of a test shows the device as the user sees it after a reset: check
+  the scale before you change a layout that "looks small".
+- **LVGL 9.4 has no public function for the width of a text.** `lv_text_get_width` is private,
+  and `lv_txt_get_width` is a compatibility macro of version 8. To know whether a row fits, make
+  a label for a moment with the font and the letter space of the row, read its width, and
+  delete it.
+- **A list can show a text that does not fit.** The label of a row of a list scrolls in a circle
+  (`LV_LABEL_LONG_MODE_SCROLL_CIRCULAR`), and the host tests write no pixel. Compare the width
+  of the text with the place of the row at each scale, as `test_ui_screens` does for the
+  Diagnostics screen.

@@ -29,6 +29,7 @@
 #include <cstdio>
 #include <fstream>
 #include <functional>
+#include <algorithm>
 #include <string>
 #include <vector>
 
@@ -1221,15 +1222,58 @@ std::vector<std::string> listTexts(lv_obj_t* list) {
     return texts;
 }
 
-// The Diagnostics screen with a record of each close. The tests give the facts of the device.
+// The width of the text of a row of a list, and the width that the row gives to the text. The
+// text scrolls when it is wider than its place, thus a reader does not see all of it at once.
+struct RowTextWidth {
+    int32_t text = 0;
+    int32_t place = 0;
+};
+
+RowTextWidth rowTextWidth(lv_obj_t* row) {
+    lv_obj_update_layout(row);
+    for (uint32_t i = 0; i < lv_obj_get_child_count(row); ++i) {
+        lv_obj_t* child = lv_obj_get_child(row, i);
+        if (!lv_obj_check_type(child, &lv_label_class)) {
+            continue;
+        }
+        // A label of one line, with the text and the font of the row, has the width of the text.
+        lv_obj_t* measure = lv_label_create(row);
+        lv_label_set_text(measure, lv_label_get_text(child));
+        lv_label_set_long_mode(measure, LV_LABEL_LONG_MODE_CLIP);
+        lv_obj_set_style_text_font(measure, lv_obj_get_style_text_font(child, LV_PART_MAIN), 0);
+        lv_obj_set_style_text_letter_space(measure, lv_obj_get_style_text_letter_space(child, LV_PART_MAIN), 0);
+        lv_obj_update_layout(measure);
+        const int32_t text = lv_obj_get_width(measure);
+        lv_obj_delete(measure);
+        lv_obj_update_layout(row);
+        // The row clips its children. The text is visible up to the end of the content of the row.
+        lv_area_t label_area;
+        lv_area_t content;
+        lv_obj_get_coords(child, &label_area);
+        lv_obj_get_content_coords(row, &content);
+        const int32_t place = std::min(lv_obj_get_width(child), content.x2 - label_area.x1 + 1);
+        return {text, place};
+    }
+    return {0, 0};
+}
+
+// True when the row of a list has the selection.
+bool isSelected(lv_obj_t* row) {
+    return lv_obj_has_state(row, LV_STATE_CHECKED);
+}
+
+// The Diagnostics screen with a record of each close and of each export. The tests give the facts
+// of the device.
 class DiagnosticsProbe {
 public:
     ScreenDiagnostics screen;
     int closed = 0;
+    int exported = 0;
 
     DiagnosticsProbe() {
         screen.init();
         screen.setCloseCallback([this]() { ++closed; });
+        screen.setExportCallback([this]() { ++exported; });
         screen.show();
         ui_test::runFor(50);
     }
@@ -1238,6 +1282,10 @@ public:
     lv_obj_t* list() const { return lv_obj_get_child(lv_screen_active(), 1); }
 
     std::vector<std::string> rows() const { return listTexts(list()); }
+
+    lv_obj_t* row(uint32_t index) const { return lv_obj_get_child(list(), index); }
+
+    uint32_t count() const { return lv_obj_get_child_count(list()); }
 };
 
 // The screen shows the facts that the reader gives: one row for each fact, then the row to go
@@ -1298,6 +1346,101 @@ void test_diagnostics_shows_the_facts_that_the_reader_gives(void) {
     rows = probe.rows();
     TEST_ASSERT_EQUAL_STRING("CPU: 240 MHz", rows[1].c_str());
     TEST_ASSERT_EQUAL_INT(0, probe.closed);
+    TEST_ASSERT_EQUAL_INT(0, probe.exported);
+}
+
+// The keys move the selection through the rows. Enter on a row with a fact exports the report;
+// Enter on the row to go back closes the screen. A touch on a row with a fact only moves the
+// selection, and the list follows the selection at each scale of the interface.
+void test_diagnostics_moves_the_selection_with_the_keys(void) {
+    // The selection is on the first row when the screen opens. Enter exports the report.
+    DiagnosticsProbe probe;
+    const uint32_t count = probe.count();
+    ui_test::shot("diagnostics-open");
+    TEST_ASSERT_EQUAL_INT32(0, probe.screen.selectedIndex());
+    TEST_ASSERT_TRUE(isSelected(probe.row(0)));
+    probe.screen.selectCurrent();
+    TEST_ASSERT_EQUAL_INT(1, probe.exported);
+    TEST_ASSERT_EQUAL_INT(0, probe.closed);
+
+    // Down moves to the next row. The row to go back is the last row.
+    for (uint32_t i = 1; i < count; ++i) {
+        probe.screen.moveSelection(1);
+        TEST_ASSERT_EQUAL_INT32(static_cast<int32_t>(i), probe.screen.selectedIndex());
+    }
+    TEST_ASSERT_TRUE(isSelected(probe.row(count - 1)));
+    TEST_ASSERT_FALSE(isSelected(probe.row(0)));
+    probe.screen.selectCurrent();
+    TEST_ASSERT_EQUAL_INT(1, probe.closed);
+    TEST_ASSERT_EQUAL_INT(1, probe.exported);
+
+    // The selection goes from the last row to the first row, and from the first row to the last.
+    probe.screen.moveSelection(1);
+    TEST_ASSERT_EQUAL_INT32(0, probe.screen.selectedIndex());
+    probe.screen.moveSelection(-1);
+    TEST_ASSERT_EQUAL_INT32(static_cast<int32_t>(count - 1), probe.screen.selectedIndex());
+
+    // A touch on a row with a fact moves the selection there. It does not export a report.
+    lv_obj_t* fact = probe.row(2);
+    showRow(fact);
+    int x = 0;
+    int y = 0;
+    ui_test::center(fact, x, y);
+    ui_test::tap(x, y);
+    TEST_ASSERT_EQUAL_INT32(2, probe.screen.selectedIndex());
+    TEST_ASSERT_EQUAL_INT(1, probe.exported);
+
+    // The facts change: the rows are new, and the selection stays on the same row.
+    probe.screen.refreshData();
+    ui_test::runFor(50);
+    TEST_ASSERT_EQUAL_INT32(2, probe.screen.selectedIndex());
+    TEST_ASSERT_TRUE(isSelected(probe.row(2)));
+
+    // At each scale of the interface, the list follows the selection to the last row.
+    static const int scales[] = {50, 75, 100, 125, 150};
+    for (int scale : scales) {
+        ui_test::begin();
+        Theme::setUiScalePercent(scale);
+        DiagnosticsProbe scaled;
+        TEST_ASSERT_EQUAL_INT32(0, scaled.screen.selectedIndex());
+        char open_name[48];
+        std::snprintf(open_name, sizeof(open_name), "diagnostics-open-%d", scale);
+        ui_test::shot(open_name);
+        for (uint32_t i = 1; i < scaled.count(); ++i) {
+            scaled.screen.moveSelection(1);
+            ui_test::runFor(20);
+            char message[96];
+            std::snprintf(message, sizeof(message), "scale %d: the selected row %u is in view", scale, i);
+            TEST_ASSERT_TRUE_MESSAGE(isVisibleInList(scaled.list(), scaled.row(i)), message);
+        }
+        char name[48];
+        std::snprintf(name, sizeof(name), "diagnostics-last-%d", scale);
+        ui_test::shot(name);
+    }
+}
+
+// Each fact is on one line of its row. The text of a row fits at each scale of the interface:
+// nothing scrolls, and nothing is cut.
+void test_diagnostics_rows_fit_at_each_scale(void) {
+    static const int scales[] = {50, 75, 100, 125, 150};
+    for (int scale : scales) {
+        ui_test::begin();
+        Theme::setUiScalePercent(scale);
+        DiagnosticsProbe probe;
+        std::string report;
+        for (uint32_t i = 0; i < probe.count(); ++i) {
+            lv_obj_t* row = probe.row(i);
+            const RowTextWidth width = rowTextWidth(row);
+            if (width.text > width.place) {
+                char message[160];
+                std::snprintf(message, sizeof(message), "scale %d: the row \"%s\" has %ld px of %ld px\n", scale,
+                              lv_list_get_button_text(probe.list(), row), static_cast<long>(width.text),
+                              static_cast<long>(width.place));
+                report += message;
+            }
+        }
+        TEST_ASSERT_EMPTY_MESSAGE(report.c_str(), report.c_str());
+    }
 }
 
 // "Back" is the last row of the list. A touch on it closes the screen, at each scale of the
@@ -1487,6 +1630,8 @@ int main(void) {
     RUN_TEST(test_advanced_back_goes_back_with_the_keys_and_with_a_touch);
     RUN_TEST(test_advanced_back_is_reachable_at_each_ui_scale);
     RUN_TEST(test_diagnostics_shows_the_facts_that_the_reader_gives);
+    RUN_TEST(test_diagnostics_moves_the_selection_with_the_keys);
+    RUN_TEST(test_diagnostics_rows_fit_at_each_scale);
     RUN_TEST(test_diagnostics_back_closes_the_screen_with_a_touch);
     RUN_TEST(test_first_run_fits_at_each_ui_scale);
     RUN_TEST(test_the_list_and_the_menu_fit_at_each_ui_scale);

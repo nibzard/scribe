@@ -359,6 +359,18 @@ Lower priority:
 - The Diagnostics screen is in the tests of the screens: it shows the facts that the reader
   gives, and its row "Back" closes the screen with a touch, at each scale of the interface.
 
+### Changed: the Diagnostics screen (docs/plans/remediation.md, step 10)
+- The Diagnostics screen works with the keys. Up and Down (and Tab and Shift+Tab) move the
+  selection through the rows. Enter selects the row: a row with a fact exports the diagnostics
+  report, and "Back" closes the screen. Before, only a touch could reach the row "Back".
+- The list is wider and taller. At the default scale of the interface it is now 560 by 600 px,
+  before 380 by 350 px. The rows "Internal RAM" and "PSRAM" did not fit before.
+- A touch on a row with a fact moves the selection there. A touch on "Back" closes the screen.
+- The string `diagnostics.instruction` is now "Up/Down: Move  |  Enter: Select  |  Esc: Close".
+  `SPECS.md` section 3.15 has the keys of the screen.
+- The tests of the screens cover the selection with the keys, the touch, and the width of the
+  text of each row at the scales 50 to 150 of the interface.
+
 ## v0.2.0 - 2026-01-30
 ### Changed
 - Tightened the automation workflow to require PRs to link issues and close them after merge.

@@ -573,7 +573,12 @@ USB drive mode shares the SD (Secure Digital) card with a computer. The device r
 ### 3.15 Diagnostics
 The Diagnostics screen writes a text report to `/sdcard/Scribe/Logs/`. The report has no token and no key.
 - `diagnostics.title` → **Diagnostics**
-- `diagnostics.instruction` → **Press Enter to export logs | Esc to close**
+- `diagnostics.instruction` → **Up/Down: Move  |  Enter: Select  |  Esc: Close**
+
+The screen has one row for each fact, then the row **Back**. The Up and Down keys (and Tab and
+Shift+Tab) move the selection through the rows. Enter selects the row: a row with a fact exports
+the report, and **Back** closes the screen. A touch on **Back** closes the screen. A touch on a
+row with a fact moves the selection there.
 - `diagnostics.export` → **Export logs**
 - `diagnostics.export_done` → **Logs exported ✓**
 - `diagnostics.export_failed` → **Export failed. Try again.**

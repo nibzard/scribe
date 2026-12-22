@@ -686,6 +686,7 @@ esp_err_t UIApp::init() {
 
     // AI screen callback is set on first show (lazy init).
     diagnostics_screen_->setCloseCallback([this]() { showAdvanced(); });
+    diagnostics_screen_->setExportCallback([this]() { exportDiagnostics(); });
 
     power_off_dialog_->setConfirmCallback([this]() {
         handlePowerOffConfirm();
@@ -911,6 +912,13 @@ void UIApp::showDiagnostics() {
         diagnostics_screen_->show();
     }
     current_screen_ = ScreenType::Diagnostics;
+}
+
+void UIApp::exportDiagnostics() {
+    // The storage task writes the report. The result comes with LOGS_EXPORT_DONE.
+    if (!logs_export_request_cb_ || !logs_export_request_cb_()) {
+        showToast(Strings::getInstance().get("diagnostics.export_failed"));
+    }
 }
 
 void UIApp::showBluetooth() {
@@ -2903,11 +2911,17 @@ bool UIApp::handleKeyEvent(const KeyEvent& event) {
                 showAdvanced();
                 return true;
             }
+            if (event.key == KeyEvent::Key::UP || (event.key == KeyEvent::Key::TAB && event.shift)) {
+                diagnostics_screen_->moveSelection(-1);
+                return true;
+            }
+            if (event.key == KeyEvent::Key::DOWN || (event.key == KeyEvent::Key::TAB && !event.shift)) {
+                diagnostics_screen_->moveSelection(1);
+                return true;
+            }
             if (event.key == KeyEvent::Key::ENTER) {
-                // The storage task writes the report. The result comes with LOGS_EXPORT_DONE.
-                if (!logs_export_request_cb_ || !logs_export_request_cb_()) {
-                    showToast(Strings::getInstance().get("diagnostics.export_failed"));
-                }
+                // A row with a fact exports the report. The row to go back closes the screen.
+                diagnostics_screen_->selectCurrent();
             }
             return true;
         case ScreenType::AI:
