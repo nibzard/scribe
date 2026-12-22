@@ -429,3 +429,10 @@ it on the same branch. The numbers are in `DOCS.MD` section 3.1.1 and in
   well, and the loss was visible only in the lines that the diff against `HEAD` removes. Run
   `git diff -U0 HEAD -- <file> | grep '^-'` before the end of a session, and add blocks to a
   changelog without a removal.
+
+## 2026-12-22 — Deep review of Dec 20–21 remediation work (steps 1–9, UX1, BLE, Wi-Fi)
+
+- **`mbedtls_base64_encode` always needs `+ 1` byte for its NUL terminator.** `writeBase64()` in `github_backup.cpp` sized `out` to `768 / 3 * 4 = 1024`, causing every repository backup ≥ 766 bytes to fail with `MBEDTLS_ERR_BASE64_BUFFER_TOO_SMALL`. Always allocate `4/3 * chunk + 1`.
+- **Check rename success before calling `recoverAtomicWrite` on damaged metadata.** If moving a corrupted `settings.json` or `library.json` to `.bak` fails, `recoverAtomicWrite` sees the original path still present and unlinks `.tmp` and `.old` — destroying the only valid recovery copies.
+- **Keep `target_is_current` and clear-generation checks symmetric across success and failure in `BackupQueue`.** Ignoring `target_is_current` on failure let an old target's 401/409 poison a newly configured target with backoff and conflict state; tracking `clear_generation_` preserves `syncing() == true` while preventing an orphaned upload from recording after off/on.
+- **USB drive mode exit must restore sleep blocking and validate `.env` outcomes accurately.** `USB_STORAGE_EXITED` never cleared `setSleepBlocked(true)`, and `envImportOutcome()` mapped missing `.env` (`!found && error.empty()`) to `Error` and oversized `.env` to `Empty`.
