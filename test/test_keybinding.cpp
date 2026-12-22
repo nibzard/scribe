@@ -48,6 +48,8 @@ public:
         dispatcher.setMoveEndCallback(action("end"));
         dispatcher.setMovePageUpCallback(action("page_up"));
         dispatcher.setMovePageDownCallback(action("page_down"));
+        dispatcher.setSelectPageUpCallback(action("select_page_up"));
+        dispatcher.setSelectPageDownCallback(action("select_page_down"));
         dispatcher.setMoveDocStartCallback(action("doc_start"));
         dispatcher.setMoveDocEndCallback(action("doc_end"));
         dispatcher.setDeleteCharCallback([this](int) { actions.push_back("delete_char"); });
@@ -211,6 +213,25 @@ void test_editor_shortcuts_two(void) {
                              r.sequence().c_str());
 }
 
+// Shift+Page Up and Shift+Page Down extend the selection by a page. Ctrl+Shift+Page Up does the
+// same: Ctrl has no meaning for the page keys. Without a callback for the selection, the key
+// moves the cursor by a page.
+void test_editor_shift_page_keys_extend_the_selection(void) {
+    Recorder r;
+    TEST_ASSERT_TRUE(r.dispatcher.processEvent(Recorder::press(K::PAGE_UP, false, true)));
+    TEST_ASSERT_TRUE(r.dispatcher.processEvent(Recorder::press(K::PAGE_DOWN, false, true)));
+    TEST_ASSERT_TRUE(r.dispatcher.processEvent(Recorder::press(K::PAGE_UP, true, true)));
+    TEST_ASSERT_EQUAL_STRING("select_page_up select_page_down select_page_up", r.sequence().c_str());
+
+    KeybindingDispatcher plain;
+    std::string plain_actions;
+    plain.setMovePageUpCallback([&plain_actions] { plain_actions += "page_up "; });
+    plain.setMovePageDownCallback([&plain_actions] { plain_actions += "page_down "; });
+    TEST_ASSERT_TRUE(plain.processEvent(Recorder::press(K::PAGE_UP, false, true)));
+    TEST_ASSERT_TRUE(plain.processEvent(Recorder::press(K::PAGE_DOWN, false, true)));
+    TEST_ASSERT_EQUAL_STRING("page_up page_down ", plain_actions.c_str());
+}
+
 void test_editing_shortcuts(void) {
     Recorder r;
     TEST_ASSERT_TRUE(r.dispatcher.processEvent(Recorder::press(K::Z, true)));
@@ -334,6 +355,7 @@ int main(void) {
     RUN_TEST(test_global_shortcuts_need_ctrl_only);
     RUN_TEST(test_editor_shortcuts);
     RUN_TEST(test_editor_shortcuts_two);
+    RUN_TEST(test_editor_shift_page_keys_extend_the_selection);
     RUN_TEST(test_editing_shortcuts);
     RUN_TEST(test_undo_redo_variants);
     RUN_TEST(test_clipboard_shortcuts);

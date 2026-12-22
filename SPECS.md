@@ -633,6 +633,7 @@ The report has the facts of the screen and more: the state of the clock, the lar
 | **Home / End** | Line start/end |
 | **Ctrl+Home / Ctrl+End** | Document start/end |
 | **Page Up / Page Down** | Scroll by page |
+| **Shift + Page Up / Page Down** | Select by page |
 | **Backspace / Delete** | Delete char |
 | **Ctrl+Backspace / Ctrl+Delete** | Delete word |
 | **Ctrl+Z / Ctrl+Shift+Z** | Undo / redo |

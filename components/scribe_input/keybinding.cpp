@@ -147,12 +147,20 @@ bool KeybindingDispatcher::handleEditorShortcut(const KeyEvent& event) {
 
     // Page Up/Down
     if (event.key == KeyEvent::Key::PAGE_UP) {
-        if (move_page_up_cb_) move_page_up_cb_();
+        if (event.shift && select_page_up_cb_) {
+            select_page_up_cb_();
+        } else if (move_page_up_cb_) {
+            move_page_up_cb_();
+        }
         return true;
     }
 
     if (event.key == KeyEvent::Key::PAGE_DOWN) {
-        if (move_page_down_cb_) move_page_down_cb_();
+        if (event.shift && select_page_down_cb_) {
+            select_page_down_cb_();
+        } else if (move_page_down_cb_) {
+            move_page_down_cb_();
+        }
         return true;
     }
 

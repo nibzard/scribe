@@ -1647,6 +1647,12 @@ extern "C" void app_main(void)
     g_keybindings.setMovePageDownCallback([]() {
         if (g_editor) g_editor->moveCursorPage(1);
     });
+    g_keybindings.setSelectPageUpCallback([]() {
+        if (g_editor) g_editor->moveCursorPageSelect(-1);
+    });
+    g_keybindings.setSelectPageDownCallback([]() {
+        if (g_editor) g_editor->moveCursorPageSelect(1);
+    });
     g_keybindings.setUndoCallback([]() {
         if (g_editor) g_editor->undo();
     });

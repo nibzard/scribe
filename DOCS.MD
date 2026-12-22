@@ -71,6 +71,7 @@ Common shortcuts (see `components/scribe_input/keybinding.cpp`):
 - Copy, cut, paste: Ctrl+C, Ctrl+X, Ctrl+V
 - AI prompt: Meta/Cmd/Win+P
 - Brightness: Ctrl+Shift+Up/Down
+- Move by page: Page Up, Page Down. Select by page: Shift+Page Up, Shift+Page Down
 - Export: Ctrl+E
 - Switch project: Ctrl+O
 - New project: Ctrl+N
@@ -969,7 +970,7 @@ section of its own, and the linker drops the sections that no code needs.
 ```bash
 python3 tools/unused_code.py build/scribe.map                         # one line per component
 python3 tools/unused_code.py build/scribe.map --component scribe_ui    # the functions of a component
-python3 tools/unused_code.py build/scribe.map --name moveCursorPageSelect
+python3 tools/unused_code.py build/scribe.map --name selectWord
 python3 tools/unused_code.py build-wokwi/scribe.map --output /tmp/unused
 ```
 
@@ -987,14 +988,14 @@ list:
   is not a reason to keep it.
 
 After part 1, 69 functions of the components of the repository were in no ELF. Each one has one
-of four decisions. Part 3 gives four of them a use and removes one: 64 are in no ELF today.
+of four decisions. Part 3 gives four of them a use and removes one, and part 5 gives one a use: 63 are in no ELF
+today.
 
 **A planned step uses the function.**
 
 | Candidate | Step | Use |
 |-----------|------|-----|
 | `EditorCore::selectWord()` | UX3 | A double tap selects a word. `test_editor_agreement` compares it with the reference. |
-| `EditorCore::moveCursorPageSelect(int)` | UX3 | Shift+Page Up and Shift+Page Down extend the selection. |
 | `ProjectLibrary::updateProject(const ProjectInfo&)` | UX6 | Rename keeps the ID of the project. Two tests of `library.json` use it. |
 | `Theme::isDark()`, `getCurrentThemeId()`, `getDefaultThemeId()`, `getThemeIdByIndex()` | UX2 | The list of the four themes, and Paper for a new installation. |
 | `WiFiManager::deinitWiFiStack()`, `powerOffModule()` | Step 12, #34 | The Wi-Fi chip gets power only when necessary. |
@@ -1075,10 +1076,10 @@ its code is in the history of git.
 
 **The result.** The two builds have no warning.
 
-| Binary | Before step 10 | After part 1 | After part 2 | After part 3 | After part 4 | Difference |
-|--------|----------------|--------------|--------------|--------------|--------------|------------|
-| Device | 6,943,632 bytes | 6,942,688 bytes | 5,658,208 bytes | 5,661,408 bytes | 5,661,968 bytes | −1,281,664 bytes |
-| Simulator | 6,828,640 bytes | 6,827,392 bytes | 5,542,912 bytes | 5,546,128 bytes | 5,546,176 bytes | −1,282,464 bytes |
+| Binary | Before step 10 | After part 1 | After part 2 | After part 3 | After part 4 | After part 5 | Difference |
+|--------|----------------|--------------|--------------|--------------|--------------|--------------|------------|
+| Device | 6,943,632 bytes | 6,942,688 bytes | 5,658,208 bytes | 5,661,408 bytes | 5,661,968 bytes | 5,662,912 bytes | −1,280,720 bytes |
+| Simulator | 6,828,640 bytes | 6,827,392 bytes | 5,542,912 bytes | 5,546,128 bytes | 5,546,176 bytes | 5,546,752 bytes | −1,281,888 bytes |
 
 Part 1 changes the binaries little: the linker dropped most of the removed functions before.
 The gain is in the source: about 700 lines less, and each function that stays has a caller, a
@@ -1220,6 +1221,16 @@ need the device:
 2. Open a screen with a list after a session that visited many screens, and at scale 150. The
    screen must draw.
 3. Read the row “LVGL” after step 2. The number must be near the number after the boot.
+
+**Part 5: Shift+Page Up and Shift+Page Down.** The two keys extend the selection by a page. The
+page is the page of Page Up and Page Down: one screen of rows less one. `EditorCore::
+moveCursorPageSelect()` had no caller before; `KeybindingDispatcher` has the two callbacks
+`setSelectPageUpCallback` and `setSelectPageDownCallback`, and `app_main.cpp` connects them.
+`test_editor_core` and `test_editor_agreement` cover the function of the editor; a test of the
+dispatcher covers the two keys. Part 5 adds 944 bytes to the binary of the device and 576 bytes
+to the simulator. The keys need a check on the device: hold Shift and press
+Page Up and Page Down in a document of three pages or more. The selection must start at the
+cursor and end one screen of rows less one from it, and the text must stay as it was.
 
 ## 4. Chapter 1: USB Storage + .env Import
 

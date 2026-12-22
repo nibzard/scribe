@@ -418,6 +418,11 @@ Lower priority:
   fails when a screen passes its limit. On the host the pointers have 64 bits: the screens
   together use 103,768 bytes there. `test/test_ui_screens.cpp` has 45 tests.
 
+### Added: Shift+Page Up and Shift+Page Down
+- The two keys extend the selection by a page in the editor. The page is the page of Page Up
+  and Page Down: one screen of rows less one. `EditorCore::moveCursorPageSelect()` had no
+  caller before. `SPECS.md` section 4.2 has the keys.
+
 ## v0.2.0 - 2026-01-30
 ### Changed
 - Tightened the automation workflow to require PRs to link issues and close them after merge.

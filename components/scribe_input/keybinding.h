@@ -38,6 +38,8 @@ public:
     void setMoveEndCallback(ActionCallback cb) { move_end_cb_ = cb; }
     void setMovePageUpCallback(ActionCallback cb) { move_page_up_cb_ = cb; }
     void setMovePageDownCallback(ActionCallback cb) { move_page_down_cb_ = cb; }
+    void setSelectPageUpCallback(ActionCallback cb) { select_page_up_cb_ = cb; }
+    void setSelectPageDownCallback(ActionCallback cb) { select_page_down_cb_ = cb; }
     void setMoveDocStartCallback(ActionCallback cb) { move_doc_start_cb_ = cb; }
     void setMoveDocEndCallback(ActionCallback cb) { move_doc_end_cb_ = cb; }
 
@@ -87,6 +89,8 @@ private:
     ActionCallback move_end_cb_;
     ActionCallback move_page_up_cb_;
     ActionCallback move_page_down_cb_;
+    ActionCallback select_page_up_cb_;
+    ActionCallback select_page_down_cb_;
     ActionCallback move_doc_start_cb_;
     ActionCallback move_doc_end_cb_;
 
