@@ -96,7 +96,8 @@ test_keybinding: test_keybinding.cpp $(INPUT_DIR)/keybinding.cpp $(INPUT_DIR)/ke
 
 # test_send_text runs the loop of "Send to Computer" on a fake of the device that types. The
 # loop has no I/O: `SendToComputer` gives it the keys through USB.
-test_send_text: test_send_text.cpp $(EXPORT_DIR)/send_text.cpp
+test_send_text: test_send_text.cpp $(EXPORT_DIR)/send_text.cpp $(INPUT_DIR)/keymap.cpp \
+                $(INPUT_DIR)/key_event.cpp
 	$(CXX) $(CXXFLAGS) -I$(EXPORT_DIR) -o $@ $^ $(UNITY_OBJ)
 
 # test_fonts reads files of the repository when it runs: the sources of the keyboard layouts and

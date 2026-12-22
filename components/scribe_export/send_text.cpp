@@ -119,11 +119,26 @@ size_t asciiForCodePoint(uint32_t cp, char out[4]) {
     return 0;
 }
 
+HidKey codePointToHid(uint32_t cp, KeyboardLayout layout) {
+    if (layout == KeyboardLayout::US && cp < 0x80) {
+        return asciiToHid(static_cast<unsigned char>(cp));
+    }
+    std::string encoded;
+    utf8::append(encoded, cp);
+    HidKey key;
+    if (!findHidKeyForText(layout, encoded.c_str(), key.keycode, key.modifiers)) {
+        key.keycode = 0;
+        key.modifiers = 0;
+    }
+    return key;
+}
+
 size_t countSendCharacters(const std::string& text) {
     return utf8::countChars(text, 0, text.size());
 }
 
-SendError sendText(const std::string& text, SendResult& result, SendSink& sink) {
+SendError sendText(const std::string& text, SendResult& result, SendSink& sink,
+                   KeyboardLayout layout) {
     result = SendResult{};
     result.total = countSendCharacters(text);
 
@@ -148,29 +163,32 @@ SendError sendText(const std::string& text, SendResult& result, SendSink& sink) 
             cp = '\n';
         }
 
-        // An ASCII character is typed as it is. A character of a complete sequence gets its
-        // replacement, or nothing. A byte of a broken sequence gets nothing: a broken sequence
-        // gives the value of its byte for the code point, and the byte is not a character of the
-        // document.
-        char ascii[4] = {};
-        size_t count = 0;
-        if (cp < 0x80) {
-            ascii[0] = static_cast<char>(cp);
-            count = 1;
-        } else if (length > 1) {
-            count = asciiForCodePoint(cp, ascii);
-        }
-
+        // First try a direct key on `layout` (for valid ASCII or a complete multi-byte UTF-8
+        // sequence). If none exists for a multi-byte character, fall back to its ASCII
+        // replacement typed through `layout`. A byte of a broken UTF-8 sequence gets nothing.
         HidKey keys[4];
         size_t key_count = 0;
-        bool has_keys = (count > 0);
-        for (size_t i = 0; i < count; ++i) {
-            keys[key_count] = asciiToHid(static_cast<unsigned char>(ascii[i]));
-            if (keys[key_count].keycode == 0) {
-                has_keys = false;
-                break;
+        bool has_keys = false;
+        const bool valid_char = (cp < 0x80 && length == 1) || (length > 1);
+        if (valid_char) {
+            const HidKey direct = codePointToHid(cp, layout);
+            if (direct.keycode != 0) {
+                keys[0] = direct;
+                key_count = 1;
+                has_keys = true;
+            } else if (length > 1) {
+                char ascii[4] = {};
+                const size_t count = asciiForCodePoint(cp, ascii);
+                has_keys = (count > 0);
+                for (size_t i = 0; i < count; ++i) {
+                    keys[key_count] = codePointToHid(static_cast<unsigned char>(ascii[i]), layout);
+                    if (keys[key_count].keycode == 0) {
+                        has_keys = false;
+                        break;
+                    }
+                    ++key_count;
+                }
             }
-            ++key_count;
         }
 
         if (has_keys) {

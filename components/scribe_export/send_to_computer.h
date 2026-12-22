@@ -52,6 +52,7 @@ private:
     struct Session {
         uint32_t id = 0;
         std::string text;
+        KeyboardLayout layout = KeyboardLayout::US;
         SendCompleteCallback on_complete;
         SendProgressCallback on_progress;
         SendResult result;

@@ -129,7 +129,9 @@ else()
     # test_send_text runs the loop of "Send to Computer" on a fake of the device that types. The
     # loop has no I/O.
     add_scribe_test(test_send_text "${CMAKE_CURRENT_LIST_DIR}/test_send_text.cpp"
-                    "${SCRIBE_EXPORT_DIR}/send_text.cpp")
+                    "${SCRIBE_EXPORT_DIR}/send_text.cpp"
+                    "${SCRIBE_INPUT_DIR}/keymap.cpp"
+                    "${SCRIBE_INPUT_DIR}/key_event.cpp")
     target_include_directories(test_send_text PRIVATE "${SCRIBE_EXPORT_DIR}")
     add_scribe_test(test_ble_hid "${CMAKE_CURRENT_LIST_DIR}/test_ble_hid.cpp" ${INPUT_SRCS})
     add_scribe_test(test_key_pipeline "${CMAKE_CURRENT_LIST_DIR}/test_key_pipeline.cpp" ${INPUT_SRCS})
