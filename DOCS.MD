@@ -280,6 +280,10 @@ cmake --build build-host-tests
 ctest --test-dir build-host-tests --output-on-failure
 ```
 
+Run these commands in a clean clone before a push. A development tree has `sdkconfig`,
+`build-wokwi/sdkconfig` and the folders of the builds. The checkout of the CI has none of
+them.
+
 #### Tests of the screens
 
 `test_ui_screens` runs the screens of the firmware on LVGL 9.4.0, without a display. LVGL draws
