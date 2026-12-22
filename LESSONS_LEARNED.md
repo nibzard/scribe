@@ -609,3 +609,12 @@ Notes of step 11 (the responsibilities of the tasks):
   format status moved from `app_main.cpp` to `storage_task.cpp`. Without a change of the
   list, the test covers less and does not fail. Add the new file to each list when you move
   code.
+- **Write the tests of a rule from the old code, before the code moves.** The rules of the
+  Export screen after a send were 40 lines of `if` in `UIApp::handleSendResult()`. Each
+  branch became one test with its values: a complete send, a send with characters that have
+  no key, a stop by the user, a result after the stop, a send without a host, a USB error.
+  Then the old function called the new `decideSendEnd()`. The screen has no test on the host,
+  thus the tests of the rule are the only proof that the change keeps the behavior.
+- **A decision returns kinds, not the text of a message.** `decideSendEnd()` returns
+  `SendEnding` and `SendMessage`. The names of the strings stay in the UI, where
+  `test_ui_screens` checks that each name is in `en.json`.

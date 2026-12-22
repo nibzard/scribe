@@ -468,6 +468,14 @@ Lower priority:
 - The log lines of the storage task have the tag `SCRIBE_STORAGE_TASK`, and the lines about
   a dropped event have `SCRIBE_EVENTS`. Before, the tag of both was `SCRIBE_MAIN`.
 
+### Changed: the decision after a send to the computer (docs/plans/remediation.md, step 11, part 4)
+- `components/scribe_export/send_outcome.h` has the rules of the Export screen after a send:
+  `decideSendEnd()` says what the screen shows and which message comes with it, and
+  `sendPercent()` gives the percent of the progress. Before, the rules were in the body of
+  `UIApp::handleSendResult()`. The behavior of the firmware does not change.
+- `test_send_text` has 9 tests for the rules. They came from the old code. `test_send_text`
+  has 31 tests, and `make -C test run` has 21 test programs with 484 tests.
+
 ## v0.2.0 - 2026-01-30
 ### Changed
 - Tightened the automation workflow to require PRs to link issues and close them after merge.

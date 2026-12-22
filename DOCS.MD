@@ -147,10 +147,13 @@ Key files:
 - A character without a key on a USB keyboard is not sent. The last message gives the count.
   A byte of a broken UTF-8 sequence is also a character without a key.
 - Esc or the Stop button stops the typing. The last message gives how many characters went out.
+- The result of a send that the user stopped earlier changes no screen. The rules of what the
+  screen shows after a send are in `components/scribe_export/send_outcome.h`.
 
 Key files:
 - HID typing flow: `components/scribe_export/send_to_computer.cpp`
 - The loop that types the text, with no I/O: `components/scribe_export/send_text.cpp`
+- The decision for the screen after a send, with no I/O: `components/scribe_export/send_outcome.h`
 - HID device setup: `components/scribe_export/usb_hid_device.cpp`
 - Export screen entry point: `components/scribe_ui/ui_screens/screen_export.cpp`
 
@@ -244,7 +247,7 @@ idf.py -B build-wokwi -D SDKCONFIG=build-wokwi/sdkconfig -D SDKCONFIG_DEFAULTS="
 
 ### 3.1.1 Host Tests and Host Benchmark
 
-Host tests need no device. Twenty-one test programs with 475 tests run in about one minute.
+Host tests need no device. Twenty-one test programs with 484 tests run in about one minute.
 
 ```bash
 make -C test run
@@ -358,7 +361,10 @@ the snapshots on another thread during the edits. Set `SCRIBE_AGREEMENT_SEED` to
 a seed to run that seed only. The message of a failure has the seed and the step.
 
 `test_send_text` runs the loop of "Send to Computer" (`components/scribe_export/send_text.h`)
-on a fake of the device that types. The fake can stop the send and can make one key fail.
+on a fake of the device that types. The fake can stop the send and can make one key fail. The
+tests at the end keep the decision for the Export screen after a send
+(`components/scribe_export/send_outcome.h`): a complete send, a send with characters that
+have no key, a send that the user stopped, a result after the stop, and a send that failed.
 
 `test_backup_queue` runs the rules of the cloud backup
 (`components/scribe_services/backup_queue.h`). The test gives the time, the state of the
@@ -736,6 +742,9 @@ responsibilities and the core files to start with.
 - `components/scribe_export/send_to_computer.*`: USB HID "type out document" mode.
 - `components/scribe_export/send_text.*`: the loop that types a text (`sendText`). It has no
   I/O: `SendToComputer` is the `SendSink` that gives it the keys through USB.
+- `components/scribe_export/send_outcome.h`: the decision for the Export screen after a send
+  (`decideSendEnd()`) and the percent of the progress (`sendPercent()`). `UIApp` does the
+  work on the screen.
 - `components/scribe_export/usb_hid_device.*`: USB HID device descriptors + init/deinit.
 - `components/scribe_export/usb_msc_device.*`: USB mass storage device mode and callbacks.
 

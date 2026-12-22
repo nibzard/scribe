@@ -5,6 +5,7 @@
 #include "touch_st7123.h"
 #include "../scribe_export/export_sd.h"
 #include "../scribe_export/send_to_computer.h"
+#include "../scribe_export/send_outcome.h"
 #include "../scribe_input/keymap.h"
 #include "../scribe_utils/string_utils.h"
 #include "../scribe_utils/localization.h"
@@ -192,6 +193,26 @@ int stepAutosaveIntervalSetting(int current, int delta) {
     }
     next = next % static_cast<int>(kIntervalCount);
     return SettingsDefaults::kAutosaveIntervalOptions[next];
+}
+
+// The text of the message of a send that ended (`SendMessage` in send_outcome.h)
+std::string sendResultText(SendMessage message, const SendResult& result) {
+    Strings& strings = Strings::getInstance();
+    switch (message) {
+        case SendMessage::Stopped:
+            return strings.format("export.send_stopped", {{"sent", std::to_string(result.sent)},
+                                                          {"total", std::to_string(result.total)}});
+        case SendMessage::DonePartly:
+            return strings.format("export.send_done_partial",
+                                  {{"count", std::to_string(result.unsupported)}});
+        case SendMessage::NoHost:
+            return strings.get("export.send_no_host");
+        case SendMessage::Failed:
+            return strings.get("export.failed");
+        case SendMessage::None:
+            break;
+    }
+    return std::string();
 }
 }  // namespace
 
@@ -2352,10 +2373,7 @@ void UIApp::updateSendProgress(uint32_t session, size_t sent, size_t total) {
         return;
     }
     Strings& strings = Strings::getInstance();
-    int percent = 0;
-    if (total > 0) {
-        percent = static_cast<int>((sent * 100) / total);
-    }
+    const int percent = sendPercent(sent, total);
     export_screen_->showProgress(strings.format("export.send_progress",
                                                 {{"percent", std::to_string(percent)}})
                                      .c_str());
@@ -2369,40 +2387,28 @@ void UIApp::handleSendResult(uint32_t session, const SendResult& result) {
     const bool active = export_in_progress_;
     export_in_progress_ = false;
 
-    Strings& strings = Strings::getInstance();
-    if (result.error == SendError::Stopped) {
+    // The rules are in `decideSendEnd()` (send_outcome.h)
+    const SendEndDecision decision = decideSendEnd(active, result);
+    if (decision.screen == SendEnding::ShowList) {
         // The user stopped the send with Esc or **Stop**. The list is open already
-        if (active) {
-            export_screen_->show();
-        }
-        showToast(strings.format("export.send_stopped", {{"sent", std::to_string(result.sent)},
-                                                        {"total", std::to_string(result.total)}})
-                      .c_str());
-        return;
+        export_screen_->show();
     }
-    if (!active) {
-        // The user stopped this send already. The list is open
+    if (decision.screen == SendEnding::Done) {
+        export_screen_->showSendDone();
+    }
+    if (decision.message == SendMessage::None) {
         return;
     }
 
-    if (result.complete) {
-        if (result.unsupported > 0) {
-            // A USB keyboard has no key for these characters, for example "ae" as one
-            // character or an emoji.
-            export_screen_->showSendEnded(strings.format("export.send_done_partial",
-                                                        {{"count", std::to_string(result.unsupported)}})
-                                             .c_str());
-        } else {
-            export_screen_->showSendDone();
-        }
+    const std::string text = sendResultText(decision.message, result);
+    if (decision.message == SendMessage::Stopped) {
+        // A toast: the list is open
+        showToast(text.c_str());
         return;
     }
-
-    const char* key = (result.error == SendError::NoHost) ? "export.send_no_host"
-                                                          : "export.failed";
     // The screen stays in the sending mode. The keyboard can be off, thus the screen shows a
     // **Back** button. Enter or Esc also goes back to the list.
-    export_screen_->showSendEnded(strings.get(key));
+    export_screen_->showSendEnded(text.c_str());
 }
 
 // Put the decision of the user in the queue of the storage task. The function returns false

@@ -1008,7 +1008,7 @@ ESP-IDF for Unity and cJSON, and no device.
 - `test_ble_hid`: the devices that the Bluetooth keyboard accepts
 - `test_key_pipeline`: reports of the keyboard to key events, the repeat of a held key, the reset
 - `test_keybinding`: the shortcuts of the keyboard, text input, and the clipboard
-- `test_send_text`: the loop of "Send to Computer" on a fake of a computer
+- `test_send_text`: the loop of "Send to Computer" on a fake of a computer, and what the Export screen shows after a send
 - `test_fonts`: the generated fonts have each character that the keyboard layouts type, and each font has a Latin font
 - `test_wifi_policy`: the two modes of the Wi-Fi, the on-demand holders, the backoff, the grace period
 - `test_backup_queue`: the rules of the cloud backup
