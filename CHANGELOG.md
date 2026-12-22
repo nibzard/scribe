@@ -437,6 +437,16 @@ Lower priority:
   pool, and read the colors after a change of the theme. `test/test_ui_screens.cpp` has 48 tests.
   `make -C test run` has 20 test programs with 459 tests.
 
+### Changed: the requests of the storage task (docs/plans/remediation.md, step 11, part 1)
+- `main/storage_request.h` has the types of the requests of the storage task and the names of
+  the numbers in the events of the results (`saveDoneSucceeded()`, `succeeded()`,
+  `cardCheckResult()`, `autosaveDelayMs()`). Before, `app_main.cpp` had the types, and the UI
+  task read each number without a name in its source. `EnvImportOutcome` and
+  `envImportOutcomeOf()` are in `components/scribe_services/env_importer.h`. The behavior of
+  the firmware does not change.
+- `test_storage_request` keeps the definitions. `make -C test run` has 21 test programs with
+  473 tests.
+
 ## v0.2.0 - 2026-01-30
 ### Changed
 - Tightened the automation workflow to require PRs to link issues and close them after merge.

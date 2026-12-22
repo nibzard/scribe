@@ -17,6 +17,7 @@
 #include "app_build_info.h"
 #include "diagnostics_report.h"
 #include "save_coordinator.h"
+#include "storage_request.h"
 #include "ble_probe.h"  // TEST ONLY: BLE keyboard spike, docs/plans/ble-keyboard.md Phase 0
 
 #include "storage_manager.h"
@@ -120,47 +121,7 @@ static void copySelectionToClipboard(bool cut) {
     }
 }
 
-enum class StorageRequestType : uint8_t {
-    Save,
-    Export,
-    ExportLogs,
-    FlushLibrary,
-    Mount,
-    Format,
-    VerifyCard,
-    UsbEnter,
-    UsbExit,
-    // Remove the ".env" file from the card. The user agreed in the dialog
-    DeleteEnvFile,
-    // The user decided about the recovered text of a save that did not end. The manuscript
-    // goes to the snapshots folder, then the recovered text takes its place (Restore), or the
-    // recovered text goes to the snapshots folder (Discard). `project_id` names the project.
-    RestoreRecovered,
-    DiscardRecovered,
-    PowerOff
-};
-
-// A request for the storage task. The UI task makes the request and puts it in the queue.
-struct StorageRequest {
-    StorageRequestType type = StorageRequestType::Save;
-
-    // Save: the text to write
-    EditorSnapshot snapshot;
-    std::shared_ptr<const std::string> recovery_preview;
-    // Save: Ctrl+S, or a save before a command. The user sees the result.
-    bool user_requested = false;
-    // Save: the document of the UI task at the time of the request
-    uint32_t generation = 0;
-
-    // Export: the document and file extension. Resolve the project folder at dispatch.
-    // ExportLogs: the report.
-    std::string text;
-    std::string extension;
-
-    // PowerOff: the position of the cursor goes to the session file
-    std::string project_id;
-    size_t cursor_pos = 0;
-};
+// The requests of the storage task are in `storage_request.h`.
 
 // The state of the commands and of the screens. The save logic is in `g_saves`. Only the UI
 // task reads and writes it.
@@ -271,15 +232,6 @@ static bool takeStringParam(const Event& event, std::string& out) {
     }
     out = std::move(*param);
     delete param;
-    return true;
-}
-
-static bool makeRequest(StorageRequestType type, StorageRequest*& out) {
-    out = new (std::nothrow) StorageRequest{};
-    if (!out) {
-        return false;
-    }
-    out->type = type;
     return true;
 }
 
@@ -471,8 +423,8 @@ static void requestAction(SaveCommand action, const std::string& param) {
 }
 
 static void handleStorageSaveResult(const Event& event) {
-    const bool success = (event.int_param & 1) != 0;
-    const bool user_requested = (event.int_param & 2) != 0;
+    const bool success = saveDoneSucceeded(event.int_param);
+    const bool user_requested = saveDoneUserRequested(event.int_param);
 
     const SaveResult result =
         g_saves.saveResult(event.param2, success, user_requested, event.u64_param,
@@ -548,9 +500,9 @@ static void exitUsbStorage() {
     }
 }
 
-static void showEnvImportToast(uint32_t outcome) {
+static void showEnvImportToast(EnvImportOutcome outcome) {
     const char* key = "usb_storage.env_none";
-    switch (static_cast<EnvImportOutcome>(outcome)) {
+    switch (outcome) {
         case EnvImportOutcome::Imported: key = "usb_storage.env_imported"; break;
         case EnvImportOutcome::ImportedPartly: key = "usb_storage.env_partly"; break;
         case EnvImportOutcome::NoKeyValid: key = "usb_storage.env_invalid"; break;
@@ -729,17 +681,19 @@ static void handleEvent(const Event& event) {
             }
             break;
         case EventType::STORAGE_RECOVERY_RESTORED:
-            if (g_ui->handleRecoveryRestored(event.int_param == 1)) {
+            if (g_ui->handleRecoveryRestored(succeeded(event.int_param))) {
                 resetSaveState();
             }
             break;
         case EventType::STORAGE_RECOVERY_DISCARDED:
-            g_ui->handleRecoveryDiscarded(event.int_param == 1);
+            g_ui->handleRecoveryDiscarded(succeeded(event.int_param));
             break;
-        case EventType::STORAGE_MOUNT_RESULT:
-            g_ui->handleStorageMountResult(event.int_param == 1);
-            if (event.int_param == 1) handleCardMountedAgain();
+        case EventType::STORAGE_MOUNT_RESULT: {
+            const bool mounted = succeeded(event.int_param);
+            g_ui->handleStorageMountResult(mounted);
+            if (mounted) handleCardMountedAgain();
             break;
+        }
         case EventType::STORAGE_FORMAT_STATUS: {
             std::unique_ptr<StorageFormatStatus> status(
                 static_cast<StorageFormatStatus*>(event.data));
@@ -747,8 +701,8 @@ static void handleEvent(const Event& event) {
                 // The storage task could not make the text of the status. The outcome is in
                 // `int_param`: the screen leaves the busy state, and the user hears the
                 // result without the detail.
-                const bool done = (event.int_param & 1) != 0;
-                const bool success = (event.int_param & 2) != 0;
+                const bool done = formatStatusDone(event.int_param);
+                const bool success = formatStatusSucceeded(event.int_param);
                 if (done && success) {
                     resetSaveState();
                 }
@@ -771,10 +725,10 @@ static void handleEvent(const Event& event) {
             break;
         }
         case EventType::EXPORT_DONE:
-            g_ui->handleExportResult(event.int_param == 1);
+            g_ui->handleExportResult(succeeded(event.int_param));
             break;
         case EventType::LOGS_EXPORT_DONE:
-            toastKey(event.int_param == 1 ? "diagnostics.export_done" : "diagnostics.export_failed");
+            toastKey(succeeded(event.int_param) ? "diagnostics.export_done" : "diagnostics.export_failed");
             break;
         case EventType::USB_STORAGE_REQUEST:
             if (event.int_param == 1) {
@@ -800,7 +754,7 @@ static void handleEvent(const Event& event) {
             break;
         }
         case EventType::USB_STORAGE_ENTERED:
-            if (event.int_param == 1) {
+            if (succeeded(event.int_param)) {
                 g_state.usb_storage_connected = false;
                 g_state.usb_storage_exiting = false;
                 g_ui->showUsbStorage();
@@ -817,14 +771,14 @@ static void handleEvent(const Event& event) {
             g_state.usb_storage_connected = false;
             g_ui->setUsbStorageExiting(false);
 
-            if (event.int_param != 1) {
+            if (!succeeded(event.int_param)) {
                 // The card is missing or not readable
                 g_ui->showStoragePrompt();
                 break;
             }
 
-            const uint32_t env_outcome = event.param2;
-            if (env_outcome == static_cast<uint32_t>(EnvImportOutcome::NotFound)) {
+            const auto env_outcome = static_cast<EnvImportOutcome>(event.param2);
+            if (env_outcome == EnvImportOutcome::NotFound) {
                 handleCardMountedAgain();
                 showEnvImportToast(env_outcome);
             } else {
@@ -840,21 +794,26 @@ static void handleEvent(const Event& event) {
 
             // The file shows the keys in plain text. When each key of the file is on the
             // device, the user can delete the file with one command.
-            if (env_outcome == static_cast<uint32_t>(EnvImportOutcome::Imported)) {
+            if (env_outcome == EnvImportOutcome::Imported) {
                 g_ui->askDeleteEnvFile();
             }
             break;
         }
         case EventType::ENV_FILE_DELETED:
             // The storage task removed the ".env" file, or it could not
-            toastKey(event.int_param == 1 ? "usb_storage.env_deleted"
-                                          : "usb_storage.env_delete_failed");
+            toastKey(succeeded(event.int_param) ? "usb_storage.env_deleted"
+                                                : "usb_storage.env_delete_failed");
             break;
         case EventType::CARD_CHECK_RESULT:
-            if (event.int_param == 1) {
-                handleCardMountedAgain();
-            } else if (event.int_param == 2) {
-                toastKey("storage.sd_missing_title");
+            switch (cardCheckResult(event.int_param)) {
+                case CardCheck::MountedAgain:
+                    handleCardMountedAgain();
+                    break;
+                case CardCheck::NoCard:
+                    toastKey("storage.sd_missing_title");
+                    break;
+                case CardCheck::Ok:
+                    break;
             }
             break;
         case EventType::BATTERY_LOW:
@@ -870,11 +829,7 @@ static void handleEvent(const Event& event) {
 // ---- The UI task ---------------------------------------------------------------------------
 
 static TickType_t autosaveDelayFromMinutes(int minutes) {
-    if (minutes <= 0) {
-        minutes = 1;
-    }
-    const uint32_t ms = static_cast<uint32_t>(minutes) * 60U * 1000U;
-    return pdMS_TO_TICKS(ms);
+    return pdMS_TO_TICKS(autosaveDelayMs(minutes));
 }
 
 // True when `later` is at or after `time`. The function is correct when the tick count
@@ -1071,7 +1026,7 @@ static void handleSaveRequest(const StorageRequest& req) {
     }
 
     // The save must report a failure. The UI task then knows that the text is not on the card.
-    postResultEvent(EventType::STORAGE_SAVE_DONE, (success ? 1 : 0) | (req.user_requested ? 2 : 0),
+    postResultEvent(EventType::STORAGE_SAVE_DONE, saveDoneParam(success, req.user_requested),
                     req.generation, req.snapshot.revision);
     if (recovery_pending) {
         postResultEvent(EventType::STORAGE_RECOVERY_PENDING, 0, req.generation);
@@ -1082,7 +1037,7 @@ static void sendFormatStatus(bool done, bool success, const std::string& status,
                              const std::string& detail) {
     // The outcome is in `int_param` in both cases. A payload that the device cannot make
     // must not drop the end of the format: the screen would stay busy.
-    const int outcome = (done ? 1 : 0) | (success ? 2 : 0);
+    const int outcome = formatStatusParam(done, success);
     StorageFormatStatus* payload = new (std::nothrow) StorageFormatStatus{
         .done = done,
         .success = success,
@@ -1165,17 +1120,17 @@ static esp_err_t mountAndLoadLibrary() {
 
 static void mountAndReport() {
     postResultEvent(EventType::STORAGE_MOUNT_RESULT,
-                    mountAndLoadLibrary() == ESP_OK ? 1 : 0);
+                    successParam(mountAndLoadLibrary() == ESP_OK));
 }
 
 // The device slept. Check that the card answers, and start it again when it does not.
 static void handleVerifyCardRequest() {
     StorageManager& storage = StorageManager::getInstance();
-    int result = 0;
+    CardCheck result = CardCheck::Ok;
 
     if (storage.isMounted()) {
         if (storage.verifyCard(nullptr) == ESP_OK) {
-            postResultEvent(EventType::CARD_CHECK_RESULT, result);
+            postResultEvent(EventType::CARD_CHECK_RESULT, static_cast<int>(result));
             return;
         }
         ESP_LOGW(TAG, "The SD card does not answer after the sleep. Start it again.");
@@ -1183,26 +1138,8 @@ static void handleVerifyCardRequest() {
         storage.invalidateCard();
     }
 
-    result = mountAndLoadLibrary() == ESP_OK ? 1 : 2;
-    postResultEvent(EventType::CARD_CHECK_RESULT, result);
-}
-
-static uint32_t envImportOutcome(const EnvImportResult& result) {
-    if (result.ai_key_set || result.github_token_set) {
-        // `error` is not empty when a key of the file is not in the storage. The user must
-        // correct the file, thus the file must stay.
-        const bool complete = result.error.empty();
-        return complete ? static_cast<uint32_t>(EnvImportOutcome::Imported)
-                        : static_cast<uint32_t>(EnvImportOutcome::ImportedPartly);
-    }
-    if (!result.found) {
-        // The function could not open the file
-        return static_cast<uint32_t>(EnvImportOutcome::Error);
-    }
-    if (result.keys_found > 0) {
-        return static_cast<uint32_t>(EnvImportOutcome::NoKeyValid);
-    }
-    return static_cast<uint32_t>(EnvImportOutcome::Empty);
+    result = mountAndLoadLibrary() == ESP_OK ? CardCheck::MountedAgain : CardCheck::NoCard;
+    postResultEvent(EventType::CARD_CHECK_RESULT, static_cast<int>(result));
 }
 
 static void storage_task(void* arg) {
@@ -1233,7 +1170,7 @@ static void storage_task(void* arg) {
                 if (ret != ESP_OK) {
                     ESP_LOGW(TAG, "The export failed: %s", esp_err_to_name(ret));
                 }
-                postResultEvent(EventType::EXPORT_DONE, ret == ESP_OK ? 1 : 0);
+                postResultEvent(EventType::EXPORT_DONE, successParam(ret == ESP_OK));
                 break;
             }
 
@@ -1242,7 +1179,7 @@ static void storage_task(void* arg) {
                 if (ret != ESP_OK) {
                     ESP_LOGW(TAG, "The export of the logs failed: %s", esp_err_to_name(ret));
                 }
-                postResultEvent(EventType::LOGS_EXPORT_DONE, ret == ESP_OK ? 1 : 0);
+                postResultEvent(EventType::LOGS_EXPORT_DONE, successParam(ret == ESP_OK));
                 break;
             }
 
@@ -1283,7 +1220,7 @@ static void storage_task(void* arg) {
                     storage.setSuspended(false);
                     storage.mountCard();
                 }
-                postResultEvent(EventType::USB_STORAGE_ENTERED, ret == ESP_OK ? 1 : 0);
+                postResultEvent(EventType::USB_STORAGE_ENTERED, successParam(ret == ESP_OK));
                 break;
             }
 
@@ -1291,13 +1228,14 @@ static void storage_task(void* arg) {
                 usb_msc.stop();
                 storage.setSuspended(false);
 
-                uint32_t env_outcome = static_cast<uint32_t>(EnvImportOutcome::NotFound);
+                EnvImportOutcome env_outcome = EnvImportOutcome::NotFound;
                 const bool mounted = mountAndLoadLibrary() == ESP_OK;
                 if (mounted) {
                     const std::string env_path = std::string(SCRIBE_BASE_PATH) + "/.env";
-                    env_outcome = envImportOutcome(importEnvFile(env_path.c_str()));
+                    env_outcome = envImportOutcomeOf(importEnvFile(env_path.c_str()));
                 }
-                postResultEvent(EventType::USB_STORAGE_EXITED, mounted ? 1 : 0, env_outcome);
+                postResultEvent(EventType::USB_STORAGE_EXITED, successParam(mounted),
+                                static_cast<uint32_t>(env_outcome));
                 break;
             }
 
@@ -1313,7 +1251,7 @@ static void storage_task(void* arg) {
                 if (ret != ESP_OK) {
                     ESP_LOGW(TAG, "The .env file is not deleted: %s", esp_err_to_name(ret));
                 }
-                postResultEvent(EventType::ENV_FILE_DELETED, ret == ESP_OK ? 1 : 0);
+                postResultEvent(EventType::ENV_FILE_DELETED, successParam(ret == ESP_OK));
                 break;
             }
 
@@ -1330,7 +1268,7 @@ static void storage_task(void* arg) {
                     ESP_LOGW(TAG, "The restore of the recovered text of %s did not end: %s",
                              req->project_id.c_str(), esp_err_to_name(ret));
                 }
-                postResultEvent(EventType::STORAGE_RECOVERY_RESTORED, ret == ESP_OK ? 1 : 0);
+                postResultEvent(EventType::STORAGE_RECOVERY_RESTORED, successParam(ret == ESP_OK));
                 break;
             }
 
@@ -1343,7 +1281,7 @@ static void storage_task(void* arg) {
                     ESP_LOGW(TAG, "The recovered text of %s did not go to the snapshots folder: %s",
                              req->project_id.c_str(), esp_err_to_name(ret));
                 }
-                postResultEvent(EventType::STORAGE_RECOVERY_DISCARDED, ret == ESP_OK ? 1 : 0);
+                postResultEvent(EventType::STORAGE_RECOVERY_DISCARDED, successParam(ret == ESP_OK));
                 break;
             }
 

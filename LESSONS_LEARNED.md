@@ -570,3 +570,17 @@ Notes of step 10, part 6 (the text rows):
   scale 150. A table gave 46,400 bytes as the largest temporary buffer, and the test printed
   47,200. Evaluate a rule with two terms at each scale, and compare a computed table with what
   a test prints.
+
+Notes of step 11 (the responsibilities of the tasks):
+
+- **Give a name to each number of a protocol between two tasks.** The UI task read the
+  `int_param` of the events of the storage task as `== 1`, `& 1`, and `== 2`, and the comments
+  of `app_event.h` were the only place that said what the numbers mean. `main/storage_request.h`
+  has the types of the requests and functions with a name for each number.
+  `test_storage_request` keeps them. The compiler stops a change of a type on one side only.
+- **A result with three states is an enum.** The check of the card after a sleep sends 0, 1, or
+  2. The UI task compared the numbers, and the meaning of each number was in a comment of
+  `app_event.h`. `CardCheck` names the three states, and the UI task handles each one by name.
+- **Move a function before you change it, and test the copy.** `envImportOutcomeOf()` has the
+  code of the old `envImportOutcome()` of `app_main.cpp`, word for word. Its test covers each
+  branch, and one case shows a defect of the old code (the next part of step 11 fixes it).

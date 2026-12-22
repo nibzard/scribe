@@ -244,7 +244,7 @@ idf.py -B build-wokwi -D SDKCONFIG=build-wokwi/sdkconfig -D SDKCONFIG_DEFAULTS="
 
 ### 3.1.1 Host Tests and Host Benchmark
 
-Host tests need no device. Twenty test programs with 459 tests run in about one minute.
+Host tests need no device. Twenty-one test programs with 473 tests run in about one minute.
 
 ```bash
 make -C test run
@@ -342,6 +342,13 @@ One test compares the complete text of a report where everything is on.
 `main/diagnostics_report.cpp` adds the settings to the facts of the device; it does not make
 the text. `readDeviceFacts()` (`components/scribe_services/diagnostics_facts.h`) reads the facts
 of the device, for the report and for the Diagnostics screen.
+
+`test_storage_request` builds the types of the requests of the storage task
+(`main/storage_request.h`) and the numbers that the storage task sends in the events of the
+results: the two bits of the result of a save, the status of a format without its text, the
+three results of the check of the card after a sleep, the delay of the autosave, and the
+outcome of an import of the `.env` file. The UI task and the storage task agree on these
+definitions: a test keeps each one.
 
 `test_editor_agreement` makes 80,000 random edits (16 seeds, ASCII and UTF-8) in `EditorCore`.
 After each operation, it compares the text, the counts, the cursor, the selection, the undo
@@ -601,6 +608,10 @@ responsibilities and the core files to start with.
   - Saves the open document before a command that needs the text on the card. The command
     waits for the save (`requestAction` and `PendingAction`).
 - `main/app_event.h`: Central event types and payloads for inter-task routing.
+- `main/storage_request.h` + `main/storage_request.cpp`: the types of the requests that the
+  UI task puts in the queue of the storage task (`StorageRequest`, `StorageRequestType`) and
+  the numbers in the events of the results. The UI task and the storage task agree on these
+  definitions; `test_storage_request` keeps them.
 - `main/diagnostics_report.h` + `main/diagnostics_report.cpp`: Build the diagnostics report
   from the facts of the device (`components/scribe_services/diagnostics_facts.h`) and the
   settings, and write it to `Logs/` on the card.
@@ -760,11 +771,12 @@ responsibilities and the core files to start with.
 
 #### 3.6.12 Tests + CI + Meta
 - Unit tests live in `test/` (CMake + Makefile included). Run them with `make -C test run`.
-  Twenty test programs cover the editor, the piece table, undo/redo, line layout, the
+  Twenty-one test programs cover the editor, the piece table, undo/redo, line layout, the
   editor against a plain-string reference, the keybindings, the key maps, the key report
   tracker, the generated fonts, the Bluetooth keyboard, the key pipeline, the loop of "Send to
   Computer", the Wi-Fi policy, the queue of the cloud backup, the AI context, the save logic
-  of the app, the text of the diagnostics report, and the storage code on a host card.
+  of the app, the text of the diagnostics report, the requests of the storage task, and the
+  storage code on a host card.
 - Repo meta: `README.md`, `SPECS.md`, `DEVICE-SPECS.md`, `TODO.md`,
   `CONTRIBUTING.md`, `SECURITY.md`, `CODE_OF_CONDUCT.md`, `LICENSE`.
 - Logs and local build output: `build/`, `idf_*_*.log` (local artifacts).

@@ -1,5 +1,5 @@
 idf_component_register(SRCS "app_main.cpp" "diagnostics_report.cpp" "diagnostics_text.cpp"
-                              "save_coordinator.cpp"
+                              "save_coordinator.cpp" "storage_request.cpp"
     INCLUDE_DIRS "."
     REQUIRES
         lvgl

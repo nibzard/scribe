@@ -50,7 +50,7 @@ STORAGE_FLAGS = -I$(STORAGE_DIR) -I$(HOST_DIR) -I$(IDF_PATH)/components/json/cJS
 TESTS = test_piece_table test_undo_stack test_editor_core test_line_layout test_editor_agreement \
         test_keymap test_key_report_tracker test_ble_hid test_key_pipeline test_keybinding \
         test_send_text test_fonts test_wifi_policy test_backup_queue test_ai_context \
-        test_save_coordinator test_diagnostics_report \
+        test_save_coordinator test_diagnostics_report test_storage_request \
         test_file_utils test_storage_recovery test_storage_metadata
 
 .PHONY: all run clean benchmark $(TESTS)
@@ -122,6 +122,12 @@ test_save_coordinator: test_save_coordinator.cpp $(MAIN_DIR)/save_coordinator.cp
 
 # test_diagnostics_report builds the text of the diagnostics report, which has no I/O.
 test_diagnostics_report: test_diagnostics_report.cpp $(MAIN_DIR)/diagnostics_text.cpp
+	$(CXX) $(CXXFLAGS) -I$(MAIN_DIR) -o $@ $^ $(UNITY_OBJ)
+
+# test_storage_request builds the types of the requests of the storage task and the numbers in
+# the results, which have no I/O. The UI task and the storage task agree on them.
+test_storage_request: test_storage_request.cpp $(MAIN_DIR)/storage_request.cpp \
+                       $(EDITOR_DIR)/piece_table.cpp
 	$(CXX) $(CXXFLAGS) -I$(MAIN_DIR) -o $@ $^ $(UNITY_OBJ)
 
 $(UNITY_OBJ): $(UNITY_SRC)

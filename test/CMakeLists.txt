@@ -152,6 +152,12 @@ else()
     add_scribe_test(test_diagnostics_report "${CMAKE_CURRENT_LIST_DIR}/test_diagnostics_report.cpp"
                     "${CMAKE_CURRENT_LIST_DIR}/../main/diagnostics_text.cpp")
     target_include_directories(test_diagnostics_report PRIVATE "${CMAKE_CURRENT_LIST_DIR}/../main")
+    # test_storage_request builds the types of the requests of the storage task and the numbers
+    # in the results, which have no I/O. The UI task and the storage task agree on them.
+    add_scribe_test(test_storage_request "${CMAKE_CURRENT_LIST_DIR}/test_storage_request.cpp"
+                    "${CMAKE_CURRENT_LIST_DIR}/../main/storage_request.cpp"
+                    "${SCRIBE_EDITOR_DIR}/piece_table.cpp")
+    target_include_directories(test_storage_request PRIVATE "${CMAKE_CURRENT_LIST_DIR}/../main")
     # test_fonts reads files of the repository: the sources of the keyboard layouts and the
     # generated fonts. Thus it is a test of the host only. SCRIBE_ROOT is the root of the
     # repository.

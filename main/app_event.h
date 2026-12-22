@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <string>
 #include "key_event.h"
+#include "env_importer.h"  // EnvImportOutcome
 
 // Event types for the communication between tasks. The UI task is the only reader of the
 // queue.
@@ -62,16 +63,9 @@ enum class EventType : uint8_t {
     UI_CALL,
 };
 
-// Result of the read of a ".env" file after USB drive mode
-enum class EnvImportOutcome : uint32_t {
-    NotFound = 0,
-    Imported,       // Each supported key of the file is in the secure storage
-    ImportedPartly, // A key is in the storage, and a key is not valid. The file must stay
-    Empty,          // The file has no supported key
-    NoKeyValid,     // The file has supported keys, and no key is valid
-    Error,          // The function could not open the file
-};
-
+// The text of a format status, when the storage task could make it. The outcome is also in
+// `int_param` (`formatStatusParam` in storage_request.h), thus the UI task can end the format
+// when this payload is null.
 struct StorageFormatStatus {
     bool done = false;
     bool success = false;

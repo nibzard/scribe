@@ -923,6 +923,8 @@ scribe/
     app_build_info.h           Version
     diagnostics_report.cpp     Collects the facts and the settings of the diagnostics report
     diagnostics_text.cpp       The text of the diagnostics report, with no I/O
+    save_coordinator.h/.cpp   The decisions of the save logic (when a save starts, what a command that waits does)
+    storage_request.h/.cpp    The requests of the storage task and the numbers in its results
   components/
     scribe_editor/             Piece table, editor core, undo stack, line layout
     scribe_input/              Keyboard host, key map, key repeat, keybindings
@@ -992,7 +994,7 @@ scribe/
   - reports the characters that it cannot send
 
 ### Unit tests (hosted)
-`make -C test run` builds and runs the 20 test programs below in about one minute. They need
+`make -C test run` builds and runs the 21 test programs below in about one minute. They need
 ESP-IDF for Unity and cJSON, and no device.
 
 - `test_piece_table`: insert and delete, snapshots, compaction, a small piece list while typing
@@ -1012,6 +1014,7 @@ ESP-IDF for Unity and cJSON, and no device.
 - `test_ai_context`: the text that goes into a request of the writing assistant
 - `test_save_coordinator`: the decisions of the save logic
 - `test_diagnostics_report`: the text of the diagnostics report: the sections, the state of the clock, the memory, the battery, the addresses of the device, the settings
+- `test_storage_request`: the types of the requests of the storage task, and the numbers in the events of its results
 - `test_file_utils`: the SD exporter, and the file helpers with a card that fails
 - `test_storage_recovery`: the save of a manuscript and the recovery after a power cut or a failed save
 - `test_storage_metadata`: `settings.json`, the session state files, and `library.json` with a card that fails
