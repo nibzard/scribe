@@ -57,11 +57,8 @@ public:
     // Initialize LVGL and display
     esp_err_t init();
 
-    // Start UI task
+    // Start the UI task
     esp_err_t start();
-
-    // Stop UI task
-    esp_err_t stop();
 
     // Set the editor core instance
     void setEditor(EditorCore* editor);
@@ -320,7 +317,7 @@ public:
     const AppSettings& getSettings() const { return settings_; }
 
 private:
-    UIApp() : running_(false), hud_visible_(false),
+    UIApp() : hud_visible_(false),
               editor_screen_(nullptr), menu_screen_(nullptr),
               projects_screen_(nullptr), new_project_screen_(nullptr),
               export_screen_(nullptr), settings_screen_(nullptr),
@@ -333,7 +330,6 @@ private:
               ai_prompt_(nullptr), magic_bar_(nullptr), power_off_dialog_(nullptr) {}
     ~UIApp() = default;
 
-    bool running_;
     bool hud_visible_;
     bool lvgl_ready_ = false;
     bool lvgl_port_enabled_ = false;

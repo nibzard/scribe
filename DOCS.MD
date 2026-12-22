@@ -30,6 +30,7 @@ For local agent workflow rules, see `AGENTS.md`.
    3.8 Power, Audio, and IMU Services
    3.9 Bug-Fix Pass (December 2026)
    3.10 Repository Host, Tracker, and Tools
+   3.11 Step 10: Unused and Incomplete Paths
 4. Chapter 1: USB Storage + .env Import
 
 ## 1. Introduction
@@ -232,7 +233,8 @@ make -C test run
 
 The CI workflow builds the same tests with CMake. Set `IDF_PATH` to the directory of
 ESP-IDF, or pass the path of `unity.c` with `-D UNITY_SRC=<path>` and the path of `cJSON.c`
-with `-D CJSON_SRC=<path>`.
+with `-D CJSON_SRC=<path>`. The CI also runs the tests of the tools in `tools/`:
+`python3 -m unittest tools/test_forgejo.py tools/test_unused_code.py`.
 
 ```bash
 cmake -S test -B build-host-tests
@@ -252,9 +254,11 @@ test fails before the device stops in an assert.
 The tests cover the keyboard layout (US is the default, the menu item, the list of the layouts,
 the row of the first-run screen), the Settings screen (the lists on the first open and on the
 next opens, with keys and with the touch screen), the menu, the first-run screen at each scale
-of the interface and on the small display of the simulator, the strings of the user interface
-(each key of the sources is in the file, and each character has a glyph in each font at each
-scale), and the memory that the screens need together. `test/test_ui_screens.cpp` has 35 tests.
+of the interface and on the small display of the simulator, the Back item of the Advanced
+settings (with the keys and with the touch screen, at each scale of the interface), the strings of
+the user interface (each key of the sources is in the file, and each character has a glyph in
+each font at each scale), and the memory that the screens need together. `test/test_ui_screens.cpp`
+has 37 tests.
 
 ```bash
 make -C test ui                                   # build and run
@@ -591,9 +595,9 @@ responsibilities and the core files to start with.
 
 #### 3.6.4 UI System (LVGL)
 - `components/scribe_ui/ui_app.*`: Screen routing, editor binding, async queues, and app-level UI state.
-- `components/scribe_ui/display_driver.*` is the headless fallback. It completes LVGL
-  flushes without panel output. Hardware rotation, backlight and power controls return
-  `ESP_ERR_NOT_SUPPORTED` here. The physical Tab5 uses the MIPI driver.
+- `components/scribe_ui/display_driver.*` is the headless fallback of the simulator: it
+  completes LVGL flushes without panel output and has no other control. The physical Tab5
+  uses the panel through `components/scribe_ui/mipi_dsi_display.*`.
 - `components/scribe_ui/touch_controller.*`: Touch controller auto-detect (GT911/ST7123).
 - `components/scribe_ui/theme/*`: Theme colors, fonts, and generated font assets.
 - `components/scribe_ui/widgets/*` contains TextView and toast UI elements.
@@ -731,7 +735,7 @@ Key files:
 ### 3.8 Power, Audio, and IMU Services
 - Power manager handles sleep/wake, auto-sleep, and backlight reapply.
 - Audio manager initializes the codecs and plays PCM samples (stereo, 16-bit, 48 kHz).
-- IMU manager wraps BMI270 init and polling for motion events.
+- IMU manager wraps BMI270 init and reads samples for the orientation of the display.
 
 Key files:
 - Power manager: `components/scribe_services/power_manager.cpp`
@@ -891,7 +895,7 @@ command, it prints the list of the commands.
 
 **The CI.** Forgejo has no runner for Actions today. `.github/workflows/host-tests.yml` runs
 on the GitHub mirror after each push: it builds the host tests with CMake and runs them
-(section 3.1.1), then it tests the tool.
+(section 3.1.1), then it tests the two tools in `tools/`.
 
 **The loop of the issues.** `loop.ps1` works on the issues without a person. In each turn
 it reads `.PROMPT.md`, `.FLASH.md`, and `.MERGE.md` at the root, in that order, and gives each
@@ -900,6 +904,118 @@ with a pull request on Forgejo. The prompt of `.FLASH.md` builds and flashes the
 `FLASH.md` says. The prompt of `.MERGE.md` reviews and merges the pull requests. The loop
 stops when the file `.STOP` is at the root. `PROMPT.md` and `MERGE.md` are the first and the
 last prompt in a short form, for a session by hand. `CONTRIBUTING.md` describes the flow.
+
+### 3.11 Step 10: Unused and Incomplete Paths
+
+Step 10 of `docs/plans/remediation.md` resolves the code that no path of the firmware reaches.
+
+**The inventory.** The map of the link is the source. The compiler puts each function in a
+section of its own, and the linker drops the sections that no code needs.
+`python3 tools/unused_code.py` reads the dropped sections of a map. Run it after
+`idf.py build`, from the root of the repository:
+
+```bash
+python3 tools/unused_code.py build/scribe.map                         # one line per component
+python3 tools/unused_code.py build/scribe.map --component scribe_ui    # the functions of a component
+python3 tools/unused_code.py build/scribe.map --name moveCursorPageSelect
+python3 tools/unused_code.py build-wokwi/scribe.map --output /tmp/unused
+```
+
+A function in the list has no caller and no callback in that configuration. Three limits of the
+list:
+
+- The compiler puts an inline function of a header in each file that includes it. The linker
+  keeps one copy and drops the others. Thus `utf8::*` and `scribe::fileIo()` are in the list
+  of each file that does not use them, and they are not dead. A function is dead when no ELF
+  has a copy: compare the list with `riscv32-esp-elf-nm --defined-only build/scribe.elf` and
+  with the same command on `build-wokwi/scribe.elf`.
+- A function can be live on the device and dropped in the simulator (Bluetooth, the touch
+  screen), or the opposite.
+- A host test can use a function that the firmware does not use. A test of the function alone
+  is not a reason to keep it.
+
+After the removals, 69 functions of the components of the repository are in no ELF. Each one
+has one of four decisions.
+
+**A planned step uses the function.**
+
+| Candidate | Step | Use |
+|-----------|------|-----|
+| `EditorCore::selectWord()` | UX3 | A double tap selects a word. `test_editor_agreement` compares it with the reference. |
+| `EditorCore::moveCursorPageSelect(int)` | UX3 | Shift+Page Up and Shift+Page Down extend the selection. |
+| `ProjectLibrary::updateProject(const ProjectInfo&)` | UX6 | Rename keeps the ID of the project. Two tests of `library.json` use it. |
+| `Theme::isDark()`, `getCurrentThemeId()`, `getDefaultThemeId()`, `getThemeIdByIndex()` | UX2 | The list of the four themes, and Paper for a new installation. |
+| `WiFiManager::deinitWiFiStack()`, `powerOffModule()` | Step 12, #34 | The Wi-Fi chip gets power only when necessary. |
+| `WiFiPolicy::nextAutomaticMs()` | Step 12, #34 | The time of the next automatic connection. |
+| The close callbacks of `ScreenFirstRun`, `ScreenHelp`, `ScreenMenu`, `ScreenNewProject`, `ScreenProjects`, and `ScreenUsbStorage` | UX3, UX5 | Touch must exit each flow. Today only a key closes these screens. |
+| `Battery::getVoltage()` | Step 10, part 3 | The diagnostics report shows the voltage of the battery. |
+| `WiFiManager::getIPAddress()`, `getMacAddress()` | Step 10, part 3 | The report shows the addresses when Wi-Fi is on. |
+| `isTimeSynced()`, `soc_temperature::isAvailable()` | Step 10, part 3 | The report shows the state of the clock and of the sensor. |
+
+**The function stays, with a reason.**
+
+| Candidate | Reason |
+|-----------|--------|
+| `AudioManager`: `init()`, `deinit()`, `play()`, `playTask()`, `playBlocking()`, `playBlockingMutable()`, `setSpeakerVolume()`, `ensureReady()` | The Tab5 has a speaker and two microphones. The audio path stays closed until a sound plays (PR #43, issue #35). No plan step plays a sound, and `SPECS.md` has no sound. `TODO.md` has the question for the owner of the repository. |
+| `SecretsNVS::wipeAll()`, `clearGitHubToken()`, `clearOpenAIKey()`, and `eraseKey()` | Credential management. The plan keeps it. No screen calls it today. |
+| `tab5::I2CDevice::read()`, `readReg16()`, `writeReg16()`, `updateRegBits()`; `tab5::IOExpander::resetDisplayAndTouch()`, `setChargeEnable()`, `setExt5VEnable()`, `setLcdReset()`, `setSpeakerEnable()`, `setUsb5VEnable()` | The interface of the hardware of the board. The Board Support Package controls the display and the touch screen, and the firmware does not use the other peripherals today. |
+| `ProjectLibrary::updateProjectWordCount()` | A test marks the library dirty without a write to the card. |
+| `keepManuscriptBeforeRestore()` | The tests of the restore in two steps. |
+| `UndoStack::setLimits()` | The tests of the limits of the history. |
+| `ScreenMenu::itemButton()`, `itemLabel()`; `ScreenSettings::rowKey()`, `rowValue()`, `rowButton()`; `getKeyboardLayout()` | The tests of the screens. |
+| The destructors of the screens and of the dialogs; the move and the copy members of `SnapshotShare` | The compiler makes them. The screens live for the life of the firmware. |
+
+**Removed.** None of these has a caller, and no planned step needs it.
+
+| Removed | Note |
+|---------|------|
+| `usbHidSendReport()` | "Send to Computer" types through `send_text.cpp`. |
+| `hide()` of 15 screens | `UIApp` changes the screen with `showScreen()`. `hide()` stays where a caller needs it: the find bar, the Magic Bar, the prompt of the AI, the three dialogs, and the Back key of Settings. |
+| `ScreenSettings::goBack()`, `in_advanced_`, `updateCurrentValue()` | `goBack()` had a TODO for a return to the main settings. |
+| `ScreenEditor::loadContent()`, `getContent()` | The text goes through `setText()` and `getText()`. |
+| `ScreenAIPrompt::clearPrompt()` | No caller. |
+| `TextView::scrollToLine()`, `setLineHeight()`, `lineToPos()` | The view scrolls to the caret, and the line height comes from the font. UX2 decides how the user sets the spacing. |
+| `UIApp::stop()` and `running_` | The firmware does not stop the UI task. |
+| `PowerManager::requestPowerOff()` | The dialog of the power off calls `powerOff()`. |
+| `Battery::deinit()`, `isCritical()` | No caller. |
+| The shake detector of `ImuManager` | No screen set its callback. The IMU gives the orientation of the display. |
+| `Theme::getDefaultEditorFontId()`, `getEditorFontIndex()` | No caller. |
+| `WiFiManager::disconnect()` | The user turns Wi-Fi off with `setEnabled(false)`, which stops the stack. |
+| `WiFiPolicy::held()` | No caller. |
+| `MIPIDSI::deinit()` | It used handles that do not exist. `deinitLvglPort()` stays. |
+| The code of the ST7789 panel and the DSI code without the Board Support Package, in `mipi_dsi_display.cpp` | The device has the panel ST7123 through the Board Support Package. The simulator has the panel ILI9341 over SPI. |
+| `DisplayDriver::setRotation()`, `getDimensions()`, `setBacklight()`, `displayOn()`, `deinit()`, `getDisplay()` | No caller. |
+| `GitHubBackup::queueBackup(const std::string&, const std::string&)` | The callers pass a shared text. |
+| `ProjectLibrary::setLastOpenedProject()` | `touchProjectOpened()` sets the last project. |
+| `SessionState::clearEditorState()` | The firmware archives a project and does not delete it. The state file lets the project resume after a restore. |
+| `EditorCore::findNext()`, `findPrev()` | The find bar uses `find()`, which gives each match. |
+| `utf8::append()`, `appendChar()`, `encode()` | No caller in the firmware, in the tests, or in the tools. |
+| The second call of `Battery::init()` at boot | `PowerManager::init()` starts the battery monitor. |
+
+`HUDOverlay` is gone since `48875c3`: the HUD of the editor is in `screen_editor.cpp`.
+
+**The display fallback of the simulator.** `components/scribe_ui/display_driver.*` has two
+functions: `init()` makes the LVGL display with its draw buffers, and the flush callback
+reports the end of each flush at once. No pixel leaves the device. The fallback has no control
+for a flush to a panel, for the rotation, for the backlight, or for the power, and `init()`
+logs that. When the panel of the simulator and the fallback both fail, `UIApp::init()` returns
+`ESP_FAIL`: without a display, LVGL has no screen, and `app_main` does not start the UI tasks.
+The device has no fallback.
+
+**The result.** The two builds have no warning.
+
+| Binary | Before step 10 | After part 1 | Difference |
+|--------|----------------|--------------|------------|
+| Device | 6,943,632 bytes | 6,942,688 bytes | −944 bytes |
+| Simulator | 6,828,640 bytes | 6,827,392 bytes | −1,248 bytes |
+
+The binaries change little: the linker dropped most of the removed functions before. The gain
+is in the source: about 700 lines less, and each function that stays has a caller, a test that
+needs it, or a reason in the tables above.
+
+The tests of the screens cover the Back item of the Advanced settings: with the keys (Down
+around the list to Back, Up from the first item, then Enter) and with the touch screen, at each
+scale of the interface.
 
 ## 4. Chapter 1: USB Storage + .env Import
 

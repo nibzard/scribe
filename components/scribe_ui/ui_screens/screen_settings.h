@@ -32,7 +32,6 @@ public:
     void moveSelection(int delta);
     void adjustValue(int delta);
     void selectCurrent();
-    void goBack();
     bool handleBack();
 
     // Selects the row of the setting. The picker of another setting closes. A key that has no
@@ -66,7 +65,6 @@ private:
     lv_obj_t* picker_roller_ = nullptr;
 
     int selected_index_ = 0;
-    bool in_advanced_ = false;
     bool picker_active_ = false;
     int picker_index_ = 0;
     std::string picker_key_;
@@ -88,7 +86,6 @@ private:
     void createWidgets();
     void rebuildList();
     void updateSelection();
-    void updateCurrentValue();
     void applyTheme();
     void showPicker(const std::string& key);
     void hidePicker();

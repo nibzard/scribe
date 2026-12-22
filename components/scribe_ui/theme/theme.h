@@ -96,12 +96,10 @@ int rowButtonGap();
 int rowButtonOffset(int index, int count);
 
 // Font helpers
-const char* getDefaultEditorFontId();
 const char* getEditorFontLabelKey(const char* id);
 const char* getNextEditorFontId(const char* current_id, int delta);
 size_t getEditorFontCount();
 const char* getEditorFontIdByIndex(size_t index);
-int getEditorFontIndex(const char* id);
 const lv_font_t* getEditorFont(const char* font_id, int size_px);
 const lv_font_t* getUIFont(UiFontRole role);
 int clampEditorFontSize(int size_px);

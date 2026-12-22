@@ -441,37 +441,6 @@ esp_err_t WiFiManager::connect(const std::string& ssid, const std::string& passw
 #endif
 }
 
-esp_err_t WiFiManager::disconnect() {
-#if SCRIBE_WIFI_AVAILABLE
-    if (!enabled_.load()) {
-        return ESP_ERR_INVALID_STATE;
-    }
-
-    ESP_LOGI(TAG, "Disconnecting WiFi...");
-    // The driver does not start an attempt again after this call.
-    connect_requested_.store(false);
-    clearPendingConfig();
-
-    const bool was_connected = connected_.exchange(false);
-    if (stack_inited_.load() && (was_connected || isAttemptActive())) {
-        esp_err_t ret = esp_wifi_disconnect();
-        if (ret != ESP_OK) {
-            ESP_LOGW(TAG, "Disconnect failed: %s", esp_err_to_name(ret));
-        }
-    }
-    link_up_.store(false);
-    setTargetSsid("");
-
-    if (was_connected) {
-        notifyStatus(false, "");
-    }
-
-    return ESP_OK;
-#else
-    return ESP_ERR_NOT_SUPPORTED;
-#endif
-}
-
 std::string WiFiManager::getMacAddress() const {
 #if SCRIBE_WIFI_AVAILABLE
     uint8_t mac[6];

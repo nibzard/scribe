@@ -203,12 +203,6 @@ void ScreenExport::show() {
     }
 }
 
-void ScreenExport::hide() {
-    if (close_cb_) {
-        close_cb_();
-    }
-}
-
 void ScreenExport::moveSelection(int delta) {
     int count = static_cast<int>(buttons_.size());
     if (count <= 0) return;

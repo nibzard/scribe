@@ -52,10 +52,8 @@ public:
     // Wake from sleep
     esp_err_t wake();
 
-    // Request power off (shows confirmation first)
-    esp_err_t requestPowerOff();
-
-    // Force power off
+    // Power off. The caller showed the confirmation, saved the document, wrote the
+    // settings, and unmounted the SD card.
     esp_err_t powerOff();
 
     // Register wake callback

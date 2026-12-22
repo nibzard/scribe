@@ -16,7 +16,6 @@ public:
 
     void init();
     void show();
-    void hide();
 
     void setExportCallback(ExportCallback cb) { export_cb_ = cb; }
     void setCloseCallback(CloseCallback cb) { close_cb_ = cb; }

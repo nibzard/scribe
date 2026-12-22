@@ -18,7 +18,6 @@ public:
 
     void init();
     void show();
-    void hide();
 
     void setDismissCallback(DismissCallback cb) { dismiss_cb_ = std::move(cb); }
     void setLayoutChangeCallback(LayoutChangeCallback cb) { layout_change_cb_ = std::move(cb); }

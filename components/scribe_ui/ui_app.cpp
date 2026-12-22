@@ -359,17 +359,17 @@ esp_err_t UIApp::init() {
             .height = 240,
             .rotation = 0,
             .double_buffer = true,
-            .buffer_size = 0,
-            .partial_refresh = false
+            .buffer_size = 0
         };
 
         ret = DisplayDriver::init(disp_config);
         if (ret != ESP_OK) {
-            ESP_LOGW(TAG, "Generic display driver also failed: %s", esp_err_to_name(ret));
-            ESP_LOGW(TAG, "UI will continue but may not display correctly");
-        } else {
-            ESP_LOGI(TAG, "Generic display driver initialized");
+            // Without a display, LVGL has no screen. As on the device, app_main does not
+            // start the UI tasks after this error.
+            ESP_LOGE(TAG, "The display fallback failed: %s", esp_err_to_name(ret));
+            return ESP_FAIL;
         }
+        ESP_LOGI(TAG, "Headless display fallback initialized");
 #endif
     }
 
@@ -705,21 +705,12 @@ esp_err_t UIApp::init() {
 }
 
 esp_err_t UIApp::start() {
-    if (running_) return ESP_OK;
-
-    running_ = true;
-
     // Start LVGL task
     if (lvgl_ready_ && !lvgl_port_enabled_) {
         xTaskCreate(lvgl_tick_task, "lvgl_tick", 16384, nullptr, 5, nullptr);
     }
 
     ESP_LOGI(TAG, "UI started");
-    return ESP_OK;
-}
-
-esp_err_t UIApp::stop() {
-    running_ = false;
     return ESP_OK;
 }
 

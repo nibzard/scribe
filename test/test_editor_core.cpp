@@ -263,7 +263,7 @@ void test_undo_redo_delete_char(void) {
 // Find and Utility Tests
 // ============================================================================
 
-void test_find_helpers(void) {
+void test_find_gives_each_match_without_overlap(void) {
     EditorCore editor;
     editor.load("aba aba");
 
@@ -274,9 +274,11 @@ void test_find_helpers(void) {
     TEST_ASSERT_EQUAL(4, matches[1].start);
     TEST_ASSERT_EQUAL(7, matches[1].end);
 
-    TEST_ASSERT_EQUAL(4, editor.findNext("aba", 1));
-    TEST_ASSERT_EQUAL(0, editor.findPrev("aba", 3));
-    TEST_ASSERT_EQUAL(4, editor.findPrev("aba", 6));
+    // An empty text and a missing text give no match. Matches do not overlap.
+    TEST_ASSERT_EQUAL(0, editor.find("").size());
+    TEST_ASSERT_EQUAL(0, editor.find("none").size());
+    editor.load("aaaa");
+    TEST_ASSERT_EQUAL(2, editor.find("aa").size());
 }
 
 // ============================================================================
@@ -969,7 +971,7 @@ int main(void) {
     RUN_TEST(test_delete_word_backward);
     RUN_TEST(test_undo_redo_insert_sequence);
     RUN_TEST(test_undo_redo_delete_char);
-    RUN_TEST(test_find_helpers);
+    RUN_TEST(test_find_gives_each_match_without_overlap);
     RUN_TEST(test_utf8_backspace_removes_one_character);
     RUN_TEST(test_utf8_forward_delete_removes_one_character);
     RUN_TEST(test_utf8_cursor_moves_by_character);

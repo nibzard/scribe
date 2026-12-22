@@ -106,14 +106,14 @@ public:
         return refused;
     }
 
-    // Find
+    // The matches of a text in the document, in order and without overlap. A match can start
+    // inside a multi-byte character: `moveCursor` then puts the caret at the start of that
+    // character.
     struct Match {
         size_t start;
         size_t end;
     };
     std::vector<Match> find(const std::string& query) const;
-    size_t findNext(const std::string& query, size_t from) const;
-    size_t findPrev(const std::string& query, size_t from) const;
 
     // State accessors
     const Cursor& getCursor() const { return cursor_; }

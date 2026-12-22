@@ -99,7 +99,7 @@ static const char* orientationLabel(int value) {
 static_assert(SettingsDefaults::kKeyboardLayoutCount == kKeyboardLayoutCount,
               "SettingsDefaults and keymap.h name the same keyboard layouts");
 
-ScreenSettings::ScreenSettings() : screen_(nullptr), selected_index_(0), in_advanced_(false) {
+ScreenSettings::ScreenSettings() : screen_(nullptr), selected_index_(0) {
 }
 
 ScreenSettings::~ScreenSettings() {
@@ -302,7 +302,7 @@ void ScreenSettings::selectCurrent() {
     const std::string& key = item_keys_[selected_index_];
 
     if (key == "back") {
-        goBack();
+        hide();
         return;
     }
     if (key == "advanced") {
@@ -372,15 +372,6 @@ lv_obj_t* ScreenSettings::rowButton(size_t index) const {
     return buttons_[index];
 }
 
-void ScreenSettings::goBack() {
-    if (in_advanced_) {
-        in_advanced_ = false;
-        // TODO: Return to main settings
-    } else {
-        hide();
-    }
-}
-
 bool ScreenSettings::handleBack() {
     if (picker_active_) {
         hidePicker();
@@ -399,10 +390,6 @@ void ScreenSettings::updateSelection() {
     }
     ensureSelectionVisible();
     lv_obj_invalidate(settings_list_);
-}
-
-void ScreenSettings::updateCurrentValue() {
-    rebuildList();
 }
 
 void ScreenSettings::showPicker(const std::string& key) {

@@ -309,8 +309,3 @@ void ScreenFirstRun::show() {
     lv_screen_load(screen_);
 }
 
-void ScreenFirstRun::hide() {
-    if (dismiss_cb_) {
-        dismiss_cb_();
-    }
-}

@@ -137,38 +137,12 @@ bool usbHidDeviceIsInstalled() {
     return s_initialized.load();
 }
 
-esp_err_t usbHidSendReport(uint8_t modifier, const uint8_t keycode[6]) {
-    if (!s_initialized) {
-        return ESP_ERR_INVALID_STATE;
-    }
-
-    // Build HID report: modifier, reserved, 6 keycodes
-    uint8_t report[8] = {modifier, 0};
-    if (keycode) {
-        for (int i = 0; i < 6; i++) {
-            report[2 + i] = keycode[i] ? keycode[i] : 0;
-        }
-    }
-
-    // Send report (tinyusb task runs automatically)
-    if (!tud_hid_ready()) {
-        return ESP_ERR_INVALID_STATE;
-    }
-
-    tud_hid_report(0, report, sizeof(report));
-    return ESP_OK;
-}
-
 #else
 esp_err_t initUsbHidDevice() {
     return ESP_ERR_NOT_SUPPORTED;
 }
 
 esp_err_t deinitUsbHidDevice() {
-    return ESP_ERR_NOT_SUPPORTED;
-}
-
-esp_err_t usbHidSendReport(uint8_t modifier, const uint8_t keycode[6]) {
     return ESP_ERR_NOT_SUPPORTED;
 }
 

@@ -15,15 +15,8 @@ public:
     // Initialize the editor screen
     void init();
 
-    // Show/hide screen
+    // Show the screen
     void show();
-    void hide();
-
-    // Load document content
-    void loadContent(const std::string& content);
-
-    // Get current content
-    std::string getContent() const;
 
     // Set editor core reference. The screen gets the row navigation of the editor.
     void setEditorCore(EditorCore* editor);

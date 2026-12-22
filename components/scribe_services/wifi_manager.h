@@ -1,5 +1,5 @@
 // WiFi manager. Three kinds of tasks call this class:
-// - the UI task calls `setEnabled()`, `startScan()`, `connect()` and `disconnect()`,
+// - the UI task calls `setEnabled()`, `startScan()` and `connect()`,
 // - the event task of the system calls `handleWiFiEvent()` and `handleIPEvent()`. They only
 //   change the state and send a message to the worker task,
 // - the worker task of this class runs the logic, the connection attempts, and the callbacks.
@@ -99,10 +99,6 @@ public:
     //  - ESP_ERR_INVALID_STATE: WiFi is off
     //  - ESP_ERR_INVALID_ARG: the name or the password has an invalid length
     esp_err_t connect(const std::string& ssid, const std::string& password);
-
-    // Disconnect. The device does not connect again until the user selects a network, or
-    // the driver starts again.
-    esp_err_t disconnect();
 
     // Register status change callback
     void setStatusCallback(WiFiStatusCallback callback);

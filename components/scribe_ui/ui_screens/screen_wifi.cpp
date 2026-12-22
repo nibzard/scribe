@@ -168,12 +168,6 @@ void ScreenWiFi::show() {
     }
 }
 
-void ScreenWiFi::hide() {
-    if (back_cb_) {
-        back_cb_();
-    }
-}
-
 void ScreenWiFi::updateStatus(bool enabled, bool connected, const char* ssid,
                               const char* connecting_ssid) {
     wifi_enabled_ = enabled;

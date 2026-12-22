@@ -624,18 +624,6 @@ bool GitHubBackup::isConfigured() const {
     return configuredLocked();
 }
 
-esp_err_t GitHubBackup::queueBackup(const std::string& project_id, const std::string& content) {
-    // A check before the copy: most saves come here.
-    if (!enabled_.load() || content.size() > kMaxContentBytes) {
-        return enabled_.load() ? ESP_ERR_INVALID_SIZE : ESP_OK;
-    }
-    auto* copy = new (std::nothrow) std::string(content);
-    if (!copy) {
-        return ESP_ERR_NO_MEM;
-    }
-    return queueBackup(project_id, std::shared_ptr<const std::string>(copy));
-}
-
 esp_err_t GitHubBackup::queueBackup(const std::string& project_id,
                                     std::shared_ptr<const std::string> content) {
     if (!enabled_.load()) {

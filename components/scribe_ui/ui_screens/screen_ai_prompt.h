@@ -18,7 +18,6 @@ public:
 
     bool isVisible() const { return visible_; }
 
-    void clearPrompt();
     void appendPromptText(const std::string& text);
     void backspacePrompt();
     std::string getPrompt() const;

@@ -410,23 +410,20 @@ void test_a_file_over_the_limit_stays_on_the_card() {
 // The session state
 // ============================================================================
 
-void test_session_state_save_load_and_clear() {
+void test_session_state_save_and_load() {
     SessionState& session = SessionState::getInstance();
     EditorState state;
     state.cursor_pos = 42;
     state.scroll_offset = 300;
     state.last_edit_time = 1700000000ULL;
     TEST_ASSERT_EQUAL(ESP_OK, session.saveEditorState(kProject, state));
+    TEST_ASSERT_TRUE(fileExists(kStateFile));
 
     EditorState loaded;
     TEST_ASSERT_EQUAL(ESP_OK, session.loadEditorState(kProject, loaded));
     TEST_ASSERT_EQUAL(state.cursor_pos, loaded.cursor_pos);
     TEST_ASSERT_EQUAL(state.scroll_offset, loaded.scroll_offset);
     TEST_ASSERT_EQUAL(state.last_edit_time, loaded.last_edit_time);
-
-    TEST_ASSERT_EQUAL(ESP_OK, session.clearEditorState(kProject));
-    TEST_ASSERT_FALSE(fileExists(kStateFile));
-    TEST_ASSERT_EQUAL(ESP_ERR_NOT_FOUND, session.clearEditorState(kProject));
 }
 
 void test_session_state_load_of_a_missing_file_leaves_the_state() {
@@ -964,7 +961,7 @@ int main() {
     RUN_TEST(test_a_file_over_the_limit_stays_on_the_card);
     RUN_TEST(test_power_cut_inside_a_settings_write);
     RUN_TEST(test_power_cut_inside_a_library_write);
-    RUN_TEST(test_session_state_save_load_and_clear);
+    RUN_TEST(test_session_state_save_and_load);
     RUN_TEST(test_session_state_load_of_a_missing_file_leaves_the_state);
     RUN_TEST(test_session_state_save_keeps_the_file_when_the_write_fails);
     RUN_TEST(test_session_state_reports_a_broken_read_as_an_error);

@@ -17,6 +17,7 @@
 
 #include "keymap.h"
 #include "localization.h"
+#include "screen_advanced.h"
 #include "screen_first_run.h"
 #include "screen_menu.h"
 #include "screen_settings.h"
@@ -705,9 +706,7 @@ void test_first_run_shows_the_tip_the_layout_and_the_way_to_continue(void) {
     TEST_ASSERT_EQUAL_INT(static_cast<int>(KeyboardLayout::US), probe.screen.keyboardLayout());
     TEST_ASSERT_EQUAL_STRING("US (English)", probe.screen.layoutValueText());
     TEST_ASSERT_EQUAL_STRING(layoutName(static_cast<int>(KeyboardLayout::HR)), "Croatian (QWERTZ)");
-    // Esc and Enter leave the screen.
-    probe.screen.hide();
-    TEST_ASSERT_EQUAL_INT(1, probe.dismissed);
+    // Esc and Enter leave the screen through the app (`UIApp` handles the two keys itself).
 }
 
 // Left and Right step through the layouts and wrap. Each step reports the layout itself.
@@ -1100,6 +1099,114 @@ void test_each_character_of_the_strings_has_a_glyph_in_each_font(void) {
 }
 
 // ============================================================================
+// The Advanced settings screen
+// ============================================================================
+
+// The button of the list with the given text, or null.
+lv_obj_t* listButtonWithText(lv_obj_t* list, const char* text) {
+    const uint32_t count = lv_obj_get_child_count(list);
+    for (uint32_t i = 0; i < count; ++i) {
+        lv_obj_t* child = lv_obj_get_child(list, i);
+        if (std::string(lv_list_get_button_text(list, child)) == text) {
+            return child;
+        }
+    }
+    return nullptr;
+}
+
+// "Back" is the last item of the Advanced settings. The keys reach it and run it, and a touch
+// on it runs it too. The Bluetooth keyboard is off in the tests of the host, thus the screen
+// has seven items here.
+void test_advanced_back_goes_back_with_the_keys_and_with_a_touch(void) {
+    ScreenAdvanced screen;
+    int backs = 0;
+    std::vector<std::string> destinations;
+    screen.init();
+    screen.setBackCallback([&] { ++backs; });
+    screen.setNavigateCallback([&](const char* destination) { destinations.emplace_back(destination); });
+    screen.show();
+    ui_test::runFor(50);
+
+    // The list is the second child of the screen, below the title.
+    lv_obj_t* list = lv_obj_get_child(lv_screen_active(), 1);
+    TEST_ASSERT_EQUAL_UINT32(7, lv_obj_get_child_count(list));
+    lv_obj_t* back = lv_obj_get_child(list, 6);
+    TEST_ASSERT_EQUAL_STRING(Strings::getInstance().get("settings.back"), lv_list_get_button_text(list, back));
+
+    // The selection starts at the first item. Down moves it one row each time and wraps.
+    TEST_ASSERT_TRUE(lv_obj_has_state(lv_obj_get_child(list, 0), LV_STATE_CHECKED));
+    for (int i = 1; i <= 7; ++i) {
+        screen.moveSelection(1);
+        TEST_ASSERT_TRUE(lv_obj_has_state(lv_obj_get_child(list, i % 7), LV_STATE_CHECKED));
+    }
+    TEST_ASSERT_FALSE(lv_obj_has_state(back, LV_STATE_CHECKED));
+    // Up from the first item wraps to "Back". Enter runs it.
+    screen.moveSelection(-1);
+    TEST_ASSERT_TRUE(lv_obj_has_state(back, LV_STATE_CHECKED));
+    screen.selectCurrent();
+    TEST_ASSERT_EQUAL_INT(1, backs);
+    TEST_ASSERT_TRUE(listButtonWithText(list, Strings::getInstance().get("settings.back")) == back);
+    TEST_ASSERT_TRUE(destinations.empty());
+
+    // The selection goes back to the first item. A touch on "Back" runs it and does not move
+    // the selection to another item first.
+    screen.moveSelection(1);
+    TEST_ASSERT_TRUE(lv_obj_has_state(lv_obj_get_child(list, 0), LV_STATE_CHECKED));
+    TEST_ASSERT_FALSE(lv_obj_has_state(back, LV_STATE_CHECKED));
+    showRow(back);
+    int x = 0;
+    int y = 0;
+    ui_test::center(back, x, y);
+    ui_test::tap(x, y);
+    TEST_ASSERT_EQUAL_INT(2, backs);
+    TEST_ASSERT_TRUE(destinations.empty());
+    // A touch on another item runs that item, not "Back".
+    lv_obj_t* diagnostics = listButtonWithText(list, Strings::getInstance().get("settings.diagnostics"));
+    TEST_ASSERT_NOT_NULL(diagnostics);
+    showRow(diagnostics);
+    ui_test::center(diagnostics, x, y);
+    ui_test::tap(x, y);
+    TEST_ASSERT_EQUAL_INT(2, backs);
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(1, static_cast<uint32_t>(destinations.size()),
+                                     "one destination: diagnostics");
+    if (destinations.size() == 1) {
+        TEST_ASSERT_EQUAL_STRING("diagnostics", destinations[0].c_str());
+    }
+    TEST_ASSERT_TRUE(lv_obj_has_state(diagnostics, LV_STATE_CHECKED));
+}
+
+// The list of the Advanced settings shows its last item, "Back", at each scale of the
+// interface, and a tap on it reaches the item and not the border of the list.
+void test_advanced_back_is_reachable_at_each_ui_scale(void) {
+    static const int scales[] = {50, 75, 100, 125, 150};
+    for (int scale : scales) {
+        ui_test::begin();
+        Theme::setUiScalePercent(scale);
+        ScreenAdvanced screen;
+        int backs = 0;
+        screen.init();
+        screen.setBackCallback([&] { ++backs; });
+        screen.show();
+        ui_test::runFor(50);
+        lv_obj_t* list = lv_obj_get_child(lv_screen_active(), 1);
+        lv_obj_t* back = lv_obj_get_child(list, lv_obj_get_child_count(list) - 1);
+        showRow(back);
+        char message[96];
+        std::snprintf(message, sizeof(message), "scale %d: the list is on the display", scale);
+        TEST_ASSERT_TRUE_MESSAGE(isOnTheDisplay(list), message);
+        std::snprintf(message, sizeof(message), "scale %d: \"Back\" is in view", scale);
+        TEST_ASSERT_TRUE_MESSAGE(isVisibleInList(list, back), message);
+        int x = 0;
+        int y = 0;
+        ui_test::center(back, x, y);
+        ui_test::tap(x, y);
+        std::snprintf(message, sizeof(message), "scale %d: a touch on \"Back\" goes back", scale);
+        TEST_ASSERT_EQUAL_INT_MESSAGE(1, backs, message);
+        if (scale == 100) ui_test::shot("advanced");
+    }
+}
+
+// ============================================================================
 // The memory of the screens
 // ============================================================================
 
@@ -1238,6 +1345,8 @@ int main(void) {
     RUN_TEST(test_first_run_the_row_works_without_the_app);
     RUN_TEST(test_first_run_the_row_is_reachable_on_a_small_display);
     RUN_TEST(test_first_run_the_tip_is_above_the_row_on_the_device);
+    RUN_TEST(test_advanced_back_goes_back_with_the_keys_and_with_a_touch);
+    RUN_TEST(test_advanced_back_is_reachable_at_each_ui_scale);
     RUN_TEST(test_first_run_fits_at_each_ui_scale);
     RUN_TEST(test_the_list_and_the_menu_fit_at_each_ui_scale);
     RUN_TEST(test_each_string_key_of_the_sources_is_in_en_json);

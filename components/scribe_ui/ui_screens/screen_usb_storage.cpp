@@ -97,12 +97,6 @@ void ScreenUsbStorage::show() {
     lv_screen_load(screen_);
 }
 
-void ScreenUsbStorage::hide() {
-    if (back_cb_) {
-        back_cb_();
-    }
-}
-
 void ScreenUsbStorage::setConnected(bool connected) {
     connected_ = connected;
     updateStatusLabel();

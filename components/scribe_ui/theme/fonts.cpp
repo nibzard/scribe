@@ -445,10 +445,6 @@ int rowButtonOffset(int index, int count) {
     return steps * (rowButtonWidth(count) + rowButtonGap()) / 2;
 }
 
-const char* getDefaultEditorFontId() {
-    return kDefaultEditorFontId;
-}
-
 const char* getEditorFontLabelKey(const char* id) {
     const FontFamilyDefinition* family = findFontFamily(id);
     if (family) {
@@ -481,10 +477,6 @@ const char* getEditorFontIdByIndex(size_t index) {
         return kDefaultEditorFontId;
     }
     return kFontFamilies[index].id;
-}
-
-int getEditorFontIndex(const char* id) {
-    return static_cast<int>(getFontFamilyIndex(id ? id : kDefaultEditorFontId));
 }
 
 int clampEditorFontSize(int size_px) {

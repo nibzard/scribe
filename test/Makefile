@@ -171,9 +171,10 @@ UI_CXXFLAGS = $(CXXFLAGS) -I$(UI_DIR) -I$(UI_VERSION_DIR) -I$(LVGL_DIR) -I$(LVGL
 
 # The screens that need no device service. The other screens (Wi-Fi, backup, diagnostics, and
 # so on) include the headers of the services.
-UI_SCREEN_NAMES = confirm_dialog dialog_power_off screen_ai_prompt screen_editor screen_export \
-                  screen_find screen_first_run screen_help screen_menu screen_new_project \
-                  screen_projects screen_recovery screen_settings screen_usb_storage
+UI_SCREEN_NAMES = confirm_dialog dialog_power_off screen_advanced screen_ai_prompt screen_editor \
+                  screen_export screen_find screen_first_run screen_help screen_menu \
+                  screen_new_project screen_projects screen_recovery screen_settings \
+                  screen_usb_storage
 UI_SCREENS = $(addsuffix .cpp,$(addprefix $(COMPONENTS)/scribe_ui/ui_screens/,$(UI_SCREEN_NAMES)))
 UI_DIR_SOURCES = $(COMPONENTS)/scribe_ui/key_input.cpp $(COMPONENTS)/scribe_ui/ui_dialog.cpp \
                  $(COMPONENTS)/scribe_ui/theme/theme.cpp $(COMPONENTS)/scribe_ui/theme/fonts.cpp \

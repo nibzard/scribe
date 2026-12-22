@@ -92,12 +92,6 @@ void ScreenDiagnostics::show() {
     refreshData();
 }
 
-void ScreenDiagnostics::hide() {
-    if (close_cb_) {
-        close_cb_();
-    }
-}
-
 void ScreenDiagnostics::refreshData() {
     updateSystemInfo();
 }

@@ -16,7 +16,6 @@ public:
 
     void init();
     void show();
-    void hide();
     void moveSelection(int delta);
     void selectCurrent();
 

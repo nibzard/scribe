@@ -18,7 +18,6 @@ public:
 
     void init();
     void show();
-    void hide();
 
     // Set menu items
     void setItems(const MenuItem* items, size_t count);

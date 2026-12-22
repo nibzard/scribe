@@ -17,7 +17,8 @@ Thanks for your interest in contributing to Scribe.
 - After a change of a screen, run the tests of the screens: `make -C test ui`. They need the LVGL of `managed_components/`, which `idf.py reconfigure` puts there. `DOCS.MD` has the details.
 - Run `idf.py build` for compile validation.
 - Add or update tests when behavior changes are non-trivial.
-- Run `python3 -m unittest tools/test_forgejo.py` after a change of `tools/forgejo.py`.
+- Run `python3 -m unittest tools/test_forgejo.py` after a change of `tools/forgejo.py`, and
+  `python3 -m unittest tools/test_unused_code.py` after a change of `tools/unused_code.py`.
 
 ## Issues and pull requests
 - The host is Forgejo: `https://git.aor.fyi/nibzard/scribe`. Open issues and pull requests there. The host needs an account: ask the owner of the repository.

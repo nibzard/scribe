@@ -88,32 +88,6 @@ inline uint32_t decodeAt(const std::string& text, size_t pos, size_t* length = n
     return cp;
 }
 
-// Appends `cp` to `out` as UTF-8. An invalid code point gives U+FFFD.
-inline void append(std::string& out, uint32_t cp) {
-    if (cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF)) cp = 0xFFFD;
-    if (cp < 0x80) {
-        out.push_back(static_cast<char>(cp));
-    } else if (cp < 0x800) {
-        out.push_back(static_cast<char>(0xC0 | (cp >> 6)));
-        out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
-    } else if (cp < 0x10000) {
-        out.push_back(static_cast<char>(0xE0 | (cp >> 12)));
-        out.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
-        out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
-    } else {
-        out.push_back(static_cast<char>(0xF0 | (cp >> 18)));
-        out.push_back(static_cast<char>(0x80 | ((cp >> 12) & 0x3F)));
-        out.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
-        out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
-    }
-}
-
-// Appends the character at `pos` of `text` to `out`.
-inline void appendChar(std::string& out, const std::string& text, size_t pos) {
-    size_t len = charLengthAt(text, pos);
-    if (len > 0) out.append(text, pos, len);
-}
-
 // True for spaces, tabs, newlines, and the Unicode spaces that occur in text. A no-break space
 // (U+00A0, U+2007, U+202F) gives false, because it is part of a word.
 inline bool isSpace(uint32_t cp) {
@@ -155,13 +129,6 @@ inline size_t countChars(const std::string& text, size_t start, size_t end) {
         count++;
     }
     return count;
-}
-
-// UTF-8 encoding of one code point. An invalid code point gives U+FFFD.
-inline std::string encode(uint32_t cp) {
-    std::string out;
-    append(out, cp);
-    return out;
 }
 
 }  // namespace utf8

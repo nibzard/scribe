@@ -1118,24 +1118,28 @@ All software components are fully implemented and wired together, including:
 - Complete HUD overlay with color-coded states
 - Complete Toast notification system
 - Complete theme system with light/dark modes
-- Complete display driver abstraction with buffer management
-- Complete MIPI-DSI display driver with ST7789/ILI9341 panel support
-- Complete SPI interface for display communication
+- Display of the device: panel ST7123 over MIPI-DSI through the Board Support Package of
+  the Tab5, with the LVGL port (`components/scribe_ui/mipi_dsi_display.*`). The touch screen
+  is GT911 or ST7123.
+- Display of the simulator: panel ILI9341 over SPI. The device and the simulator have no
+  other panel driver.
 - Complete recovery of a save that a power loss stopped
 - Complete battery monitoring with the INA226 power monitor and charging detection
 - All screens and navigation
 
 Hardware integration notes:
 - GPIO pin assignments are configurable and documented in code
-- Panel-specific initialization sequences are implemented
-- Orientation control is supported
-- Backlight control interface is provided
-- Display fallback chain: MIPI-DSI → Generic driver
+- The Board Support Package of the Tab5 has the initialization sequences of the panel of the
+  device. `mipi_dsi_display.cpp` has the commands of the panel ILI9341 for the simulator.
+- Orientation control and backlight control: `components/scribe_ui/mipi_dsi_display.h`
+- Display fallback for the simulator only, without a panel: LVGL draws in its buffers, and no
+  pixel leaves the device. There is no flush to a panel, no rotation, no backlight, and no
+  power control. The device has no fallback: the firmware stops when its panel does not start.
 - Battery monitoring reads the INA226 power monitor over I2C (Inter-Integrated Circuit)
 
 Hardware testing and validation remaining:
 1. Verify GPIO pin assignments match Tab5 hardware (display, battery, USB)
-2. Adjust SPI frequency for optimal performance
+2. Adjust the SPI frequency of the simulator for the best display speed
 3. Fine-tune display timings if needed
 4. Integration and performance tests (require hardware)
 5. Touch controller check on the device (landscape and portrait)

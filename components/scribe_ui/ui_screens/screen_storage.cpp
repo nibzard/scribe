@@ -150,12 +150,6 @@ void ScreenStorage::show() {
     }
 }
 
-void ScreenStorage::hide() {
-    if (back_cb_) {
-        back_cb_();
-    }
-}
-
 void ScreenStorage::moveSelection(int delta) {
     if (busy_ || confirm_dialog_) return;
     int count = static_cast<int>(buttons_.size());

@@ -20,10 +20,6 @@ void WiFiPolicy::release(Holder holder) {
     holder_[static_cast<int>(holder)] = false;
 }
 
-bool WiFiPolicy::held(Holder holder) const {
-    return holder_[static_cast<int>(holder)];
-}
-
 bool WiFiPolicy::anyHolder() const {
     for (int i = 0; i < kHolderCount; i++) {
         if (holder_[i]) {

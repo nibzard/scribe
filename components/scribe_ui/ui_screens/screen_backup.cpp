@@ -245,11 +245,6 @@ void ScreenBackup::show() {
     KeyInput::setFormFocus(form_objects_, form_count_, focus_);
 }
 
-void ScreenBackup::hide() {
-    // Remove the mark of the focus.
-    KeyInput::setFormFocus(form_objects_, form_count_, -1);
-}
-
 void ScreenBackup::layoutWidgets() {
     if (!screen_) {
         return;

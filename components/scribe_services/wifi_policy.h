@@ -37,7 +37,6 @@ public:
     // A request needs the connection. The connection stays on until `release`.
     void hold(Holder holder);
     void release(Holder holder);
-    bool held(Holder holder) const;
     // True while at least one request holds the connection
     bool hasHolder() const { return anyHolder(); }
 

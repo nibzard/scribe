@@ -447,18 +447,6 @@ std::vector<EditorCore::Match> EditorCore::find(const std::string& query) const 
     return matches;
 }
 
-size_t EditorCore::findNext(const std::string& query, size_t from) const {
-    if (query.empty()) return from;
-    const size_t pos = text_cache_.find(query, from);
-    return (pos != std::string::npos) ? pos : from;
-}
-
-size_t EditorCore::findPrev(const std::string& query, size_t from) const {
-    if (query.empty()) return from;
-    const size_t pos = text_cache_.rfind(query, from);
-    return (pos != std::string::npos) ? pos : from;
-}
-
 // ============================================================================
 // Counts and cursor line
 // ============================================================================

@@ -1427,10 +1427,8 @@ extern "C" void app_main(void)
         ESP_LOGW(TAG, "The project list is not available: %s", esp_err_to_name(ret));
     }
 
-    // Initialize battery monitor. The HUD shows the first value.
-    Battery::getInstance().init();
-
-    // Initialize power manager
+    // Initialize power manager. It also starts the battery monitor: the HUD shows the first
+    // value.
     PowerManager& power = PowerManager::getInstance();
     power.init();
 

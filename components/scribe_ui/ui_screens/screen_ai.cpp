@@ -222,14 +222,6 @@ void ScreenAI::show() {
     KeyInput::setFormFocus(form_objects_, form_count_, focus_);
 }
 
-void ScreenAI::hide() {
-    // Remove the mark of the focus, so that the cursor of the field stops to blink.
-    KeyInput::setFormFocus(form_objects_, form_count_, -1);
-    if (back_cb_) {
-        back_cb_();
-    }
-}
-
 void ScreenAI::rebuildForm() {
     form_count_ = 0;
     form_objects_[form_count_++] = api_key_input_;

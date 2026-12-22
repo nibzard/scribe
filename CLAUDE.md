@@ -45,12 +45,15 @@ cmake -S test -B build-host-tests && cmake --build build-host-tests   # the same
 ctest --test-dir build-host-tests --output-on-failure
 make -C test ui                 # the tests of the screens, on LVGL without a display. They need managed_components/ (after `idf.py reconfigure`), or LVGL_DIR=<path>.
 make -C test benchmark          # the benchmark of the editor. `run` and the CI do not build it: run it after a change to `EditorCore`.
+python3 -m unittest tools/test_forgejo.py tools/test_unused_code.py   # the tests of the tools in `tools/`.
 ```
 Add a new host test to `test/Makefile` and to the host branch of `test/CMakeLists.txt`. The CI workflow builds the tests with CMake. A test that reads files of the repository gets the root path from `SCRIBE_ROOT`; the working directory of a test changes.
 
 A storage test (`test_storage_*`, `test_file_utils`) runs the storage code on a card that is a folder under `/tmp`. The headers in `test/host/` stand in for the ESP-IDF headers. `test/host/fat_card.h` is the card: `openCard()` in `setUp()`, `closeCard()` in `tearDown()`, then `failCall()`, `shortWrite()`, `shortRead()` or `powerCut()` before the call. The storage code calls the C library through `scribe::fileIo()` in `components/scribe_storage/file_io.h`; a new file function in the storage code goes through that table. A test with `test_known_gap_` in its name pins a defect of `docs/plans/remediation.md` until the step that fixes it lands; no test has that name today.
 
 The tests of the screens (`test/test_ui_screens.cpp`) run the screens of `scribe_ui` on LVGL without a display. A pointer stands in for the touch screen, and a test reads the objects and their coordinates (`test/ui/ui_test_support.h`). `UI_SCREEN_NAMES` in `test/Makefile` and `SCRIBE_UI_SCREEN_NAMES` in `test/CMakeLists.txt` name the screens that the tests compile: change the two lists together. `SCRIBE_UI_SHOTS=<folder>` writes an image of some screens; `convert name.ppm name.png` shows one. `SCRIBE_UI_TREE=1` prints the objects with their coordinates.
+
+Dead code: `python3 tools/unused_code.py build/scribe.map --name <text>` lists the functions with that text that the linker drops. A function in the list has no caller in that build. Before you remove one, look for a host test that needs it and for a step of `docs/plans/remediation.md` that will use it. `DOCS.MD` section 3.11 has the limits of the list and the decisions of the candidates.
 
 ## Architecture
 

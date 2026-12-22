@@ -461,3 +461,22 @@ need the device are in `docs/plans/remediation.md` and in `/notes/`.
   goes through `LV_EVENT_LONG_PRESSED` to the indev callbacks and to the object. After the
   long press, the release still sends `LV_EVENT_CLICKED`. A test that holds a pointer needs
   `lv_indev_get_active_obj()` (it takes no argument).
+- **The linker map is the source for dead code.** A search by name misses the function that
+  a callback reaches and stops at the first false friend. `build/scribe.map` lists the
+  sections that the linker drops under "Discarded input sections". The list has a trap: the
+  compiler puts each inline function of a header in every file that includes it, and the
+  linker drops all the copies but one. `utf8::decodeAt` is in the list four times and is not
+  dead. A function is dead when no ELF has a copy: compare the list with
+  `riscv32-esp-elf-nm --defined-only` on the two ELF files. `tools/unused_code.py` reads the
+  map.
+- **A function in the list is not always dead code.** A host test can use it, a planned step
+  can need it, or the simulator alone can drop it. A test of the function alone does not make
+  it used: `SessionState::clearEditorState()` and `EditorCore::findNext()` had tests and no
+  caller. Give each candidate a decision in a table, with the step that uses it.
+- **A removed function changes little in the binary.** About 700 lines of source left, and the
+  device binary lost 944 bytes. The linker dropped the functions before. The gain is the
+  source: each function that stays has a caller, a test that needs it, or a written reason.
+- **Read a fallback to its end.** The display fallback of the simulator had a semaphore, a
+  handle, and six controls without a caller. When the panel and the fallback both failed, the
+  firmware went on and started the UI tasks without an LVGL display. Make the failure stop the
+  start, as on the device, and give the fallback only the functions that a caller needs.

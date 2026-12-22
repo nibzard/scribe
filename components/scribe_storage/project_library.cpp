@@ -446,12 +446,6 @@ esp_err_t ProjectLibrary::updateProject(const ProjectInfo& project) {
     return save();
 }
 
-void ProjectLibrary::setLastOpenedProject(const std::string& id) {
-    std::lock_guard<std::recursive_mutex> lock(mutex_);
-    library_.last_open_project_id = id;
-    dirty_ = true;
-}
-
 esp_err_t ProjectLibrary::touchProjectOpened(const std::string& id, const std::string& opened_utc) {
     std::lock_guard<std::recursive_mutex> lock(mutex_);
     ProjectInfo* info = findProject(id);

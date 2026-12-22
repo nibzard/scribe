@@ -3,10 +3,8 @@
 #include <accel_gyro_bmi270.h>
 #include <bmi2.h>
 #include <esp_log.h>
-#include <esp_timer.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
-#include <cmath>
 
 static const char* TAG = "SCRIBE_IMU";
 
@@ -60,14 +58,6 @@ ImuSample ImuManager::getSample() const {
     return last_sample_;
 }
 
-void ImuManager::setShakeCallback(ShakeCallback cb) {
-    shake_cb_ = std::move(cb);
-}
-
-void ImuManager::setShakeEnabled(bool enabled) {
-    shake_enabled_.store(enabled);
-}
-
 void ImuManager::imuTask(void* arg) {
     ImuManager* manager = static_cast<ImuManager*>(arg);
     while (manager->running_.load()) {
@@ -94,28 +84,5 @@ void ImuManager::updateSample() {
         last_sample_ = sample;
     }
     has_sample_.store(true);
-
-    if (shake_enabled_.load()) {
-        evaluateShake(sample);
-    }
 }
 
-void ImuManager::evaluateShake(const ImuSample& sample) {
-    float mag = std::sqrt(sample.accel_x * sample.accel_x +
-                          sample.accel_y * sample.accel_y +
-                          sample.accel_z * sample.accel_z);
-    float delta = std::fabs(mag - 1.0f);
-    if (delta < shake_threshold_g_) {
-        return;
-    }
-
-    int64_t now_us = esp_timer_get_time();
-    if (now_us - last_shake_us_ < shake_debounce_us_) {
-        return;
-    }
-
-    last_shake_us_ = now_us;
-    if (shake_cb_) {
-        shake_cb_();
-    }
-}

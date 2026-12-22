@@ -26,9 +26,6 @@ public:
     // Load editor state for current project
     esp_err_t loadEditorState(const std::string& project_id, EditorState& state);
 
-    // Clear editor state for a project
-    esp_err_t clearEditorState(const std::string& project_id);
-
 private:
     SessionState() = default;
     ~SessionState() = default;

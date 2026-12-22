@@ -114,12 +114,6 @@ void ScreenMenu::show() {
     }
 }
 
-void ScreenMenu::hide() {
-    if (close_callback_) {
-        close_callback_();
-    }
-}
-
 void ScreenMenu::moveSelection(int delta) {
     int count = lv_obj_get_child_cnt(list_);
     selected_index_ += delta;

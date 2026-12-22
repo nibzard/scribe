@@ -301,6 +301,35 @@ Lower priority:
   that the screens need from the pool of LVGL. `test/CMakeLists.txt` makes the test when
   LVGL is in the tree; the CI uses a checkout of the tag `v9.4.0`.
 
+### Removed: the reliability plan (docs/plans/remediation.md, step 10, part 1)
+- Step 10 removes the code that no path of the firmware reaches. The linker map is the source
+  of the inventory. `DOCS.MD` section 3.11 has each candidate with its decision: removed, in
+  use by a planned step, or kept with a reason.
+- The firmware no longer has `usbHidSendReport()`, `hide()` on 15 screens, the code of the
+  ST7789 panel and the DSI code without the Board Support Package, the shake detector of the
+  IMU, and the functions without a caller in the editor screen, the text view, the Settings
+  screen, the power manager, the battery monitor, the Wi-Fi manager and its policy, the
+  project library, the session state, the UTF-8 helpers, and the display fallback.
+- `EditorCore::findNext()` and `findPrev()` are gone. The find bar uses `find()`, which gives
+  each match.
+
+### Changed: the reliability plan (docs/plans/remediation.md, step 10, part 1)
+- `Battery::init()` runs one time at boot, in `PowerManager::init()`. Before, `app_main` ran
+  it a second time.
+- The Back key of the Settings screen calls `hide()`. The function `goBack()`, with its TODO
+  for a return to the main settings, is gone.
+- The simulator stops with an error when its panel and the display fallback both fail. Before,
+  the UI tasks started without a display.
+- `SPECS.md` describes the displays again. The device has the panel ST7123 through the Board
+  Support Package of the Tab5, and the simulator has the panel ILI9341 over SPI.
+
+### Added: the inventory of the unused code
+- `tools/unused_code.py` lists the functions that the linker drops, per component, from
+  `build/scribe.map` and from `build-wokwi/scribe.map`. The tests of the tool are in
+  `tools/test_unused_code.py`. The CI runs them.
+- Two tests of the screens cover the Back item of the Advanced settings, with the keys and
+  with the touch screen.
+
 ## v0.2.0 - 2026-01-30
 ### Changed
 - Tightened the automation workflow to require PRs to link issues and close them after merge.

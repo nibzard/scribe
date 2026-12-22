@@ -40,13 +40,11 @@ public:
 
     // Viewport management
     void scrollToCursor();
-    void scrollToLine(size_t line);
 
     // Configuration
     void setTypewriterMode(bool enabled);
     bool isTypewriterMode() const { return typewriter_mode_; }
     void setFont(const lv_font_t* font);
-    void setLineHeight(int height);
     void setViewportSize(int width, int height);
     void setContentInsets(int left, int top, int right, int bottom);
     void applyTheme();
@@ -54,7 +52,6 @@ public:
     // Rows
     size_t getLineCount() const { return layout_.rowCount(); }
     size_t posToLine(size_t pos) const { return layout_.posToRow(pos); }
-    size_t lineToPos(size_t line) const;
 
     // RowNavigator. The methods run on the LVGL task.
     size_t moveByRows(const std::string& text, size_t pos, int rows, int32_t* goal_x) override;

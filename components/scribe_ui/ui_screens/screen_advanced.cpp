@@ -107,12 +107,6 @@ void ScreenAdvanced::show() {
     }
 }
 
-void ScreenAdvanced::hide() {
-    if (back_cb_) {
-        back_cb_();
-    }
-}
-
 void ScreenAdvanced::moveSelection(int delta) {
     int count = static_cast<int>(buttons_.size());
     if (count <= 0) return;

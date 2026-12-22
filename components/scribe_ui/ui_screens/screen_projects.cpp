@@ -115,13 +115,6 @@ void ScreenProjects::show() {
     }
 }
 
-void ScreenProjects::hide() {
-    hideArchiveDialog();
-    if (close_callback_) {
-        close_callback_();
-    }
-}
-
 void ScreenProjects::setProjects(const std::vector<ProjectListItem>& projects) {
     projects_ = projects;
     filter(query_);

@@ -212,9 +212,9 @@ else()
 
         # The screens that need no device service. The list is the list UI_SCREEN_NAMES of the
         # Makefile: change the two together.
-        set(SCRIBE_UI_SCREEN_NAMES confirm_dialog dialog_power_off screen_ai_prompt screen_editor
-            screen_export screen_find screen_first_run screen_help screen_menu screen_new_project
-            screen_projects screen_recovery screen_settings screen_usb_storage)
+        set(SCRIBE_UI_SCREEN_NAMES confirm_dialog dialog_power_off screen_advanced screen_ai_prompt
+            screen_editor screen_export screen_find screen_first_run screen_help screen_menu
+            screen_new_project screen_projects screen_recovery screen_settings screen_usb_storage)
         set(SCRIBE_UI_SCREEN_SRCS)
         foreach (screen ${SCRIBE_UI_SCREEN_NAMES})
             list(APPEND SCRIBE_UI_SCREEN_SRCS "${SCRIBE_UI_COMPONENT_DIR}/ui_screens/${screen}.cpp")
