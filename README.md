@@ -95,7 +95,7 @@ Notes:
 - `components/scribe_utils/` - UI strings and string helpers
 - `test/` - Host tests (`make -C test run`)
 - `assets/` - String resources and fonts
-- `tools/` - Generator of the fonts (Node.js)
+- `tools/` - Generator of the fonts (Node.js), and `forgejo.py` for the issues, pull requests and releases on Forgejo
 
 ## License
 
@@ -103,7 +103,7 @@ Apache License 2.0. See `LICENSE`.
 
 ## Contributing
 
-See `CONTRIBUTING.md`.
+Issues and pull requests are on Forgejo: `https://git.aor.fyi/nibzard/scribe`. GitHub is a read-only mirror. See `CONTRIBUTING.md`.
 
 ## Security
 

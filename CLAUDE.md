@@ -2,6 +2,15 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
+## Git hosting and tracker
+
+- The host is Forgejo at `https://git.aor.fyi` (`git@git.aor.fyi:nibzard/scribe`). GitHub is a read-only mirror.
+- Before a push, run `git ls-remote --get-url origin`. It must print `git@git.aor.fyi:nibzard/scribe`. If it prints `github.com`, stop and ask.
+- Do not push, commit, or open a pull request, an issue or a release on GitHub. The `gh` CLI reads the mirror only.
+- Issues, pull requests and releases go through `python3 tools/forgejo.py` (`issue`, `pr`, `release`). The token is in the environment variable `FORGEJO_TOKEN` (scopes `write:issue` and `write:repository`). Without a token, a command stops and prints the address of the page for a browser.
+- The pull requests before 2026-12-20 are on GitHub only. The new pull requests are on Forgejo.
+- The host tests run on the GitHub mirror after each push (`.github/workflows/host-tests.yml`). Forgejo has no runner for Actions.
+
 ## Build
 
 ESP-IDF v5.5.2 is at `~/esp/esp-idf` (see `FLASH.md` for the path on Windows). Source the export script first:
@@ -122,7 +131,7 @@ Queues and helpers:
 - `components/scribe_storage/file_io.h`: The table of the C library file functions of the storage code. The host tests put hooks in it.
 - `main/save_coordinator.h`: The decisions of the save logic (when a save starts, what a command that waits does, what a result means). Pure logic with host tests.
 - `SPECS.md`: Product spec (UX copy, keybindings, data model). Use for strings/behavior questions.
-- `docs/plans/remediation.md`: Reliability and writing-experience plan in numbered steps. GitHub Issues remain the execution tracker.
+- `docs/plans/remediation.md`: Reliability and writing-experience plan in numbered steps. The issues on Forgejo are the execution tracker. `ISSUES.md` is an index of them.
 
 ### Localization
 

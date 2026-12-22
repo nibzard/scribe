@@ -277,6 +277,12 @@ Lower priority:
 - `CLAUDE.md` gave `idf.py --test-component all` as the command for the tests. `idf.py` of
   ESP-IDF v5.5 has no such option. The file now gives the CMake commands of the CI workflow.
 
+### Added: Forgejo
+- `tools/forgejo.py` opens issues and pull requests, lists them, and comments on Forgejo. The
+  skills, the prompts, and the process documents name Forgejo. `DOCS.MD` section 3.10 has the
+  rules of the host, the commands of the tool, and the loop of the issues.
+
+
 ## v0.2.0 - 2026-01-30
 ### Changed
 - Tightened the automation workflow to require PRs to link issues and close them after merge.

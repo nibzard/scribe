@@ -29,6 +29,7 @@ For local agent workflow rules, see `AGENTS.md`.
    3.7 Strings + Localization
    3.8 Power, Audio, and IMU Services
    3.9 Bug-Fix Pass (December 2026)
+   3.10 Repository Host, Tracker, and Tools
 4. Chapter 1: USB Storage + .env Import
 
 ## 1. Introduction
@@ -793,6 +794,73 @@ Forms and dialogs:
   behind a dialog.
 - `ConfirmDialog` asks a question with two answers. `FormDialog`
   (`ui_screens/dialog_backup.h`) is the base class of a dialog with fields.
+
+### 3.10 Repository Host, Tracker, and Tools
+
+**The host.** The repository is on Forgejo: `https://git.aor.fyi/nibzard/scribe`. Forgejo needs
+a sign-in, also for its API. GitHub (`github.com/nibzard/scribe`) is a mirror: a push mirror
+updates it in seconds after each push to Forgejo. The rules:
+
+1. Push to `origin` only. Before a push, `git ls-remote --get-url origin` prints
+   `git@git.aor.fyi:nibzard/scribe`.
+2. Do not commit, push, or open an issue or a pull request on GitHub. A change on GitHub
+   alone stops the mirror until the two hosts agree again. The `gh` CLI targets GitHub: use it
+   to read the mirror only.
+3. A branch or a tag that is deleted on Forgejo stays on GitHub. Do not rename the
+   repository: the mirror uses its name.
+
+**The tracker.** Issues, pull requests, and releases are on Forgejo. The migration of
+December 2026 kept the numbers of the issues, of the labels, and of the releases. The 20 pull
+requests before the migration are on GitHub only: they are history, thus read them there.
+
+- `ISSUES.md` at the root is a short index. The tracker is the source of truth. A line has the
+  form `#<number> - <title> - <address on Forgejo> - <state>`.
+- `docs/plans/remediation.md` is the plan of the reliability work, in numbered steps.
+  `REMEDIATION_PLAN.md` at the root is a link to that file.
+- `TODO.md` at the root holds the items that have no issue. An item that needs work gets an
+  issue.
+
+**The tool.** `python3 tools/forgejo.py` talks to the API of Forgejo. Run it from the root of
+the repository: it reads the address of the repository from the remote `origin`. Without a
+command, it prints the list of the commands.
+
+| Command | Work |
+|---------|------|
+| `issue list`, `issue show <n>` | Read the issues |
+| `issue create --title <t> [--body-file <f>]` | Make an issue |
+| `issue comment <n> --body-file <f>` | Add a comment |
+| `issue edit <n>` | Change the title or the body |
+| `issue close <n> [--body-file <f>]` | Close an issue, with a last comment |
+| `label list` | The labels with their numbers |
+| `pr list`, `pr show <n>` | Read the pull requests |
+| `pr create --head <branch> --title <t>` | Make a pull request from a branch on the host |
+| `pr merge <n> [--delete-branch]` | Merge with a merge commit |
+| `release list`, `release create --tag <t> --title <t>` | The releases |
+| `version` | Print the version of the host. This checks the address and the token |
+
+- The token is in the environment variable `FORGEJO_TOKEN`. Make it in Forgejo under
+  Settings > Applications > Generate token, with the scopes `write:issue` and
+  `write:repository`. Do not put a token in a file of the repository.
+- Without a token, a command sends nothing. It prints the address of the page for a browser
+  and returns 2.
+- The file of `--body-file` is text in UTF-8. `-` reads the standard input, thus no shell
+  sees the text.
+- `FORGEJO_URL` names another host. `FORGEJO_REPO` names another repository as `owner/name`.
+- The tests are `python3 -m unittest tools/test_forgejo.py`. They use a small server on the
+  host and need no token. The CI runs them.
+
+**The CI.** Forgejo has no runner for Actions today. `.github/workflows/host-tests.yml` runs
+on the GitHub mirror after each push: it builds the host tests with CMake and runs them
+(section 3.1.1), then it tests the tool.
+
+**The loop of the issues.** `loop.ps1` works on the issues without a person. In each turn
+it reads `.PROMPT.md`, `.FLASH.md`, and `.MERGE.md` at the root, in that order, and gives each
+to `codex exec`. The prompt of `.PROMPT.md` picks an issue and makes the change on a branch
+with a pull request on Forgejo. The prompt of `.FLASH.md` builds and flashes the device as
+`FLASH.md` says. The prompt of `.MERGE.md` reviews and merges the pull requests. The loop
+stops when the file `.STOP` is at the root. `PROMPT.md` and `MERGE.md` are the first and the
+last prompt in a short form, for a session by hand. `CONTRIBUTING.md` describes the flow.
+
 ## 4. Chapter 1: USB Storage + .env Import
 
 ### 4.1 User Flow

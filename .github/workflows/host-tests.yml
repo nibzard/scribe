@@ -30,3 +30,8 @@ jobs:
         env:
           IDF_PATH: ${{ runner.temp }}/esp-idf
         run: ctest --test-dir build-host-tests --output-on-failure
+
+      # The tool talks to the host of the repository (Forgejo). The tests use a
+      # small server on the runner and need no token.
+      - name: Test the Forgejo tool
+        run: python3 -m unittest tools/test_forgejo.py

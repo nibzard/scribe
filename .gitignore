@@ -16,6 +16,8 @@ compile_commands.json
 # Tooling
 .vscode/
 .idea/
+__pycache__/
+*.pyc
 
 # Artifacts
 *.bin

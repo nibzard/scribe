@@ -15,8 +15,15 @@ Thanks for your interest in contributing to Scribe.
 ## Testing
 - Run `idf.py build` for compile validation.
 - Add or update tests when behavior changes are non-trivial.
+- Run `python3 -m unittest tools/test_forgejo.py` after a change of `tools/forgejo.py`.
+
+## Issues and pull requests
+- The host is Forgejo: `https://git.aor.fyi/nibzard/scribe`. Open issues and pull requests there. The host needs an account: ask the owner of the repository.
+- Push a branch to `origin`. Then open a pull request on the page `https://git.aor.fyi/nibzard/scribe/compare/main...<branch>`, or run `python3 tools/forgejo.py pr create`.
+- GitHub (`github.com/nibzard/scribe`) is a read-only mirror. An issue or a pull request there gets no answer.
 
 ## Reporting issues
+- Open the issue on Forgejo: `https://git.aor.fyi/nibzard/scribe/issues/new`.
 - Include device/firmware context, steps to reproduce, and logs if available.
 
 ## Code of Conduct
