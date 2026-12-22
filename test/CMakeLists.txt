@@ -148,6 +148,10 @@ else()
     add_scribe_test(test_save_coordinator "${CMAKE_CURRENT_LIST_DIR}/test_save_coordinator.cpp"
                     "${CMAKE_CURRENT_LIST_DIR}/../main/save_coordinator.cpp")
     target_include_directories(test_save_coordinator PRIVATE "${CMAKE_CURRENT_LIST_DIR}/../main")
+    # test_diagnostics_report builds the text of the diagnostics report, which has no I/O.
+    add_scribe_test(test_diagnostics_report "${CMAKE_CURRENT_LIST_DIR}/test_diagnostics_report.cpp"
+                    "${CMAKE_CURRENT_LIST_DIR}/../main/diagnostics_text.cpp")
+    target_include_directories(test_diagnostics_report PRIVATE "${CMAKE_CURRENT_LIST_DIR}/../main")
     # test_fonts reads files of the repository: the sources of the keyboard layouts and the
     # generated fonts. Thus it is a test of the host only. SCRIBE_ROOT is the root of the
     # repository.

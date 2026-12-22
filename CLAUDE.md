@@ -40,7 +40,7 @@ wokwi-cli .
 
 **Tests:**
 ```bash
-make -C test run                # host tests: editor, input, fonts, storage, Send to Computer, the backup, and the save logic. No device necessary.
+make -C test run                # host tests: editor, input, fonts, storage, Send to Computer, the backup, the save logic, and the diagnostics report. No device necessary.
 cmake -S test -B build-host-tests && cmake --build build-host-tests   # the same tests with CMake. Needs IDF_PATH.
 ctest --test-dir build-host-tests --output-on-failure
 make -C test ui                 # the tests of the screens, on LVGL without a display. They need managed_components/ (after `idf.py reconfigure`), or LVGL_DIR=<path>.
@@ -136,6 +136,7 @@ Queues and helpers:
 - `components/scribe_storage/autosave.cpp`: Atomic save logic.
 - `components/scribe_storage/file_io.h`: The table of the C library file functions of the storage code. The host tests put hooks in it.
 - `main/save_coordinator.h`: The decisions of the save logic (when a save starts, what a command that waits does, what a result means). Pure logic with host tests.
+- `main/diagnostics_text.h`: The text of the diagnostics report, made from facts (`DiagnosticsFacts`). Pure logic with host tests. `main/diagnostics_report.cpp` reads the facts on the device.
 - `SPECS.md`: Product spec (UX copy, keybindings, data model). Use for strings/behavior questions.
 - `docs/plans/remediation.md`: Reliability and writing-experience plan in numbered steps. The issues on Forgejo are the execution tracker. `ISSUES.md` is an index of them.
 

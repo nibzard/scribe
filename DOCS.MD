@@ -225,7 +225,7 @@ idf.py -B build-wokwi -D SDKCONFIG=build-wokwi/sdkconfig -D SDKCONFIG_DEFAULTS="
 
 ### 3.1.1 Host Tests and Host Benchmark
 
-Host tests need no device. Nineteen test programs with 446 tests run in about one minute.
+Host tests need no device. Twenty test programs with 453 tests run in about one minute.
 
 ```bash
 make -C test run
@@ -298,6 +298,11 @@ of `docs/plans/remediation.md` until its step lands; no test has that name today
 (`main/save_coordinator.h`): a command that waits for a save, a result of an earlier
 document, a queue that is full, the retry after a failed save. The logic has no FreeRTOS
 and no I/O; `app_main.cpp` reports what happened and does what the decision says.
+
+`test_diagnostics_report` builds the text of the diagnostics report (`main/diagnostics_text.h`)
+from facts that the test sets: the sections of the report, the state of the card, the name of
+the network only when the device is connected, and the labels of the settings.
+`main/diagnostics_report.cpp` reads the facts on the device; it does not make the text.
 
 `test_editor_agreement` makes 80,000 random edits (16 seeds, ASCII and UTF-8) in `EditorCore`.
 After each operation, it compares the text, the counts, the cursor, the selection, the undo
@@ -706,11 +711,11 @@ responsibilities and the core files to start with.
 
 #### 3.6.12 Tests + CI + Meta
 - Unit tests live in `test/` (CMake + Makefile included). Run them with `make -C test run`.
-  Nineteen test programs cover the editor, the piece table, undo/redo, line layout, the
+  Twenty test programs cover the editor, the piece table, undo/redo, line layout, the
   editor against a plain-string reference, the keybindings, the key maps, the key report
   tracker, the generated fonts, the Bluetooth keyboard, the key pipeline, the loop of "Send to
   Computer", the Wi-Fi policy, the queue of the cloud backup, the AI context, the save logic
-  of the app, and the storage code on a host card.
+  of the app, the text of the diagnostics report, and the storage code on a host card.
 - Repo meta: `README.md`, `SPECS.md`, `DEVICE-SPECS.md`, `TODO.md`,
   `CONTRIBUTING.md`, `SECURITY.md`, `CODE_OF_CONDUCT.md`, `LICENSE`.
 - Logs and local build output: `build/`, `idf_*_*.log` (local artifacts).

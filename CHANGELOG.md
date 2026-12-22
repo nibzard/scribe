@@ -338,6 +338,13 @@ Lower priority:
   `createTinyTtfFont()`, and `refreshUiFonts()`.
 - The host tests of the screens no longer embed the TrueType files.
 
+### Added: the tests of the diagnostics report
+- `main/diagnostics_text.*` makes the text of the diagnostics report from facts
+  (`DiagnosticsFacts`). `main/diagnostics_report.cpp` reads the facts on the device. The text
+  of the report is the same as before.
+- `test_diagnostics_report` compares the text with the text that the report had before the
+  change. `make -C test run` has 20 test programs with 453 tests.
+
 ### Changed: the embedded TrueType fonts (docs/plans/remediation.md, step 10, part 2)
 - `sdkconfig.defaults` sets `CONFIG_LV_USE_TINY_TTF` off. Delete the file `sdkconfig` after
   the update, as after each change of `sdkconfig.defaults`.

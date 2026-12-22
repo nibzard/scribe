@@ -1,5 +1,6 @@
 #include "diagnostics_report.h"
 #include "app_build_info.h"
+#include "diagnostics_text.h"
 
 #include "battery.h"
 #include "audio_manager.h"
@@ -17,8 +18,6 @@
 #include <esp_private/esp_clk.h>
 #include <esp_system.h>
 #include <esp_timer.h>
-#include <cstdarg>
-#include <cstdio>
 #include <ctime>
 #include <sys/stat.h>
 
@@ -44,127 +43,80 @@ const char* orientationLabel(int value) {
     }
 }
 
-// Add one formatted line to the report
-void appendLine(std::string& out, const char* format, ...) __attribute__((format(printf, 2, 3)));
-void appendLine(std::string& out, const char* format, ...) {
-    char buf[256];
-    va_list args;
-    va_start(args, format);
-    vsnprintf(buf, sizeof(buf), format, args);
-    va_end(args);
-    out += buf;
-    out += '\n';
-}
-
-const char* yesNo(bool value) {
-    return value ? "yes" : "no";
-}
-
 }  // namespace
 
+// The function reads the hardware and the services on the device. `formatDiagnosticsReport()`
+// makes the text.
 std::string buildDiagnosticsReport(const AppSettings& settings) {
-    std::string report;
-    report.reserve(2048);
-
-    esp_chip_info_t chip_info;
-    esp_chip_info(&chip_info);
-    const char* chip_name = "Unknown";
-    switch (chip_info.model) {
-        case CHIP_ESP32P4:
-            chip_name = "ESP32-P4";
-            break;
-        case CHIP_ESP32S3:
-            chip_name = "ESP32-S3";
-            break;
-        default:
-            break;
-    }
-
-    uint32_t flash_size = 0;
-    if (esp_flash_get_size(nullptr, &flash_size) != ESP_OK) {
-        flash_size = 0;
-    }
-
     Battery& battery = Battery::getInstance();
     WiFiManager& wifi = WiFiManager::getInstance();
     AudioManager& audio = AudioManager::getInstance();
     ImuManager& imu = ImuManager::getInstance();
     StorageManager& storage = StorageManager::getInstance();
 
-    appendLine(report, "Scribe diagnostics");
-    appendLine(report, "Version: %s", scribeVersion());
-    appendLine(report, "Timestamp: %s", getCurrentTimeISO().c_str());
-    report += '\n';
+    DiagnosticsFacts facts;
+    facts.version = scribeVersion();
+    facts.time_iso = getCurrentTimeISO();
 
-    report += "System\n";
-    appendLine(report, "Chip: %s (%d cores)", chip_name, chip_info.cores);
-    appendLine(report, "CPU: %d MHz", esp_clk_cpu_freq() / 1000000);
-    appendLine(report, "Flash: %lu MB",
-               static_cast<unsigned long>(flash_size / (1024U * 1024U)));
-    {
-        size_t internal_free = heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024;
-        size_t internal_total = heap_caps_get_total_size(MALLOC_CAP_INTERNAL) / 1024;
-        size_t internal_largest = heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL) / 1024;
-        appendLine(report, "Internal RAM: %zu/%zu KB (largest %zu)",
-                   internal_free, internal_total, internal_largest);
+    esp_chip_info_t chip_info;
+    esp_chip_info(&chip_info);
+    switch (chip_info.model) {
+        case CHIP_ESP32P4:
+            facts.chip_name = "ESP32-P4";
+            break;
+        case CHIP_ESP32S3:
+            facts.chip_name = "ESP32-S3";
+            break;
+        default:
+            facts.chip_name = "Unknown";
+            break;
     }
-    {
-        size_t psram_total = heap_caps_get_total_size(MALLOC_CAP_SPIRAM) / 1024;
-        if (psram_total > 0) {
-            size_t psram_free = heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024;
-            size_t psram_largest = heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024;
-            appendLine(report, "PSRAM: %zu/%zu KB (largest %zu)",
-                       psram_free, psram_total, psram_largest);
-        } else {
-            appendLine(report, "PSRAM: not available");
-        }
+    facts.cores = chip_info.cores;
+    facts.cpu_mhz = esp_clk_cpu_freq() / 1000000;
+    uint32_t flash_size = 0;
+    if (esp_flash_get_size(nullptr, &flash_size) != ESP_OK) {
+        flash_size = 0;
     }
-    appendLine(report, "Uptime: %llu s", esp_timer_get_time() / 1000000);
-    appendLine(report, "ESP-IDF: %s", esp_get_idf_version());
-    report += '\n';
+    facts.flash_mb = flash_size / (1024U * 1024U);
+    facts.internal_free_kb = heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024;
+    facts.internal_total_kb = heap_caps_get_total_size(MALLOC_CAP_INTERNAL) / 1024;
+    facts.internal_largest_kb = heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL) / 1024;
+    facts.psram_total_kb = heap_caps_get_total_size(MALLOC_CAP_SPIRAM) / 1024;
+    facts.has_psram = facts.psram_total_kb > 0;
+    if (facts.has_psram) {
+        facts.psram_free_kb = heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024;
+        facts.psram_largest_kb = heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024;
+    }
+    facts.uptime_s = static_cast<uint64_t>(esp_timer_get_time() / 1000000);
+    facts.idf_version = esp_get_idf_version();
 
-    report += "Storage\n";
-    appendLine(report, "SD card: %s",
-               storage.isMounted() ? (storage.isSuspended() ? "Not available" : "Mounted")
-                                   : "Not mounted");
-    appendLine(report, "Free space: %zu MB",
-               storage.isMounted() ? storage.getFreeSpace() / (1024U * 1024U) : 0);
-    report += '\n';
+    facts.card_mounted = storage.isMounted();
+    facts.card_suspended = storage.isSuspended();
+    facts.card_free_mb = static_cast<uint32_t>(storage.getFreeSpace() / (1024U * 1024U));
 
-    report += "Battery\n";
-    appendLine(report, "Charge: %d%% %s", battery.getPercentage(),
-               battery.isCharging() ? "(Charging)" : "");
-    report += '\n';
+    facts.battery_percent = battery.getPercentage();
+    facts.battery_charging = battery.isCharging();
 
-    report += "WiFi\n";
-    appendLine(report, "Enabled: %s", yesNo(wifi.isEnabled()));
-    appendLine(report, "Connected: %s", yesNo(wifi.isConnected()));
+    facts.wifi_enabled = wifi.isEnabled();
+    facts.wifi_connected = wifi.isConnected();
     if (wifi.isConnected()) {
-        std::string ssid = wifi.getSSID();
-        if (!ssid.empty()) {
-            appendLine(report, "SSID: %s", ssid.c_str());
-        }
+        facts.ssid = wifi.getSSID();
     }
-    report += '\n';
 
-    report += "Audio/IMU\n";
-    appendLine(report, "Speaker: %s", yesNo(audio.hasSpeaker()));
-    appendLine(report, "Microphones: %s", yesNo(audio.hasMicrophones()));
-    appendLine(report, "IMU: %s", imu.isAvailable() ? "ready" : "not detected");
-    report += '\n';
+    facts.speaker_ready = audio.hasSpeaker();
+    facts.microphones_ready = audio.hasMicrophones();
+    facts.imu_ready = imu.isAvailable();
 
-    report += "Settings\n";
-    appendLine(report, "Theme: %s", settings.theme_id.c_str());
-    appendLine(report, "Font size: %d", settings.font_size);
-    appendLine(report, "Keyboard layout: %s (%d)", getLayoutName(intToLayout(settings.keyboard_layout)),
-               settings.keyboard_layout);
-    appendLine(report, "Auto-sleep: %d", settings.auto_sleep);
-    appendLine(report, "Orientation: %s", orientationLabel(settings.display_orientation));
-    appendLine(report, "Backup enabled: %s", yesNo(settings.backup_enabled));
-    appendLine(report, "WiFi mode: %s",
-               settings.wifi_mode == WifiMode::Auto ? "auto" : "off");
+    facts.theme_id = settings.theme_id;
+    facts.font_size = settings.font_size;
+    facts.keyboard_layout = getLayoutName(intToLayout(settings.keyboard_layout));
+    facts.keyboard_layout_value = settings.keyboard_layout;
+    facts.auto_sleep = settings.auto_sleep;
+    facts.orientation_label = orientationLabel(settings.display_orientation);
+    facts.backup_enabled = settings.backup_enabled;
+    facts.wifi_auto = settings.wifi_mode == WifiMode::Auto;
 
-    return report;
+    return formatDiagnosticsReport(facts);
 }
 
 esp_err_t writeDiagnosticsReport(const std::string& report) {

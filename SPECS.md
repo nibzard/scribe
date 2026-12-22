@@ -983,7 +983,7 @@ scribe/
   - reports the characters that it cannot send
 
 ### Unit tests (hosted)
-`make -C test run` builds and runs the 19 test programs below in about one minute. They need
+`make -C test run` builds and runs the 20 test programs below in about one minute. They need
 ESP-IDF for Unity and cJSON, and no device.
 
 - `test_piece_table`: insert and delete, snapshots, compaction, a small piece list while typing
@@ -1002,6 +1002,7 @@ ESP-IDF for Unity and cJSON, and no device.
 - `test_backup_queue`: the rules of the cloud backup
 - `test_ai_context`: the text that goes into a request of the writing assistant
 - `test_save_coordinator`: the decisions of the save logic
+- `test_diagnostics_report`: the text of the diagnostics report
 - `test_file_utils`: the SD exporter, and the file helpers with a card that fails
 - `test_storage_recovery`: the save of a manuscript and the recovery after a power cut or a failed save
 - `test_storage_metadata`: `settings.json`, the session state files, and `library.json` with a card that fails
