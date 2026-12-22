@@ -174,6 +174,25 @@ void test_an_env_file_without_a_usable_key_names_what_is_wrong(void) {
     TEST_ASSERT_EQUAL(EnvImportOutcome::Error, envImportOutcomeOf(unreadable));
 }
 
+void test_a_card_without_an_env_file_reports_no_file(void) {
+    // `importEnvFile()` could not open the file because the card has no file of that name.
+    // It reports that like a file that it could not read: `found` is false. The difference is
+    // `error`, which is empty. The toast is "No .env found", not "Couldn't read .env".
+    EnvImportResult missing;
+    TEST_ASSERT_FALSE(missing.found);
+    TEST_ASSERT_TRUE(missing.error.empty());
+    TEST_ASSERT_EQUAL(EnvImportOutcome::NotFound, envImportOutcomeOf(missing));
+}
+
+void test_an_env_file_that_is_too_large_is_an_error(void) {
+    // The function could open the file and read no line of it: it found no key, and it says
+    // why. The user must hear the cause, not that the file has no supported key.
+    EnvImportResult too_large;
+    too_large.found = true;
+    too_large.error = "The .env file is too large";
+    TEST_ASSERT_EQUAL(EnvImportOutcome::Error, envImportOutcomeOf(too_large));
+}
+
 int main() {
     UNITY_BEGIN();
     RUN_TEST(test_the_save_is_the_type_of_a_request_that_names_no_type);
@@ -190,5 +209,7 @@ int main() {
     RUN_TEST(test_an_env_file_with_each_key_on_the_device_is_imported);
     RUN_TEST(test_an_env_file_with_a_key_that_is_not_valid_is_imported_partly);
     RUN_TEST(test_an_env_file_without_a_usable_key_names_what_is_wrong);
+    RUN_TEST(test_a_card_without_an_env_file_reports_no_file);
+    RUN_TEST(test_an_env_file_that_is_too_large_is_an_error);
     return UNITY_END();
 }

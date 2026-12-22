@@ -244,7 +244,7 @@ idf.py -B build-wokwi -D SDKCONFIG=build-wokwi/sdkconfig -D SDKCONFIG_DEFAULTS="
 
 ### 3.1.1 Host Tests and Host Benchmark
 
-Host tests need no device. Twenty-one test programs with 473 tests run in about one minute.
+Host tests need no device. Twenty-one test programs with 475 tests run in about one minute.
 
 ```bash
 make -C test run

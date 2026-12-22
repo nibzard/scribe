@@ -447,6 +447,16 @@ Lower priority:
 - `test_storage_request` keeps the definitions. `make -C test run` has 21 test programs with
   473 tests.
 
+### Fixed: the message after USB drive mode without a ".env" file (docs/plans/remediation.md, step 11, part 2)
+- When the card had no `.env` file, the device showed "Couldn't read .env" after each USB drive
+  mode. `importEnvFile()` reports a missing file and a file that it could not read in the same
+  way. `envImportOutcomeOf()` tells them apart by `error`. The toast is "No .env found"
+  (`usb_storage.env_none`), a string that no code showed before.
+- A `.env` file over 64 KiB gave "No supported keys in .env". The outcome is `Error` now, and
+  the toast is "Couldn't read .env".
+- `test_storage_request` has 16 tests. `make -C test run` has 21 test programs with 475
+  tests. Check on the device: leave USB drive mode with no `.env` file on the card.
+
 ## v0.2.0 - 2026-01-30
 ### Changed
 - Tightened the automation workflow to require PRs to link issues and close them after merge.

@@ -584,3 +584,12 @@ Notes of step 11 (the responsibilities of the tasks):
 - **Move a function before you change it, and test the copy.** `envImportOutcomeOf()` has the
   code of the old `envImportOutcome()` of `app_main.cpp`, word for word. Its test covers each
   branch, and one case shows a defect of the old code (the next part of step 11 fixes it).
+- **A value of an enum that no code makes is a sign.** `EnvImportOutcome::NotFound` and the
+  string "No .env found" were in the sources since 2026-01-29. No path made that value, thus
+  the device showed "Couldn't read .env" after each USB drive mode without a `.env` file.
+  Search for each value of an enum before you trust that the device can reach it.
+- **A function that reports two states in one flag needs a test on the real data.**
+  `importEnvFile()` sets `found` when it could open the file. A missing file and an unreadable
+  file both leave `found` false; only `error` tells them apart. The pure function that reads
+  the result must say which combinations it had. A test on the real storage code is better:
+  `env_importer.cpp` does not compile on the host today, because it calls the services.
