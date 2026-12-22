@@ -1071,7 +1071,7 @@ today.
 | `ProjectLibrary::setLastOpenedProject()` | `touchProjectOpened()` sets the last project. |
 | `SessionState::clearEditorState()` | The firmware archives a project and does not delete it. The state file lets the project resume after a restore. |
 | `EditorCore::findNext()`, `findPrev()` | The find bar uses `find()`, which gives each match. |
-| `utf8::append()`, `appendChar()`, `encode()` | No caller in the firmware, in the tests, or in the tools. |
+| `utf8::appendChar()`, `encode()` | No caller in the firmware, in the tests, or in the tools. `utf8::append()` stays: `f3a32c5` uses it in `send_text.cpp` to compare a character with the text of a key. |
 | The three TrueType files in the binary, and the TinyTTF path of `fonts.cpp` | No code read the files. See "The TrueType fonts" below. |
 | The second call of `Battery::init()` at boot | `PowerManager::init()` starts the battery monitor. |
 | `soc_temperature::isAvailable()`, and `hasSpeaker()` and `hasMicrophones()` of `AudioManager` (part 3) | The Diagnostics screen and the report read the sensor in one call: the value or no value. The audio path opens when a sound plays, thus a line about the speaker and the microphones said nothing. `hasSpeaker()` and `hasMicrophones()` had one caller, the report. |

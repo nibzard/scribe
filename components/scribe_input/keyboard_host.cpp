@@ -162,6 +162,9 @@ esp_err_t KeyboardHost::closeKeyboardDevice() {
         hid_host_device_close(hid_device_handle_);
     }
 #endif
+    // Emit key-up events for any held keys (e.g. Space-hold HUD) before resetting state.
+    const uint8_t empty[8] = {};
+    pipeline_.ingestReport(empty, sizeof(empty), esp_timer_get_time());
     // A new keyboard starts without held keys, without Caps Lock, and without a dead key.
     pipeline_.reset();
     hid_device_handle_ = nullptr;

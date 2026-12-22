@@ -183,13 +183,24 @@ esp_err_t restoreVerified(const std::string& project_id, const std::string& prev
 
     // Compare in chunks so the storage task needs no second manuscript buffer.
     struct stat st;
-    bool matches = scribe::ioFstat(fileno(file), &st) == 0 &&
+    bool matches = scribe::ioFstat(fileno(file), &st) == 0 && st.st_size >= 0 &&
                    static_cast<size_t>(st.st_size) == preview.size();
-    char buffer[512];
-    for (size_t offset = 0; matches && offset < preview.size(); offset += sizeof(buffer)) {
-        const size_t count = std::min(sizeof(buffer), preview.size() - offset);
-        matches = scribe::ioRead(buffer, 1, count, file) == count &&
-                  memcmp(buffer, preview.data() + offset, count) == 0;
+    if (matches) {
+        char buffer[512];
+        const size_t compared = scribe::TransferBudget{}.transfer(
+            preview.size(), [&](size_t offset, size_t count) {
+                size_t done = 0;
+                while (done < count) {
+                    const size_t bytes = std::min(sizeof(buffer), count - done);
+                    if (scribe::ioRead(buffer, 1, bytes, file) != bytes ||
+                        memcmp(buffer, preview.data() + offset + done, bytes) != 0) {
+                        break;
+                    }
+                    done += bytes;
+                }
+                return done;
+            });
+        matches = (compared == preview.size());
     }
     if (scribe::ioClose(file) != 0 || !matches) return ESP_FAIL;
     std::string keep_path;

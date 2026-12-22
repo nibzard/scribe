@@ -18,11 +18,17 @@ struct Range {
 
 inline Range range(const std::string& text, Scope scope, size_t cursor, size_t start, size_t end) {
     switch (scope) {
-        case Scope::Selection: return {start, end - start};
+        case Scope::Selection: {
+            const size_t clamped_start = start > text.size() ? text.size() : start;
+            const size_t clamped_end = end > text.size() ? text.size() : end;
+            return {clamped_start, clamped_end > clamped_start ? clamped_end - clamped_start : 0};
+        }
         case Scope::Manuscript: return {0, text.size()};
         case Scope::Paragraph: {
-            const size_t first = cursor ? text.rfind('\n', cursor - 1) + 1 : 0;
-            const size_t last = text.find('\n', cursor);
+            const size_t clamped = cursor > text.size() ? text.size() : cursor;
+            const size_t found = clamped ? text.rfind('\n', clamped - 1) : std::string::npos;
+            const size_t first = found == std::string::npos ? 0 : found + 1;
+            const size_t last = text.find('\n', clamped);
             return {first, (last == std::string::npos ? text.size() : last) - first};
         }
         default: return {0, 0};
@@ -30,12 +36,17 @@ inline Range range(const std::string& text, Scope scope, size_t cursor, size_t s
 }
 
 inline size_t words(const std::string& text, Range r) {
+    if (r.start >= text.size()) return 0;
+    const size_t limit = r.length > text.size() - r.start ? text.size() : r.start + r.length;
     size_t count = 0;
     bool previous = false;
-    for (size_t i = r.start; i < r.start + r.length; i += utf8::charLengthAt(text, i)) {
+    for (size_t i = r.start; i < limit; ) {
+        const size_t len = utf8::charLengthAt(text, i);
+        if (len == 0) break;
         const bool current = !utf8::isSpace(utf8::decodeAt(text, i));
         if (current && !previous) ++count;
         previous = current;
+        i += len;
     }
     return count;
 }

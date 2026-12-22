@@ -108,6 +108,7 @@ esp_err_t SendToComputer::start(std::string text, SendCompleteCallback callback,
     }
     session->id = ++session_counter_;
     session->text = std::move(text);
+    session->layout = getKeyboardLayout();
     session->on_complete = std::move(callback);
     session->on_progress = std::move(progress);
     session->result.total = countSendCharacters(session->text);
@@ -295,15 +296,18 @@ void SendToComputer::runSession(Session& session) {
     const Step first = waitForEndpoint(session, kHostWaitUs);
     next_progress_us_ = esp_timer_get_time() + kProgressIntervalUs;
     const SendError error =
-        first == Step::Ok ? sendText(session.text, result, *this) : errorOf(first);
+        first == Step::Ok ? sendText(session.text, result, *this, session.layout) : errorOf(first);
 
     result.complete = (error == SendError::None);
     result.error = error;
 
     // A stopped or failed send can leave a key down. Release the keys when the computer still
-    // takes reports.
+    // takes reports. On a clean send, wait briefly so the final key-release report is polled
+    // before switching the USB controller back to host mode.
     if (error != SendError::None) {
         releaseKeys(session);
+    } else {
+        waitForEndpoint(session, kReleaseWaitUs, false);
     }
 
     ESP_LOGI(TAG, "Send ended: %s, %zu of %zu characters, %zu without a key",
@@ -311,6 +315,6 @@ void SendToComputer::runSession(Session& session) {
              result.unsupported);
 
     typing_session_ = nullptr;
-    running_.store(false);
     switchToHostMode();
+    running_.store(false);
 }

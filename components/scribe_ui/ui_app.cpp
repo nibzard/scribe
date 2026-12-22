@@ -6,6 +6,7 @@
 #include "../scribe_export/export_sd.h"
 #include "../scribe_export/send_to_computer.h"
 #include "../scribe_export/send_outcome.h"
+#include "../scribe_input/keyboard_host.h"
 #include "../scribe_input/keymap.h"
 #include "../scribe_utils/string_utils.h"
 #include "../scribe_utils/localization.h"
@@ -319,7 +320,9 @@ esp_err_t UIApp::init() {
                      app->current_screen_ == ScreenType::FirstRun) &&
                     !on_arrow) {
                     app->runOnUi([app]() {
-                        if (BleKeyboard::available && !app->keyboard_connected_) app->showBluetooth();
+                        const bool has_keyboard =
+                            app->keyboard_connected_ || KeyboardHost::getInstance().isConnected();
+                        if (BleKeyboard::available && !has_keyboard) app->showBluetooth();
                         else app->showMenu();
                     });
                 }
@@ -441,7 +444,9 @@ esp_err_t UIApp::init() {
     editor_screen_->warning_action = [this](bool retry) {
         runOnUi([this, retry]() {
             if (!isEditorActive()) return;
-            if (!retry || !StorageManager::getInstance().isMounted()) {
+            if (isRecoveryPending() && !recovery_in_flight_) {
+                showRecovery();
+            } else if (!retry || !StorageManager::getInstance().isMounted()) {
                 showStorage();
             } else if (current_project_id_.empty()) {
                 ensureProjectForLooseText();
@@ -906,12 +911,17 @@ void UIApp::showHelp() {
 }
 
 void UIApp::showRecovery() {
+    const bool can_restore = recovered_content_ && !unsaved_changes_ &&
+                             recovered_project_id_ == current_project_id_;
+    if (!can_restore) {
+        recovery_select_restore_ = false;
+    }
     if (recovery_screen_) {
         // The editor shows the manuscript that is on the card. The screen shows it next to
         // the recovered text.
         static const std::string empty;
         recovery_screen_->show(current_project_name_, editor_ ? editor_->textRef() : empty,
-                               recovered_content_.get(), !unsaved_changes_);
+                               recovered_content_.get(), can_restore);
         recovery_screen_->setSelectedRestore(recovery_select_restore_);
     }
     current_screen_ = ScreenType::Recovery;
@@ -1114,16 +1124,16 @@ void UIApp::handleWiFiStatus(bool connected, const std::string& ssid) {
     } else if (attempt_failed) {
         wifi_policy_.onAttemptFailed(now_ms);
     }
+    const bool user_initiated = wifi_connect_request_us_ != 0;
     if (connected || attempt_failed) {
         wifi_connect_request_us_ = 0;
     }
     updateWiFiScreen();
     // The text of the backup screen changes with "offline".
     updateBackupScreen();
-    if (attempt_failed && wifi_connect_request_us_ != 0 && wifi_screen_) {
+    if (attempt_failed && user_initiated && wifi_screen_) {
         // The device tries the connection again in the background. The user gets a message
         // only for the attempt that the user started, and only shortly after the start.
-        wifi_connect_request_us_ = 0;
         std::string message =
             Strings::getInstance().format("wifi.connect_failed", {{"ssid", ssid}});
         showToast(message.c_str());
@@ -2129,6 +2139,10 @@ void UIApp::detachCurrentProject() {
     current_project_id_.clear();
     current_project_name_.clear();
     current_project_path_.clear();
+    if (!recovery_in_flight_) {
+        recovered_project_id_.clear();
+        recovered_content_.reset();
+    }
     session_start_words_ = 0;
     unsaved_changes_ = false;
     if (editor_) {
@@ -2163,8 +2177,11 @@ bool UIApp::handleCardAvailable() {
 bool UIApp::reloadCurrentProject() {
     if (recovery_in_flight_) return false;
     // The function returns true when the text in the editor is the text on the card.
-    if (!editor_ || current_project_id_.empty()) {
+    if (!editor_) {
         return true;
+    }
+    if (current_project_id_.empty()) {
+        return editor_->getLength() == 0;
     }
 
     ProjectLibrary& lib = ProjectLibrary::getInstance();
@@ -2583,8 +2600,11 @@ bool UIApp::handleKeyEvent(const KeyEvent& event) {
     }
 
     // The global shortcuts must not open a different screen while the computer has the
-    // card, or while a format runs.
-    bool allow_global = (current_screen_ != ScreenType::UsbStorage) && !storage_format_in_progress_;
+    // card, while a format runs, or while a mandatory recovery decision is active.
+    bool allow_global = (current_screen_ != ScreenType::UsbStorage) &&
+                        (current_screen_ != ScreenType::Recovery) &&
+                        !storage_format_in_progress_ && !recovery_in_flight_ &&
+                        !StorageManager::getInstance().isSuspended();
     if (current_screen_ == ScreenType::Export && export_screen_) {
         if (export_screen_->isSendInstructions() || export_in_progress_) {
             allow_global = false;
@@ -2815,15 +2835,17 @@ bool UIApp::handleKeyEvent(const KeyEvent& event) {
                 return true;
             }
             return true;
-        case ScreenType::Recovery:
+        case ScreenType::Recovery: {
+            const bool can_restore = recovered_content_ && !unsaved_changes_ &&
+                                     recovered_project_id_ == current_project_id_;
             if (event.key == KeyEvent::Key::UP || event.key == KeyEvent::Key::DOWN ||
                 event.key == KeyEvent::Key::TAB) {
-                recovery_select_restore_ = !recovery_select_restore_;
+                recovery_select_restore_ = can_restore ? !recovery_select_restore_ : false;
                 recovery_screen_->setSelectedRestore(recovery_select_restore_);
                 return true;
             }
             if (event.key == KeyEvent::Key::ENTER) {
-                handleRecovery(recovery_select_restore_);
+                handleRecovery(can_restore && recovery_select_restore_);
                 return true;
             }
             if (event.key == KeyEvent::Key::ESC) {
@@ -2831,6 +2853,7 @@ bool UIApp::handleKeyEvent(const KeyEvent& event) {
                 return true;
             }
             return true;
+        }
         case ScreenType::FirstRun:
             if (event.key == KeyEvent::Key::ENTER || event.key == KeyEvent::Key::ESC) {
                 showEditor();

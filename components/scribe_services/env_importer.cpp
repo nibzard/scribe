@@ -15,6 +15,8 @@ namespace {
 
 // The largest ".env" file that the device reads
 constexpr long kMaxEnvFileBytes = 64 * 1024;
+// The largest single line in ".env" (accommodates keys up to AIAssist::kMaxKeyLength)
+constexpr size_t kMaxEnvLineBytes = 1200;
 
 std::string trim(const std::string& input) {
     size_t start = 0;
@@ -62,27 +64,56 @@ EnvImportResult importEnvFile(const char* path) {
 
     // A file with keys is small. A larger file is not a ".env" file that the device reads.
     struct stat st;
-    if (fstat(fileno(f), &st) == 0 && st.st_size > kMaxEnvFileBytes) {
+    if (fstat(fileno(f), &st) != 0) {
+        fclose(f);
+        result.error = "Failed to inspect .env";
+        return result;
+    }
+    if (st.st_size < 0 || st.st_size > kMaxEnvFileBytes) {
         fclose(f);
         result.error = "The .env file is too large";
         return result;
     }
 
-    char line[512];
-    while (fgets(line, sizeof(line), f)) {
-        // A line that is longer than the buffer comes in parts. The first part has the key
-        // and a value that is not complete. No part of that line is used.
-        const size_t length = strlen(line);
-        if (length + 1 == sizeof(line) && line[length - 1] != '\n' && !feof(f)) {
-            int c;
-            while ((c = fgetc(f)) != EOF && c != '\n') {
+    std::string raw;
+    raw.reserve(256);
+    while (true) {
+        raw.clear();
+        bool overlong = false;
+        bool has_nul = false;
+        int c = EOF;
+        while ((c = fgetc(f)) != EOF) {
+            if (c == '\n') {
+                break;
             }
+            if (c == '\0') {
+                has_nul = true;
+            }
+            if (raw.size() < kMaxEnvLineBytes) {
+                raw.push_back(static_cast<char>(c));
+            } else {
+                overlong = true;
+            }
+        }
+        if (c == EOF && raw.empty() && !overlong) {
+            break;
+        }
+        if (overlong) {
             ESP_LOGW(TAG, "A line of the .env file has more than %u bytes. The line is not used.",
-                     static_cast<unsigned>(sizeof(line) - 2));
+                     static_cast<unsigned>(kMaxEnvLineBytes));
+            if (result.error.empty()) {
+                result.error = "A line in .env is too long";
+            }
+            continue;
+        }
+        if (has_nul) {
+            ESP_LOGW(TAG, "A line of the .env file contains a NUL byte. The line is not used.");
+            if (result.error.empty()) {
+                result.error = "A line in .env is invalid";
+            }
             continue;
         }
 
-        std::string raw(line);
         std::string trimmed = trim(raw);
         if (trimmed.empty() || trimmed[0] == '#') {
             continue;
@@ -126,7 +157,12 @@ EnvImportResult importEnvFile(const char* path) {
         }
     }
 
+    const bool read_error = ferror(f) != 0;
     fclose(f);
+
+    if (read_error && result.error.empty()) {
+        result.error = "Failed to read .env";
+    }
 
     if (result.keys_found == 0) {
         ESP_LOGI(TAG, "No recognized keys in .env");

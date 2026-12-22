@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../scribe_input/keymap.h"
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -46,6 +47,10 @@ struct HidKey {
 // (a keycode of 0) for a control character and for a byte that is not ASCII.
 HidKey asciiToHid(unsigned char c);
 
+// The key for a Unicode code point on a USB keyboard with `layout` (normal, Shift, or AltGr).
+// Returns keycode 0 when `layout` has no direct key for `cp`.
+HidKey codePointToHid(uint32_t cp, KeyboardLayout layout = KeyboardLayout::US);
+
 // Characters that a document can have from other sources, with the ASCII text that the device
 // types instead. The result has at most three characters. The return value is the length of the
 // text, or 0 when there is no replacement.
@@ -56,12 +61,13 @@ size_t countSendCharacters(const std::string& text);
 
 // Type the text of a document, character by character, and fill `result`.
 //
-// The device sends a USB HID usage for each character. The computer changes the usage to a
-// character with its own keyboard layout. The keys are correct for the US layout. A character
-// with no key is not typed; `result.unsupported` counts these characters. A Windows line
-// break is one Enter. The characters in `asciiForCodePoint` become ASCII. A byte of a broken
-// UTF-8 sequence is a character without a key: the device does not type a replacement for it.
+// The device sends a USB HID usage for each character using `layout`. Characters with a direct
+// key on `layout` (including layout-native accented letters) are typed directly; other
+// characters in `asciiForCodePoint` fall back to ASCII typed through `layout`. A character with
+// no key is not typed; `result.unsupported` counts these characters. A Windows line break is
+// one Enter. A byte of a broken UTF-8 sequence is a character without a key.
 //
 // The function asks the sink before each character whether the user stopped the send. A key
 // that does not go out ends the send. The function returns the error of `result`.
-SendError sendText(const std::string& text, SendResult& result, SendSink& sink);
+SendError sendText(const std::string& text, SendResult& result, SendSink& sink,
+                   KeyboardLayout layout = KeyboardLayout::US);

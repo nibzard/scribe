@@ -94,6 +94,9 @@ public:
     // than the live text. A compaction copies the live text, thus it must free more than
     // it costs.
     static constexpr size_t kMinUnusedBytes = 32 * 1024;
+    // Upper bound on unused bytes even on large documents, so add_buffer_ waste and CoW cost
+    // stay bounded near kMaxDocumentBytes.
+    static constexpr size_t kMaxUnusedBytes = 1024 * 1024;
 
     PieceTable();
     ~PieceTable() = default;

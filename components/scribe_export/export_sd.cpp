@@ -1,5 +1,6 @@
 #include "export_sd.h"
 #include "../scribe_storage/storage_manager.h"
+#include "../scribe_storage/file_io.h"
 #include "../scribe_storage/file_utils.h"
 #include <esp_log.h>
 #include <stdio.h>
@@ -16,8 +17,11 @@ static const char* TAG = "SCRIBE_EXPORT_SD";
 esp_err_t exportToSD(const std::string& project_path, const std::string& content, const std::string& extension) {
     // Create export directory if it doesn't exist
     struct stat st;
-    if (stat(EXPORT_DIR, &st) != 0) {
-        mkdir(EXPORT_DIR, 0755);
+    if (scribe::ioStat(EXPORT_DIR, &st) != 0) {
+        if (scribe::ioMkdir(EXPORT_DIR, 0755) != 0 && scribe::ioStat(EXPORT_DIR, &st) != 0) {
+            ESP_LOGE(TAG, "Failed to create export directory %s", EXPORT_DIR);
+            return ESP_FAIL;
+        }
     }
 
     // Extract project name from path
@@ -37,9 +41,10 @@ esp_err_t exportToSD(const std::string& project_path, const std::string& content
     // Two exports in the same second get the names "_2", "_3", and so on. An export never
     // overwrites an older export.
     time_t now = time(nullptr);
-    struct tm* tm_info = localtime(&now);
+    struct tm tm_info{};
+    localtime_r(&now, &tm_info);
     char timestamp[32];
-    strftime(timestamp, sizeof(timestamp), "%Y%m%d_%H%M%S", tm_info);
+    strftime(timestamp, sizeof(timestamp), "%Y%m%d_%H%M%S", &tm_info);
 
     std::string filename;
     if (!scribe::findNewFilePath(std::string(EXPORT_DIR) + "/" + project_name + "_" + timestamp,

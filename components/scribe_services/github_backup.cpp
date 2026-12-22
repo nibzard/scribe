@@ -122,7 +122,8 @@ bool writeString(esp_http_client_handle_t client, const std::string& text) {
 // second copy of the complete text. The function returns false after an error.
 bool writeBase64(esp_http_client_handle_t client, const std::string& text) {
     unsigned char in[kBase64PartBytes];
-    unsigned char out[kBase64PartBytes / 3 * 4];
+    // mbedtls_base64_encode always writes a trailing NUL byte and requires 4/3 * len + 1 bytes.
+    unsigned char out[kBase64PartBytes / 3 * 4 + 1];
     size_t offset = 0;
     while (offset < text.size()) {
         const size_t length = std::min(kBase64PartBytes, text.size() - offset);
@@ -263,16 +264,21 @@ esp_err_t sendRequest(const std::string& token, esp_http_client_method_t method,
     } else {
         out.status = esp_http_client_get_status_code(client);
         char buf[1024];
+        bool read_failed = false;
         while (out.body.size() < max_body) {
             const size_t room = std::min(max_body - out.body.size(), sizeof(buf));
             const int len = esp_http_client_read(client, buf, static_cast<int>(room));
-            if (len <= 0) {
-                // GitHub sent the complete answer, the connection closed, or a timeout came.
+            if (len < 0) {
+                ESP_LOGW(TAG, "The answer from GitHub was interrupted");
+                read_failed = true;
+                break;
+            }
+            if (len == 0) {
                 break;
             }
             out.body.append(buf, static_cast<size_t>(len));
         }
-        err = ESP_OK;
+        err = read_failed ? ESP_FAIL : ESP_OK;
     }
     esp_http_client_cleanup(client);
     return err;
@@ -799,6 +805,8 @@ void GitHubBackup::processDueWork() {
         content = item->content;
         conflicted = item->conflicted;
     }
+
+    reportStatus();
 
     const UploadResult result = upload(target, item->project_id, *content, conflicted);
 

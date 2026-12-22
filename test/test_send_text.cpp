@@ -561,6 +561,64 @@ void test_the_percent_is_a_whole_number_from_0_to_100(void) {
     TEST_ASSERT_EQUAL(100, sendPercent(10, 10));
 }
 
+// Overlong UTF-8 sequences, surrogates, and out-of-range code points are broken bytes and
+// must never be typed as ASCII or replacements.
+void test_overlong_and_surrogate_utf8_are_not_typed(void) {
+    // \xC0\xAF (overlong '/'), \xC1\x81 (overlong 'A'), \xE0\x82\xA0 (overlong U+00A0),
+    // \xED\xA0\x80 (U+D800 surrogate), \xF4\x90\x80\x80 (U+110000)
+    const std::string bad = "\xC0\xAF\xC1\x81\xE0\x82\xA0\xED\xA0\x80\xF4\x90\x80\x80";
+    FakeSink sink;
+    SendResult result;
+    TEST_ASSERT_EQUAL(static_cast<int>(SendError::None),
+                      static_cast<int>(sendText(bad, result, sink)));
+    TEST_ASSERT_TRUE(sink.keys.empty());
+    TEST_ASSERT_EQUAL(bad.size(), result.total);
+    TEST_ASSERT_EQUAL(bad.size(), result.unsupported);
+}
+
+static std::string decodeWithLayout(const std::vector<Key>& keys, KeyboardLayout layout) {
+    setKeyboardLayout(layout);
+    KeyTextMapper mapper;
+    std::string out;
+    for (const Key& key : keys) {
+        if (key.keycode == 0x28 && key.modifiers == 0) {
+            out.push_back('\n');
+            continue;
+        }
+        if (key.keycode == 0x2B && key.modifiers == 0) {
+            out.push_back('\t');
+            continue;
+        }
+        const KeyEvent ev = mapper.makeEvent(key.keycode, true, key.modifiers);
+        out.append(ev.textString());
+    }
+    setKeyboardLayout(KeyboardLayout::US);
+    return out;
+}
+
+void test_send_text_supports_all_five_keyboard_layouts(void) {
+    struct Case {
+        KeyboardLayout layout;
+        const char* text;
+    };
+    const Case cases[] = {
+        {KeyboardLayout::US, "Hello, World! 0123456789 @#$%^&*()_+-=[]{}\\|;:'\",.<>/?`~\n\t"},
+        {KeyboardLayout::UK, "Price: \xC2\xA3" "10 \"quoted\" @home #tag ~tilde \\slash\n"},
+        {KeyboardLayout::DE, "Zw\xC3\xB6lf \xC3\x84rzte \xC3\xBC" "ben Gr\xC3\xBC\xC3\x9F" "e: yz YZ 10\xE2\x82\xAC [a]{b}@c\n"},
+        {KeyboardLayout::FR, "Azerty: aq wz mM 0123456789 \xC3\xA9\xC3\xA8\xC3\xA7\xC3\xA0\xC3\xB9 \xE2\x82\xAC\n"},
+        {KeyboardLayout::HR, "Pri\xC4\x8D" "a: \xC4\x8D\xC4\x87\xC4\x91\xC5\xA1\xC5\xBE \xC4\x8C\xC4\x86\xC4\x90\xC5\xA0\xC5\xBD yz YZ <>\n"},
+    };
+    for (const Case& c : cases) {
+        FakeSink sink;
+        SendResult result;
+        TEST_ASSERT_EQUAL(static_cast<int>(SendError::None),
+                          static_cast<int>(sendText(c.text, result, sink, c.layout)));
+        TEST_ASSERT_TRUE(result.complete);
+        TEST_ASSERT_EQUAL(0, result.unsupported);
+        TEST_ASSERT_EQUAL_STRING(c.text, decodeWithLayout(sink.keys, c.layout).c_str());
+    }
+}
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_the_us_layout_reads_the_printable_ascii_again);
@@ -594,5 +652,7 @@ int main(void) {
     RUN_TEST(test_a_send_without_a_host_shows_that_the_computer_set_no_device_up);
     RUN_TEST(test_a_send_that_the_usb_ends_shows_a_failure);
     RUN_TEST(test_the_percent_is_a_whole_number_from_0_to_100);
+    RUN_TEST(test_overlong_and_surrogate_utf8_are_not_typed);
+    RUN_TEST(test_send_text_supports_all_five_keyboard_layouts);
     return UNITY_END();
 }

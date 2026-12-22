@@ -141,7 +141,7 @@ static esp_err_t spiWrite(const uint8_t* data, size_t len, bool is_data) {
     esp_err_t ret = ESP_OK;
     while (len > 0) {
         // With DMA disabled a transaction must fit in the SPI FIFO.
-#if CONFIG_SCRIBE_WOKWI_SIM
+#if defined(CONFIG_SCRIBE_WOKWI_SIM) && CONFIG_SCRIBE_WOKWI_SIM
         const size_t count = len > 64 ? 64 : len;
 #else
         const size_t count = len;

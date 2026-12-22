@@ -617,6 +617,15 @@ void test_an_assignment_that_puts_a_snapshot_away_frees_its_share(void) {
     }
     TEST_ASSERT_EQUAL_PTR(current, addBufferAfterOneMore(pt));
 
+    // A move from a named lvalue with no share releases the target's share immediately
+    // even while the moved-from snapshot stays in scope.
+    {
+        PieceTableSnapshot a = pt.createSnapshot();
+        PieceTableSnapshot empty_named;
+        a = std::move(empty_named);
+        TEST_ASSERT_EQUAL_PTR(current, addBufferAfterOneMore(pt));
+    }
+
     // A copy of a snapshot that has a share: the share of the target goes away.
     {
         PieceTableSnapshot c = pt.createSnapshot();
@@ -625,7 +634,7 @@ void test_an_assignment_that_puts_a_snapshot_away_frees_its_share(void) {
         d = PieceTableSnapshot{};
     }
     TEST_ASSERT_EQUAL_PTR(current, addBufferAfterOneMore(pt));
-    TEST_ASSERT_EQUAL_STRING("!!!!", current->c_str());
+    TEST_ASSERT_EQUAL_STRING("!!!!!", current->c_str());
 }
 
 // A snapshot keeps the buffer of its moment when the table compacts or loads. The new buffer

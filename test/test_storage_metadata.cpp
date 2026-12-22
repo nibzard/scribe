@@ -943,6 +943,51 @@ void test_library_keeps_the_dirty_state_when_the_write_fails() {
     TEST_ASSERT_EQUAL(0, countOp(Op::Open));
 }
 
+void test_damaged_settings_keeps_recovery_files_when_backup_rename_fails(void) {
+    writeFile("settings.json", "{broken");
+    writeFile("settings.json.old", "{\"version\":1,\"theme_id\":\"dracula\"}");
+
+    failCall(Op::Rename, "settings.json", 1, EIO);
+    failCall(Op::Rename, "settings.json", 2, EIO);
+    AppSettings s;
+    TEST_ASSERT_EQUAL(ESP_FAIL, SettingsStore::getInstance().load(s));
+
+    // The valid .old file must still exist and recover on the next load.
+    TEST_ASSERT_TRUE(fileExists("settings.json.old"));
+    TEST_ASSERT_EQUAL(ESP_OK, SettingsStore::getInstance().load(s));
+    TEST_ASSERT_EQUAL_STRING("dracula", s.theme_id.c_str());
+}
+
+void test_unrelated_sdcard_and_root_paths_are_conflicts(void) {
+    writeFile("library.json",
+              "{\"version\":1,\"projects\":["
+              "{\"id\":\"p_1\",\"name\":\"One\",\"path\":\"/sdcard/Scribe/\"},"
+              "{\"id\":\"p_2\",\"name\":\"Two\",\"path\":\"/\"}"
+              "]}");
+    ProjectLibrary& lib = ProjectLibrary::getInstance();
+    TEST_ASSERT_EQUAL(ESP_OK, lib.load());
+    TEST_ASSERT_FALSE(lib.canAccessProject("p_1"));
+    TEST_ASSERT_FALSE(lib.canAccessProject("p_2"));
+}
+
+void test_archive_project_rolls_back_when_library_save_fails(void) {
+    ProjectLibrary& lib = ProjectLibrary::getInstance();
+    TEST_ASSERT_EQUAL(ESP_OK, lib.load());
+    std::string id;
+    TEST_ASSERT_EQUAL(ESP_OK, lib.createProject("Keep Me", id));
+    const std::string orig_ms = "Projects/" + id + "/manuscript.md";
+    TEST_ASSERT_TRUE(fileExists(orig_ms));
+
+    // Fail opening library.json.tmp during save() after the folder moved.
+    failCall(Op::Open, ".tmp", 1, EIO);
+    TEST_ASSERT_NOT_EQUAL(ESP_OK, lib.archiveProject(id));
+
+    // Folder and library entry must both be rolled back.
+    TEST_ASSERT_TRUE(fileExists(orig_ms));
+    ProjectInfo info;
+    TEST_ASSERT_TRUE(lib.getProjectById(id, info));
+}
+
 int main() {
     UNITY_BEGIN();
     RUN_TEST(test_settings_save_and_load);
@@ -990,5 +1035,8 @@ int main() {
     RUN_TEST(test_create_rolls_back_library_failure_without_losing_pending_edits);
     RUN_TEST(test_update_project_saved_state_writes_the_time_and_the_words);
     RUN_TEST(test_library_keeps_the_dirty_state_when_the_write_fails);
+    RUN_TEST(test_damaged_settings_keeps_recovery_files_when_backup_rename_fails);
+    RUN_TEST(test_unrelated_sdcard_and_root_paths_are_conflicts);
+    RUN_TEST(test_archive_project_rolls_back_when_library_save_fails);
     return UNITY_END();
 }

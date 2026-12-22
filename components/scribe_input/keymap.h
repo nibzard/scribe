@@ -45,6 +45,12 @@ KeyEvent::Key mapHIDUsageToKey(uint8_t usage);
 // True for the keys that repeat when the user holds them
 bool keyAutoRepeats(KeyEvent::Key key);
 
+// Reverse lookup: find the USB HID usage ID and modifier byte that types `utf8_char` (a single
+// NUL-terminated UTF-8 character, or "\n"/"\t"/" ") on `layout`. Returns true when the layout
+// has a direct key (normal, Shift, or AltGr); returns false for dead keys or unmapped characters.
+bool findHidKeyForText(KeyboardLayout layout, const char* utf8_char,
+                       uint8_t& out_usage, uint8_t& out_modifiers);
+
 // The text of the keys for the current layout. The object holds the Caps Lock state and
 // the dead key state of one keyboard. It has logic only; it does no I/O.
 // The tables follow the layouts of the X Keyboard Extension (xkeyboard-config).

@@ -415,10 +415,10 @@ const KeyMapping* layoutTable(KeyboardLayout layout) {
     return kUsLayout;
 }
 
-// The entry of a key in the current layout. The result is null when the layout has no
+// The entry of a key in `target_layout`. The result is null when the layout has no
 // character for the key.
-const KeyMapping* findMapping(KeyEvent::Key key) {
-    const KeyMapping* layout = layoutTable(g_layout.load());
+const KeyMapping* findMappingForLayout(KeyboardLayout target_layout, KeyEvent::Key key) {
+    const KeyMapping* layout = layoutTable(target_layout);
     for (const KeyMapping* m = layout; m->normal != nullptr; ++m) {
         if (m->key == key) {
             return m;
@@ -433,6 +433,10 @@ const KeyMapping* findMapping(KeyEvent::Key key) {
         }
     }
     return nullptr;
+}
+
+const KeyMapping* findMapping(KeyEvent::Key key) {
+    return findMappingForLayout(g_layout.load(), key);
 }
 
 // The uppercase of a Latin letter, or the code point when it has no uppercase.
@@ -516,6 +520,59 @@ KeyEvent::Key mapHIDUsageToKey(uint8_t usage) {
         return KeyEvent::Key::UNKNOWN;
     }
     return kUsageToKey[usage];
+}
+
+bool findHidKeyForText(KeyboardLayout layout, const char* utf8_char,
+                       uint8_t& out_usage, uint8_t& out_modifiers) {
+    if (!utf8_char || utf8_char[0] == '\0') {
+        return false;
+    }
+    if (utf8_char[1] == '\0') {
+        if (utf8_char[0] == '\n') {
+            out_usage = 0x28;
+            out_modifiers = 0;
+            return true;
+        }
+        if (utf8_char[0] == '\t') {
+            out_usage = 0x2B;
+            out_modifiers = 0;
+            return true;
+        }
+        if (utf8_char[0] == ' ') {
+            out_usage = 0x2C;
+            out_modifiers = 0;
+            return true;
+        }
+    }
+
+    // Prefer standard ANSI usages (0x04..0x38) before ISO_KEY (0x64), and prefer unshifted
+    // over Shift over AltGr.
+    static constexpr uint8_t kCandidateUsages[] = {
+        0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F, 0x10,
+        0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18, 0x19, 0x1A, 0x1B, 0x1C, 0x1D,
+        0x1E, 0x1F, 0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27,
+        0x2D, 0x2E, 0x2F, 0x30, 0x31, 0x33, 0x34, 0x35, 0x36, 0x37, 0x38,
+        0x64,
+    };
+
+    const KeyboardLayout resolved = intToLayout(static_cast<int>(layout));
+    for (int level = 0; level < 3; ++level) {
+        for (uint8_t usage : kCandidateUsages) {
+            const KeyMapping* mapping = findMappingForLayout(resolved, mapHIDUsageToKey(usage));
+            if (!mapping) continue;
+            const char* text = (level == 0) ? mapping->normal
+                                            : (level == 1 ? mapping->shifted : mapping->altgr);
+            if (!text || deadKeyIndex(text) >= 0) continue;
+            if (strcmp(text, utf8_char) == 0) {
+                out_usage = usage;
+                out_modifiers = (level == 0) ? 0
+                                             : (level == 1 ? HidModifier::kLeftShift
+                                                           : HidModifier::kRightAlt);
+                return true;
+            }
+        }
+    }
+    return false;
 }
 
 bool keyAutoRepeats(KeyEvent::Key key) {

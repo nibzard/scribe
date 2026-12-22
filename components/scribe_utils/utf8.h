@@ -18,19 +18,30 @@ inline bool isContinuation(unsigned char c) {
 // Byte length of the sequence that starts with `lead`. An invalid lead byte gives 1.
 inline size_t sequenceLength(unsigned char lead) {
     if (lead < 0x80) return 1;
-    if ((lead & 0xE0) == 0xC0) return 2;
-    if ((lead & 0xF0) == 0xE0) return 3;
-    if ((lead & 0xF8) == 0xF0) return 4;
+    if (lead >= 0xC2 && lead <= 0xDF) return 2;
+    if (lead >= 0xE0 && lead <= 0xEF) return 3;
+    if (lead >= 0xF0 && lead <= 0xF4) return 4;
     return 1;
 }
 
 // Byte length of the character at `pos`. The result is 1 when the sequence at `pos` is broken.
 inline size_t charLengthAt(const std::string& text, size_t pos) {
     if (pos >= text.size()) return 0;
-    size_t len = sequenceLength(static_cast<unsigned char>(text[pos]));
+    const unsigned char c0 = static_cast<unsigned char>(text[pos]);
+    size_t len = sequenceLength(c0);
+    if (len == 1) return 1;
     if (pos + len > text.size()) return 1;
     for (size_t i = 1; i < len; i++) {
         if (!isContinuation(static_cast<unsigned char>(text[pos + i]))) return 1;
+    }
+    const unsigned char c1 = static_cast<unsigned char>(text[pos + 1]);
+    // Reject overlong encodings, UTF-16 surrogates (U+D800..U+DFFF), and code points > U+10FFFF.
+    if (len == 3) {
+        if (c0 == 0xE0 && c1 < 0xA0) return 1;
+        if (c0 == 0xED && c1 >= 0xA0) return 1;
+    } else if (len == 4) {
+        if (c0 == 0xF0 && c1 < 0x90) return 1;
+        if (c0 == 0xF4 && c1 >= 0x90) return 1;
     }
     return len;
 }
@@ -86,6 +97,26 @@ inline uint32_t decodeAt(const std::string& text, size_t pos, size_t* length = n
     }
     if (length) *length = len;
     return cp;
+}
+
+// Appends `cp` to `out` as UTF-8. An invalid code point gives U+FFFD.
+inline void append(std::string& out, uint32_t cp) {
+    if (cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF)) cp = 0xFFFD;
+    if (cp < 0x80) {
+        out.push_back(static_cast<char>(cp));
+    } else if (cp < 0x800) {
+        out.push_back(static_cast<char>(0xC0 | (cp >> 6)));
+        out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+    } else if (cp < 0x10000) {
+        out.push_back(static_cast<char>(0xE0 | (cp >> 12)));
+        out.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
+        out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+    } else {
+        out.push_back(static_cast<char>(0xF0 | (cp >> 18)));
+        out.push_back(static_cast<char>(0x80 | ((cp >> 12) & 0x3F)));
+        out.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
+        out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+    }
 }
 
 // True for spaces, tabs, newlines, and the Unicode spaces that occur in text. A no-break space

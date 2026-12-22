@@ -37,10 +37,23 @@ void test_oversize_or_invalid_context_is_never_partially_sent() {
     TEST_ASSERT_FALSE(build("p", std::string("a\0b", 3), {0, 3}, input));
 }
 
+void test_reversed_or_out_of_bounds_ranges_are_safe() {
+    const std::string text = "hello world";
+    const Range reversed = range(text, Scope::Selection, 0, 8, 3);
+    TEST_ASSERT_EQUAL(8, reversed.start);
+    TEST_ASSERT_EQUAL(0, reversed.length);
+    const Range oob = range(text, Scope::Selection, 0, 100, 200);
+    TEST_ASSERT_EQUAL(text.size(), oob.start);
+    TEST_ASSERT_EQUAL(0, oob.length);
+    TEST_ASSERT_EQUAL(2, words(text, {0, 1000}));
+    TEST_ASSERT_EQUAL(0, words(text, {1000, 10}));
+}
+
 int main() {
     UNITY_BEGIN();
     RUN_TEST(test_only_the_chosen_text_is_in_the_request);
     RUN_TEST(test_empty_lines_do_not_include_neighbors);
     RUN_TEST(test_oversize_or_invalid_context_is_never_partially_sent);
+    RUN_TEST(test_reversed_or_out_of_bounds_ranges_are_safe);
     return UNITY_END();
 }

@@ -1160,6 +1160,85 @@ void test_the_status(void) {
     TEST_ASSERT_EQUAL(Status::SUCCESS, f.status());
 }
 
+void test_failed_upload_for_old_target_does_not_poison_new_target(void) {
+    Fake f;
+    f.save("p1", "draft");
+    f.now = kStart + kQuiet;
+    TEST_ASSERT_TRUE(f.attempt());
+
+    // User changes target/token while upload is in flight.
+    f.queue.targetChanged();
+    f.queue.clearRetries();
+
+    UploadResult fail = refusedConflict();
+    fail.error = Error::AUTH;
+    fail.retry = false;
+    Outcome out = f.end(fail, /*at_target=*/false);
+    TEST_ASSERT_FALSE(out.recorded);
+    TEST_ASSERT_EQUAL(1, f.queue.items().size());
+    TEST_ASSERT_EQUAL(0, f.only().failures);
+    TEST_ASSERT_EQUAL(0, f.only().retry_at_ms);
+    TEST_ASSERT_FALSE(f.only().conflicted);
+
+    // Item uploads cleanly to the new target after the quiet period.
+    f.now += kQuiet;
+    TEST_ASSERT_TRUE(f.attempt());
+    TEST_ASSERT_FALSE(f.item->conflicted);
+    f.end();
+    TEST_ASSERT_TRUE(f.queue.empty());
+}
+
+void test_status_stays_failed_when_another_project_succeeds(void) {
+    Fake f;
+    f.save("p1", "first");
+    f.save("p2", "second");
+    f.now = kStart + kQuiet;
+
+    // p1 fails and enters backoff.
+    TEST_ASSERT_TRUE(f.attempt());
+    TEST_ASSERT_EQUAL_STRING("p1", f.item->project_id.c_str());
+    f.end(failure(Error::NETWORK));
+    TEST_ASSERT_EQUAL(Status::FAILED, f.status());
+
+    // p2 succeeds, updating last_result to SUCCESS, while p1 is still in failure backoff.
+    TEST_ASSERT_TRUE(f.attempt());
+    TEST_ASSERT_EQUAL_STRING("p2", f.item->project_id.c_str());
+    f.end();
+    TEST_ASSERT_EQUAL(Status::SUCCESS, f.last);
+    TEST_ASSERT_EQUAL(Status::FAILED, f.status());
+}
+
+void test_clear_during_upload_ignores_orphaned_result_after_reenable(void) {
+    Fake f;
+    f.save("p1", "draft");
+    f.now = kStart + kQuiet;
+    TEST_ASSERT_TRUE(f.attempt());
+
+    // Backup turned off (clears queue) and back on before upload finishes.
+    f.queue.clear();
+    Outcome out = f.end(UploadResult{}, /*at_target=*/true, /*enabled=*/true);
+    TEST_ASSERT_FALSE(out.recorded);
+    TEST_ASSERT_TRUE(f.queue.uploaded().project_id.empty());
+}
+
+void test_dot_project_ids_are_rejected(void) {
+    TEST_ASSERT_FALSE(BackupQueue::isValidProjectId("."));
+    TEST_ASSERT_FALSE(BackupQueue::isValidProjectId(".."));
+}
+
+void test_sync_now_does_not_skip_backoff_for_in_flight_failure(void) {
+    Fake f;
+    f.save("p1", "draft");
+    f.now = kStart + kQuiet;
+    TEST_ASSERT_TRUE(f.attempt());
+
+    // Sync now requested while p1 is already uploading.
+    TEST_ASSERT_EQUAL(Result::OK, f.queue.requestSyncNow());
+    f.end(failure(Error::AUTH));
+    // Must still wait 15 minutes instead of retrying immediately.
+    TEST_ASSERT_TRUE(f.waits());
+}
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_the_hash);
@@ -1212,5 +1291,10 @@ int main(void) {
     RUN_TEST(test_the_arguments_of_a_new_text);
     RUN_TEST(test_the_queue_holds_16_projects);
     RUN_TEST(test_the_status);
+    RUN_TEST(test_failed_upload_for_old_target_does_not_poison_new_target);
+    RUN_TEST(test_status_stays_failed_when_another_project_succeeds);
+    RUN_TEST(test_clear_during_upload_ignores_orphaned_result_after_reenable);
+    RUN_TEST(test_dot_project_ids_are_rejected);
+    RUN_TEST(test_sync_now_does_not_skip_backoff_for_in_flight_failure);
     return UNITY_END();
 }

@@ -193,5 +193,7 @@ private:
     std::vector<std::shared_ptr<Item>> items_;
     // The item of the upload that runs
     std::shared_ptr<Item> in_flight_;
+    uint64_t clear_generation_ = 0;
+    uint64_t in_flight_generation_ = 0;
     Uploaded uploaded_;
 };
