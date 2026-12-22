@@ -287,11 +287,12 @@ of the interface and on the small display of the simulator, the Back item of the
 settings (with the keys and with the touch screen, at each scale of the interface), the
 Diagnostics screen (the rows at each scale of the interface, the keys, the touch screen, and the
 facts that the reader gives), the strings of the user interface (each key of the sources is in the
-file, and each character has a glyph in each font at each scale), the memory that each screen
+file, no key of the file appears twice, each key of the file has a reader, and each character has
+a glyph in each font at each scale), the memory that each screen
 needs, and the lists of the interface (no source makes a temporary layer, and no list clips its
 children at the corners), and the text rows (`Theme::createTextRow()`): the look of a row next to
 a row from `lv_list_add_button()`, the memory that each needs, and the colors after a change of
-the theme. `test/test_ui_screens.cpp` has 48 tests.
+the theme. `test/test_ui_screens.cpp` has 50 tests.
 
 `ui_test::pixel(x, y)` and `ui_test::pixels(area)` read the color of the pixels of the screen
 after a draw (`test/ui/ui_test_support.h`).
@@ -823,6 +824,11 @@ responsibilities and the core files to start with.
 - The string loader changes `✓` to the check mark of LVGL (`LV_SYMBOL_OK`). The fonts of the user
   interface have no glyph for `✓`. The loader also changes `…` to `...`.
 - A file at `/sdcard/Scribe/strings/en.json` on the card overrides the built-in strings.
+- Each key of `en.json` appears one time, and each key has a reader. The file had the block
+  `editor` twice (the loader kept each child) and 14 strings without a reader until 2026-12-22.
+  Two tests of the screens check the file in each direction: no key appears twice, and each
+  key is between quotes in a source under `main/` or `components/`. When a behavior leaves
+  the firmware, remove its string and its line in `SPECS.md`.
 
 Key files:
 - String table: `assets/strings/en.json`

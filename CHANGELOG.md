@@ -552,6 +552,24 @@ Bluetooth keyboard needs a check on the device.
 - Check on the device: Ctrl+Shift+Left and Ctrl+Shift+Right, and a held key that selects one
   word for each repeat.
 
+### Removed: the strings without a reader
+- `assets/strings/en.json` had the block `editor` twice. The loader keeps each child of a
+  block, thus the device showed the correct text. The second block is now a part of the
+  first block. A test of the screens refuses a key that appears twice.
+- 14 strings had no reader in the firmware. They left `en.json` and `SPECS.md`:
+  `common.off`, `hud.backup_conflict`, `settings.theme_light`, `settings.theme_dark`,
+  `settings.orientation_restart`, `settings.font_small`, `settings.font_medium`,
+  `settings.font_large`, `wifi.unavailable`, `ai.magic_bar_placeholder`,
+  `ai.preview_title`, `storage.sd_missing_body`, `storage.sd_missing_action`, and
+  `power.sleeping`. A test of the screens refuses a string without a reader.
+- The file has 329 strings. No text on the device changes.
+- `SPECS.md`: the HUD shows `Backup: synced ✓` after a conflict, and the screen Cloud backup
+  shows the conflict. The spec said that the HUD shows `Backup: conflict`. The firmware never
+  showed that text.
+- Open work: `UIApp::init()` ignores the result of `WiFiManager::init()`. The device shows no
+  message when the Wi-Fi stack does not start (`TODO.md`).
+- `make -C test ui` has 50 tests.
+
 ## v0.2.0 - 2026-01-30
 ### Changed
 - Tightened the automation workflow to require PRs to link issues and close them after merge.

@@ -137,8 +137,9 @@ sleeps, and a toast each time would be noise. The status line has the informatio
 | The switch goes off | The firmware disconnects the keyboard, stops the Bluetooth stack, and removes the power of the C6 when Wi-Fi is off too. The pairing stays. |
 
 A Bluetooth keyboard does not wake the device. The power button and the touch screen wake
-the device, as today. The text `power.sleeping` says "Press any key to wake". That text is
-wrong for a USB keyboard too. Section 8 has the open question.
+the device, as today. The firmware shows no text for the sleep, because the display is off.
+The string `power.sleeping` ("Press any key to wake") had no reader. It left `en.json` and
+`SPECS.md` on 2026-12-22. `DOCS.MD` section 3.13 has the wake sources.
 
 ---
 
@@ -520,10 +521,11 @@ branch of `test/CMakeLists.txt` (`add_scribe_test`).
    separate spec. It starts when Phase 0 shows that the stock firmware needs it.
 
 ### Open questions
-- **The text `power.sleeping` says "Press any key to wake".** Today the power button and
-  the touch screen wake the device (`power_manager.cpp:35-53`). Draftling reports that the
-  touch interrupt on GPIO 23 is not a wake source on the ESP32-P4. The Bluetooth keyboard
-  does not change this. The power plan owns the question. Phase 6 adds a line to `TODO.md`.
+- **Closed on 2026-12-22: the text `power.sleeping` says "Press any key to wake".** No source
+  read the string. It left `en.json` and `SPECS.md`, and the tests of the screens now refuse a
+  string without a reader. The power button and the touch screen wake the device. Draftling
+  reports that the touch interrupt on GPIO 23 is not a wake source on the ESP32-P4. The check
+  of the sleep and the wake is in `TODO.md` (step 12 of `DOCS.MD` section 3.13).
 - **The wake model of the UI task.** The Wi-Fi branch changes it (`UI_TICK`, `UI_CALL`).
   The queue of the Bluetooth events needs a wake of the UI task after that change, or the
   UI reacts 250 ms late. Phase 5 does the change when the branch merges.

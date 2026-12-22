@@ -50,6 +50,7 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -992,6 +993,93 @@ void test_the_list_and_the_menu_fit_at_each_ui_scale(void) {
 // The strings of the user interface
 // ============================================================================
 
+namespace {
+
+// The keys of the strings of assets/strings/en.json, in the order of the file. A key is
+// "block.name". `duplicates` gets each key whose name appears more than one time in its object:
+// the loader keeps each child, and a parser that keeps the last value hides the first.
+std::vector<std::string> stringKeysOfEnJson(std::vector<std::string>* duplicates) {
+    std::vector<std::string> keys;
+    const std::string text = readFile("assets/strings/en.json");
+    cJSON* root = cJSON_Parse(text.c_str());
+    TEST_ASSERT_NOT_NULL(root);
+    std::function<void(cJSON*, const std::string&)> walk = [&](cJSON* node, const std::string& prefix) {
+        std::set<std::string> names;
+        for (cJSON* child = node->child; child; child = child->next) {
+            if (!child->string) {
+                continue;
+            }
+            const std::string key = prefix.empty() ? child->string : prefix + "." + child->string;
+            if (!names.insert(child->string).second) {
+                duplicates->push_back(key);
+            }
+            if (cJSON_IsString(child)) {
+                keys.push_back(key);
+            } else if (cJSON_IsObject(child)) {
+                walk(child, key);
+            }
+        }
+    };
+    walk(root, "");
+    cJSON_Delete(root);
+    return keys;
+}
+
+// The text of each source of the firmware under components/ and main/. The generated fonts
+// are not sources of the firmware: the strings do not appear in them.
+std::string firmwareSources() {
+    std::string text;
+    for (const char* directory : {"components", "main"}) {
+        const std::string root = std::string(SCRIBE_ROOT) + "/" + directory;
+        for (const auto& entry : std::filesystem::recursive_directory_iterator(root)) {
+            const std::string extension = entry.path().extension().string();
+            if (!entry.is_regular_file() ||
+                (extension != ".cpp" && extension != ".h" && extension != ".c")) {
+                continue;
+            }
+            const std::string path = entry.path().string();
+            if (path.find("/theme/generated/") != std::string::npos) {
+                continue;
+            }
+            text += readFile(path.substr(std::string(SCRIBE_ROOT).size() + 1).c_str());
+            text += '\n';
+        }
+    }
+    return text;
+}
+
+}  // namespace
+
+// A key that appears twice in en.json is a defect that waits. The loader keeps each child of the
+// two blocks, and a tool that reads the file shows only the last block.
+void test_en_json_has_no_key_twice(void) {
+    std::vector<std::string> duplicates;
+    const std::vector<std::string> keys = stringKeysOfEnJson(&duplicates);
+    // The file has more than 300 strings today.
+    TEST_ASSERT_TRUE(keys.size() > 300);
+    std::string message = "A key appears twice in one object of assets/strings/en.json:";
+    for (const std::string& key : duplicates) {
+        message += " " + key;
+    }
+    TEST_ASSERT_MESSAGE(duplicates.empty(), message.c_str());
+}
+
+// A string that no source reads costs flash, and its line in SPECS.md describes a behavior that
+// the device does not have. Each key of the file appears between quotes in a source.
+void test_each_string_of_en_json_has_a_reader(void) {
+    const std::string sources = firmwareSources();
+    // The sources have a size in megabytes: the walk found them.
+    TEST_ASSERT_TRUE(sources.size() > 1000000);
+    std::vector<std::string> duplicates;
+    for (const std::string& key : stringKeysOfEnJson(&duplicates)) {
+        const std::string quoted = "\"" + key + "\"";
+        const std::string message =
+            key + " is in assets/strings/en.json, but no source reads it. Remove the string and "
+                  "its line in SPECS.md, or add its reader.";
+        TEST_ASSERT_MESSAGE(sources.find(quoted) != std::string::npos, message.c_str());
+    }
+}
+
 // A string that is not in en.json shows its key on the display. Each key that a source of the
 // firmware gives to `get` or `format` must be in the file.
 void test_each_string_key_of_the_sources_is_in_en_json(void) {
@@ -1074,26 +1162,10 @@ void test_the_labels_of_the_tables_are_in_en_json(void) {
 void test_each_character_of_the_strings_has_a_glyph_in_each_font(void) {
     Strings& strings = Strings::getInstance();
     TEST_ASSERT_TRUE(strings.isLoaded());
-    // The keys in the order of the file. The loader lets the last value of a key win.
-    std::vector<std::string> keys;
-    const std::string text = readFile("assets/strings/en.json");
-    cJSON* root = cJSON_Parse(text.c_str());
-    TEST_ASSERT_NOT_NULL(root);
-    std::function<void(cJSON*, const std::string&)> walk = [&](cJSON* node, const std::string& prefix) {
-        for (cJSON* child = node->child; child; child = child->next) {
-            if (!child->string) {
-                continue;
-            }
-            const std::string key = prefix.empty() ? child->string : prefix + "." + child->string;
-            if (cJSON_IsString(child)) {
-                keys.push_back(key);
-            } else if (cJSON_IsObject(child)) {
-                walk(child, key);
-            }
-        }
-    };
-    walk(root, "");
-    cJSON_Delete(root);
+    // The keys in the order of the file. Another test verifies that no key appears twice.
+    std::vector<std::string> duplicates;
+    const std::vector<std::string> keys = stringKeysOfEnJson(&duplicates);
+    TEST_ASSERT_TRUE(duplicates.empty());
     // The file has more than 300 strings today.
     TEST_ASSERT_TRUE(keys.size() > 300);
 
@@ -2500,6 +2572,8 @@ int main(void) {
     RUN_TEST(test_first_run_fits_at_each_ui_scale);
     RUN_TEST(test_the_list_and_the_menu_fit_at_each_ui_scale);
     RUN_TEST(test_each_string_key_of_the_sources_is_in_en_json);
+    RUN_TEST(test_en_json_has_no_key_twice);
+    RUN_TEST(test_each_string_of_en_json_has_a_reader);
     RUN_TEST(test_the_labels_of_the_tables_are_in_en_json);
     RUN_TEST(test_each_character_of_the_strings_has_a_glyph_in_each_font);
     RUN_TEST(test_the_screens_together_leave_memory_in_the_pool);

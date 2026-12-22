@@ -462,7 +462,8 @@ at the end, or with Phase 3.
      protocol UUID `0x2A22`, `ble_sm_inject_io` for "Just Works", the SDIO clock, and the
      log line of the C6 features.
    - `ISSUES.md`, `TODO.md`: one line for the follow-ups of this plan, and one line for
-     the copy of `power.sleeping` (spec section 8; the power plan owns it).
+     the copy of `power.sleeping` (spec section 8; the power plan owns it). Done on
+     2026-12-22: the string had no reader and left `en.json` (spec section 8).
 6. Full clean build for the device and for Wokwi. `make -C test run`. `ctest`. Review of
    the diff with the `code-review` command. Pull request with the body of
    `.codex/skills/feature-workflow/SKILL.md`.

@@ -149,6 +149,10 @@ Queues and helpers:
 
 UI strings in `assets/strings/en.json`. Use `Strings::getInstance().get("key.id")`. Overrideable at `/sdcard/Scribe/strings/en.json`. Use ASCII text, the accented Latin letters, and common punctuation. The fonts show a box for each other character outside ASCII.
 
+Rules of the string table. `make -C test ui` checks both:
+- Each key of `en.json` appears one time. A block that appears twice loads, but tools see only the last block.
+- Each key of `en.json` has a reader: a source under `main/` or `components/` has the key between quotes. A string without a reader leaves `en.json` and `SPECS.md`.
+
 ### Fonts
 
 - The generated fonts are in `components/scribe_ui/theme/generated/`. A file `scribe_font_<family>_<size>.c` has the characters of ASCII. A file `scribe_font_<family>_<size>_latin.c` has the other characters that a document can have.

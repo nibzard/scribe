@@ -81,7 +81,7 @@ If no projects exist, the device auto-creates a new project named **Untitled** o
 - “Words today” + total word count
 - Battery indicator
 - Save state: `Saved` / `Saving…` / `Unsaved`
-- Backup state (only if enabled): `Backup: queued` / `Backup: syncing…` / `Backup: synced ✓` / `Backup: failed` / `Backup: conflict`
+- Backup state (only if enabled): `Backup: queued` / `Backup: syncing…` / `Backup: synced ✓` / `Backup: failed`. A conflict shows `Backup: synced ✓` too: the copy of the device is on GitHub as a second file (section 6.8).
 - AI state: `AI: off` / `AI: on`
 
 **Invocation:**
@@ -249,7 +249,6 @@ The HUD (heads-up display) shows for a short time: F1 or a hold of Space.
 - `hud.backup_syncing` → **Backup: syncing…**
 - `hud.backup_synced` → **Backup: synced ✓**
 - `hud.backup_failed` → **Backup: failed**
-- `hud.backup_conflict` → **Backup: conflict**
 - `hud.ai_off` → **AI: off**
 - `hud.ai_on` → **AI: on**
 
@@ -324,8 +323,6 @@ The rows of the Settings screen, in order: Theme, Orientation, Font size, UI sca
 Advanced has: Wi‑Fi, Storage, USB storage, Cloud backup, AI assistance, Diagnostics, Back.
 - `settings.title` → **Settings**
 - `settings.theme` → **Theme**
-- `settings.theme_light` → **Light**
-- `settings.theme_dark` → **Dark**
 - `settings.theme_scribe_light` → **Scribe Light**
 - `settings.theme_scribe_dark` → **Scribe Dark**
 - `settings.theme_dracula` → **Dracula**
@@ -339,7 +336,6 @@ Advanced has: Wi‑Fi, Storage, USB storage, Cloud backup, AI assistance, Diagno
 - `settings.orientation_portrait` → **Portrait**
 - `settings.orientation_landscape_inverted` → **Landscape (inverted)**
 - `settings.orientation_portrait_inverted` → **Portrait (inverted)**
-- `settings.orientation_restart` → **Restarting to apply orientation…**
 - `settings.font_size` → **Font size**
 - `settings.margin` → **Margins**
 - `settings.margin_small` → **Small**
@@ -353,9 +349,6 @@ Advanced has: Wi‑Fi, Storage, USB storage, Cloud backup, AI assistance, Diagno
 - `settings.font_montserrat` → **Montserrat**
 - `settings.font_dejavu` → **DejaVu Sans**
 - `settings.font_ubuntu` → **Ubuntu**
-- `settings.font_small` → **Small**
-- `settings.font_medium` → **Medium**
-- `settings.font_large` → **Large**
 - `settings.keyboard_layout` → **Keyboard layout**
 - `settings.layout_us` → **US (English)**
 - `settings.layout_uk` → **UK (English)**
@@ -465,9 +458,7 @@ Tab or a tap changes scope. Enter sends the prompt and the displayed scope. The 
 - `ai.prompt_placeholder` → **Ask AI to rewrite, continue, or summarize...**
 - `ai.prompt_hint` → **Tab or tap to change scope | Enter to send | Esc to cancel**
 - `ai.prompt_empty` → **Type a prompt first.**
-- `ai.magic_bar_placeholder` → **Ask AI to rewrite, continue, or summarize…**
 - `ai.generating` → **Thinking…**
-- `ai.preview_title` → **Suggestion**
 - `ai.accept` → **Insert (Enter)**
 - `ai.reject` → **Discard (Esc)**
 - `ai.offline` → **AI is unavailable offline.**
@@ -484,8 +475,6 @@ Tab or a tap changes scope. Enter sends the prompt and the displayed scope. The 
 The recovery offers only a complete file (`autosave.new`). It never offers a file that a failure cut off (`autosave.tmp`).
 - `storage.repair_failed` → **Repair failed. Check the project files on the card before retrying.**
 - `storage.sd_missing_title` → **No storage found**
-- `storage.sd_missing_body` → **Insert a microSD card to save your writing.**
-- `storage.sd_missing_action` → **Press Enter to retry**
 - `storage.recovery_title` → **Recovered text found**
 - `storage.recovery_body` → **Interrupted save. Choose a version to keep.**
 - `storage.recovery_restore` → **Restore**
@@ -519,7 +508,6 @@ The recovery offers only a complete file (`autosave.new`). It never offers a fil
 
 ### 3.12 Power + battery
 - `power.low_battery` → **Low battery. Please charge soon.**
-- `power.sleeping` → **Sleeping… Press any key to wake.**
 - `power.off_confirm` → **Power off now?**
 - `power.off_yes` → **Power off**
 - `power.off_no` → **Cancel**
@@ -549,7 +537,6 @@ The recovery offers only a complete file (`autosave.new`). It never offers a fil
 - `wifi.scan_failed` → **The scan for networks did not start. Try again.**
 - `wifi.connect_failed` → **The device cannot connect to {ssid}. Check the password and the network.**
 - `wifi.password_invalid` → **The password must have 8 to 63 characters.**
-- `wifi.unavailable` → **Wi-Fi cannot start. Check the Wi-Fi module.**
 
 ### 3.14 USB storage
 USB drive mode shares the SD (Secure Digital) card with a computer. The device reads the keys from `.env` when the drive mode ends. When each key of the file is on the device, the device asks whether it must delete the file. Section “Secrets handling” has the rule.
@@ -602,7 +589,6 @@ The report has the facts of the screen and more: the state of the clock, the lar
 - `common.cancel` → **Cancel**
 - `common.save` → **Save**
 - `common.on` → **On**
-- `common.off` → **Off**
 - `project.untitled` → **Untitled**
 - `editor.clipboard_too_large` → **The selection is too large to copy.**
 
@@ -888,7 +874,7 @@ When enabled, the device acts as a USB keyboard to the connected computer and �
 - Limits: 1 MB (megabyte) per document, and 16 projects in the queue.
 - Conflict behavior:
   - The device reads the SHA (secure hash algorithm) of the file on GitHub before it replaces the file. GitHub refuses a change that has an old SHA.
-  - On a conflict, the device writes `manuscript.conflict-YYYYMMDD-HHMM.md` in the same folder, and the HUD shows `Backup: conflict`.
+  - On a conflict, the device writes `manuscript.conflict-YYYYMMDD-HHMM.md` in the same folder. The HUD shows `Backup: synced ✓`. The screen **Cloud backup** shows the conflict in the color of a warning.
   - The local text stays as the truth.
 
 ### 6.9 Optional: AI (MVP4+)
@@ -1040,7 +1026,8 @@ screen), the memory that each screen needs from the 128 KiB pool of LVGL, the li
 interface (each list comes from `Theme::createList()`, no list clips its children at rounded
 corners, and no draw asks LVGL for a temporary buffer), the text rows (`Theme::createTextRow()`:
 the look, the memory, and the colors after a change of the theme), and the strings of the user
-interface. `test/test_ui_screens.cpp` has 48 tests.
+interface (each key of the sources is in the file, no key of the file appears twice, and each key
+of the file has a reader). `test/test_ui_screens.cpp` has 50 tests.
 
 The target needs the LVGL of the component manager, which is in the tree after
 `idf.py reconfigure`. The CI (continuous integration) has a checkout of the tag `v9.4.0`:
