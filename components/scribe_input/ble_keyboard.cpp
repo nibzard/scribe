@@ -86,11 +86,16 @@ void reconnect() {
 void disconnect() {
     deadline = retryAt = 0;
     if (ble_gap_disc_active()) ble_gap_disc_cancel();
-    if (connecting) ble_gap_conn_cancel();
+    if (connecting && ble_gap_conn_cancel() != 0) {
+        connecting = false;
+    }
     if (link != none && !closing) {
         closing = true;
         releaseKeys();
-        ble_gap_terminate(link, BLE_ERR_REM_USER_CONN_TERM);
+        if (ble_gap_terminate(link, BLE_ERR_REM_USER_CONN_TERM) != 0) {
+            closing = false;
+            link = none;
+        }
     }
 }
 void fail(const char* step, int rc, State state = State::Failed) {
@@ -434,6 +439,7 @@ bool start() {
     view.enabled = true;
     publish(State::Starting);
     if (nimble_port_init() != ESP_OK) {
+        view.enabled = false;
         publish(State::Unavailable);
         return false;
     }
@@ -455,6 +461,7 @@ bool start() {
         ble_npl_callout_deinit(&timer);
         ble_npl_event_deinit(&commandEvent);
         nimble_port_deinit();
+        view.enabled = false;
         publish(State::Unavailable);
     }
     return running;
@@ -492,6 +499,7 @@ void suspend() {
     if (running) {
         stopping = true;
         if (nimble_port_stop() || !xSemaphoreTake(exited, pdMS_TO_TICKS(1000))) {
+            stopping = false;
             ESP_LOGE(tag, "Could not stop NimBLE");
             return;
         }
