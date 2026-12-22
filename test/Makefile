@@ -50,7 +50,8 @@ STORAGE_FLAGS = -I$(STORAGE_DIR) -I$(HOST_DIR) -I$(IDF_PATH)/components/json/cJS
 TESTS = test_piece_table test_undo_stack test_editor_core test_line_layout test_editor_agreement \
         test_keymap test_key_report_tracker test_ble_hid test_key_pipeline test_keybinding \
         test_send_text test_fonts test_wifi_policy test_backup_queue test_ai_context \
-        test_save_coordinator test_diagnostics_report test_storage_request \
+        test_ai_request test_save_coordinator test_diagnostics_report \
+        test_storage_request \
         test_file_utils test_storage_recovery test_storage_metadata
 
 .PHONY: all run clean benchmark $(TESTS)
@@ -138,6 +139,11 @@ $(CJSON_OBJ): $(CJSON_SRC)
 
 test_ai_context: test_ai_context.cpp
 	$(CXX) $(CXXFLAGS) -o $@ $^ $(UNITY_OBJ)
+
+# test_ai_request reads the number of the AI request from a thread, as the task of the request
+# does on the device.
+test_ai_request: test_ai_request.cpp
+	$(CXX) $(CXXFLAGS) -pthread -o $@ $^ $(UNITY_OBJ)
 
 test_file_utils: test_file_utils.cpp ../components/scribe_export/export_sd.cpp $(HOST_STORAGE_SRCS)
 	$(CXX) $(CXXFLAGS) $(STORAGE_FLAGS) -o $@ $^ $(UNITY_OBJ)

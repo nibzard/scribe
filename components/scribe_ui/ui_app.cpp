@@ -75,9 +75,6 @@ constexpr bool kImuLandscapePositiveIsUpright = false;
 // The settings file is written this time after the last change of a setting. A key that
 // repeats changes a setting every 35 ms.
 constexpr uint32_t kSettingsWriteDelayMs = 1000;
-// Longest time for one AI request, in milliseconds. The AI service limits each wait for data,
-// but a stream that sends data without an end can run longer.
-constexpr int64_t kAiRequestLimitMs = 120000;
 
 // The message for the user about an error of the AI service
 const char* aiErrorText(AIError error) {
@@ -1406,8 +1403,7 @@ void UIApp::hideMagicBar() {
 void UIApp::cancelAIRequest() {
     // The new number makes the UI task discard the events that are on the way.
     AIAssist::getInstance().cancel();
-    ++ai_request_id_;
-    ai_request_start_ms_ = 0;
+    ai_request_.cancel();
     clearAIEventQueue();
 }
 
@@ -1536,7 +1532,7 @@ void UIApp::startAIPromptRequest(std::string input) {
     AIAssist& ai = AIAssist::getInstance();
     // The new request replaces the request that runs, if there is one.
     cancelAIRequest();
-    const uint32_t request_id = ai_request_id_.load();
+    const uint32_t request_id = ai_request_.current();
 
     // The functions of the request run on the task of the request. The number of the request
     // is in each event, so that the UI task can discard the events of an old request.
@@ -1566,7 +1562,8 @@ void UIApp::startAIPromptRequest(std::string input) {
 
     magic_bar_->show();
     magic_bar_->startGenerating();
-    ai_request_start_ms_ = esp_timer_get_time() / 1000;
+    // The time limit of the request starts now
+    ai_request_.started(esp_timer_get_time() / 1000);
 }
 
 void UIApp::processAsyncEvents() {
@@ -1628,19 +1625,19 @@ void UIApp::processAsyncEvents() {
     }
 
     if (ai_event_queue_) {
-        const uint32_t current_request = ai_request_id_.load();
+        const uint32_t current_request = ai_request_.current();
         AIEvent* event = nullptr;
         while (xQueueReceive(ai_event_queue_, &event, 0) == pdTRUE) {
             if (!event) {
                 continue;
             }
             // The user cancelled an old request, or a new request replaced it.
-            const bool stale = event->request_id != current_request;
+            const bool stale = !ai_request_.isCurrent(event->request_id);
             if (!stale && magic_bar_ && magic_bar_->isVisible()) {
                 if (event->type == AIEvent::Type::Delta) {
                     magic_bar_->onStreamDelta(event->text.c_str());
                 } else {
-                    ai_request_start_ms_ = 0;
+                    ai_request_.ended();
                     magic_bar_->onComplete(event->error == AIError::NONE, aiErrorText(event->error));
                 }
             }
@@ -1648,8 +1645,8 @@ void UIApp::processAsyncEvents() {
         }
 
         // A request must end, also when the service sends data without an end.
-        if (ai_request_start_ms_ != 0 && magic_bar_ && magic_bar_->isVisible() &&
-            esp_timer_get_time() / 1000 - ai_request_start_ms_ >= kAiRequestLimitMs) {
+        if (ai_request_.running() && magic_bar_ && magic_bar_->isVisible() &&
+            ai_request_.timedOut(esp_timer_get_time() / 1000)) {
             ESP_LOGW(TAG, "The AI request %lu did not end in time",
                      static_cast<unsigned long>(current_request));
             cancelAIRequest();
@@ -1744,7 +1741,7 @@ void UIApp::enqueueAIEvent(uint32_t request_id, AIEvent* event) {
         return;
     }
 
-    if (request_id != ai_request_id_.load() || !ai_event_queue_) {
+    if (!ai_request_.isCurrent(request_id) || !ai_event_queue_) {
         // The user cancelled the request, or a new request replaced it.
         delete event;
         return;
@@ -1755,7 +1752,7 @@ void UIApp::enqueueAIEvent(uint32_t request_id, AIEvent* event) {
     const TickType_t limit = pdMS_TO_TICKS(event->type == AIEvent::Type::Complete ? 2000 : 100);
     TickType_t waited = 0;
     while (xQueueSend(ai_event_queue_, &event, 0) != pdTRUE) {
-        if (request_id != ai_request_id_.load() || waited >= limit) {
+        if (!ai_request_.isCurrent(request_id) || waited >= limit) {
             delete event;
             ESP_LOGW(TAG, "The AI event queue stays full. One event is not delivered.");
             return;

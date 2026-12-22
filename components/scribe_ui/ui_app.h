@@ -5,7 +5,6 @@
 #include <freertos/queue.h>
 #include <freertos/task.h>
 #include <lvgl.h>
-#include <atomic>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -16,6 +15,7 @@
 #include "editor_core.h"
 #include "../scribe_services/ai_assist.h"
 #include "../scribe_services/ai_context.h"
+#include "../scribe_services/ai_request.h"
 #include "../scribe_services/github_backup.h"
 #include "../scribe_services/wifi_manager.h"
 #include "../scribe_services/wifi_policy.h"
@@ -468,11 +468,9 @@ private:
     // The queue holds the events of one request. It is long, so that a busy UI task does not
     // lose a part of the answer.
     QueueHandle_t ai_event_queue_ = nullptr;
-    // The number of the AI request that the UI task accepts. Each new request and each cancel
-    // gets the next number. An event of an older number is not valid anymore.
-    std::atomic<uint32_t> ai_request_id_{0};
-    // Start time of the AI request that runs, in milliseconds. 0 when no request runs.
-    int64_t ai_request_start_ms_ = 0;
+    // The number of the AI request that the UI task accepts, and the rule of its time limit
+    // (`ai_request.h`). Only the UI task changes it.
+    ai_request::State ai_request_;
 
     struct WiFiEvent;
 

@@ -173,6 +173,10 @@ else()
     endfunction()
 
     add_scribe_test(test_ai_context "${CMAKE_CURRENT_LIST_DIR}/test_ai_context.cpp")
+    # test_ai_request reads the number of the AI request from a thread, as the task of the
+    # request does on the device. The state has no I/O.
+    add_scribe_test(test_ai_request "${CMAKE_CURRENT_LIST_DIR}/test_ai_request.cpp")
+    target_link_libraries(test_ai_request PRIVATE Threads::Threads)
     add_storage_test(test_file_utils "${CMAKE_CURRENT_LIST_DIR}/test_file_utils.cpp")
     target_sources(test_file_utils PRIVATE "${SCRIBE_COMPONENTS_DIR}/scribe_export/export_sd.cpp")
     add_storage_test(test_storage_recovery "${CMAKE_CURRENT_LIST_DIR}/test_storage_recovery.cpp")
