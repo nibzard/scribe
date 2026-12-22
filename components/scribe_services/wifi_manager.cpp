@@ -183,18 +183,39 @@ esp_err_t WiFiManager::initWiFiStack() {
     // Create default WiFi station interface
     sta_netif_ = esp_netif_create_default_wifi_sta();
 
+    bool wifi_inited = false;
+    bool wifi_handler_registered = false;
+    auto cleanup = [&]() {
+        if (wifi_handler_registered) {
+            esp_event_handler_unregister(WIFI_EVENT, ESP_EVENT_ANY_ID, &wifi_event_handler);
+        }
+        if (wifi_inited) {
+            esp_wifi_deinit();
+        }
+        if (sta_netif_) {
+            esp_netif_destroy_default_wifi(sta_netif_);
+            sta_netif_ = nullptr;
+        }
+#if !CONFIG_BT_NIMBLE_ENABLED
+        powerOffModule();
+#endif
+    };
+
     // Initialize WiFi with default config
     wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT();
     ret = esp_wifi_init(&cfg);
     if (ret != ESP_OK) {
         ESP_LOGE(TAG, "Failed to init WiFi: %s", esp_err_to_name(ret));
+        cleanup();
         return ret;
     }
+    wifi_inited = true;
 
     // Set WiFi mode to station
     ret = esp_wifi_set_mode(WIFI_MODE_STA);
     if (ret != ESP_OK) {
         ESP_LOGE(TAG, "Failed to set WiFi mode: %s", esp_err_to_name(ret));
+        cleanup();
         return ret;
     }
 
@@ -202,12 +223,15 @@ esp_err_t WiFiManager::initWiFiStack() {
     ret = esp_event_handler_register(WIFI_EVENT, ESP_EVENT_ANY_ID, &wifi_event_handler, this);
     if (ret != ESP_OK) {
         ESP_LOGE(TAG, "Failed to register WiFi event handler: %s", esp_err_to_name(ret));
+        cleanup();
         return ret;
     }
+    wifi_handler_registered = true;
 
     ret = esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP, &wifi_event_handler, this);
     if (ret != ESP_OK) {
         ESP_LOGE(TAG, "Failed to register IP event handler: %s", esp_err_to_name(ret));
+        cleanup();
         return ret;
     }
 
@@ -248,7 +272,7 @@ esp_err_t WiFiManager::setEnabled(bool enabled) {
     Msg msg;
     msg.type = enabled ? Msg::Type::Start : Msg::Type::Stop;
     if (!post(msg)) {
-        enabled_.store(false);
+        enabled_.store(was_enabled);
         return ESP_FAIL;
     }
     return ESP_OK;
@@ -273,6 +297,9 @@ esp_err_t WiFiManager::startWiFi() {
     if (ret != ESP_OK) {
         ESP_LOGE(TAG, "Failed to start WiFi: %s", esp_err_to_name(ret));
         enabled_.store(false);
+#if !CONFIG_BT_NIMBLE_ENABLED
+        deinitWiFiStack();
+#endif
         return ret;
     }
 
