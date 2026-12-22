@@ -33,4 +33,7 @@ test/test_*
 # OS
 .DS_Store
 
+# The logs of a build at the root are local artifacts.
+/idf_*.log
+
 /.claude/worktrees/
