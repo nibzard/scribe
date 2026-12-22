@@ -85,6 +85,12 @@ std::string readFile(const char* relative_path) {
     return std::string((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
 }
 
+// True when the file is in the checkout.
+bool fileExists(const char* relative_path) {
+    std::ifstream input(std::string(SCRIBE_ROOT) + "/" + relative_path, std::ios::binary);
+    return input.good();
+}
+
 const char* layoutName(int layout) {
     return Strings::getInstance().get(Theme::getKeyboardLayoutLabelKey(layout));
 }
@@ -297,15 +303,24 @@ std::vector<ConfigLine> numericConfigLines(const std::string& text) {
 
 // ui/lv_conf.h must say the same as the configuration of the device: a different memory limit,
 // color depth or font on the host hides a problem of the device, or reports one that is not there.
-// sdkconfig.defaults is in the repository. sdkconfig and build-wokwi/sdkconfig are the files of
-// the builds of the device and of the simulator: they are not in the repository, and a build of
-// the firmware makes them.
+// sdkconfig.defaults is in the repository. It has one numeric line of LVGL, the memory limit.
+// sdkconfig and build-wokwi/sdkconfig are the files of the builds of the device and of the
+// simulator: they are not in the repository, a build of the firmware makes them, and each has
+// the full set of the values. A clean checkout (the CI) has no build: there the test reads
+// sdkconfig.defaults only.
 void test_lv_conf_agrees_with_the_configuration_of_the_device(void) {
     const char* const files[] = {"sdkconfig.defaults", "sdkconfig", "build-wokwi/sdkconfig"};
-    int compared = 0;
-    for (const char* file : files) {
+    // The numeric lines that a file gives when it is in the checkout.
+    const int minimum[3] = {1, 20, 20};
+    for (size_t i = 0; i < 3; ++i) {
+        const char* file = files[i];
+        if (!fileExists(file)) {
+            TEST_ASSERT_TRUE_MESSAGE(i > 0, "sdkconfig.defaults is not in the checkout");
+            continue;  // this checkout has no build of the firmware
+        }
         const std::string text = readFile(file);
         TEST_ASSERT_MESSAGE(!text.empty(), file);
+        int compared = 0;
         for (const ConfigLine& line : numericConfigLines(text)) {
             long actual = 0;
             std::string message = std::string(file) + ": add " + line.name +
@@ -316,9 +331,11 @@ void test_lv_conf_agrees_with_the_configuration_of_the_device(void) {
             TEST_ASSERT_MESSAGE(actual == line.value, message.c_str());
             ++compared;
         }
+        // The lines that matter were there.
+        const std::string count_message = std::string(file) + ": fewer than " +
+                                          std::to_string(minimum[i]) + " numeric lines of LVGL";
+        TEST_ASSERT_TRUE_MESSAGE(compared >= minimum[i], count_message.c_str());
     }
-    // The lines that matter were there.
-    TEST_ASSERT_TRUE(compared >= 20);
     // The limit of the device: 128 KiB for the objects. The test got a pool of that size.
     TEST_ASSERT_EQUAL_size_t(128u * 1024u, ui_test::pool().capacity);
 }

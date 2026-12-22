@@ -676,6 +676,12 @@ Notes of step 11 (the responsibilities of the tasks):
   expected the remote of a development machine. It failed in a clone of a folder, and the CI on
   the GitHub mirror has a remote on `github.com`. A test that needs a remote makes its own
   repository.
+- **The CI is a checkout without a build.** A test compared `test/ui/lv_conf.h` with
+  `sdkconfig` and with `build-wokwi/sdkconfig`, two files that `idf.py` makes. The CMake tests
+  passed in the worktree, which has the two builds. The first run of the mirror with that test
+  failed, and I read the result after the push. A test that reads the file of a build accepts
+  that the file is not there. Run the steps of the workflow in a clean clone before a push,
+  and read the run of the mirror before the wrap-up.
 - **A string with a placeholder and no `f` prints the placeholder.** The message of a
   repository without a remote printed `{host}`. A test of a message compares the values in it,
   not one word of the context.

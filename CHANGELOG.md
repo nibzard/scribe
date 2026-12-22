@@ -300,6 +300,10 @@ Lower priority:
   layout, the Settings screen, the menu, the first-run screen, the strings, and the memory
   that the screens need from the pool of LVGL. `test/CMakeLists.txt` makes the test when
   LVGL is in the tree; the CI uses a checkout of the tag `v9.4.0`.
+- The test of the configuration of LVGL in `test_ui_screens` compares `test/ui/lv_conf.h`
+  with `sdkconfig.defaults`, and with `sdkconfig` and `build-wokwi/sdkconfig` when a build
+  of the firmware made them. The CI has no build. The run of the mirror on `6acfddc` failed
+  on that test, because it read the two files of the builds in each checkout.
 
 ### Removed: the reliability plan (docs/plans/remediation.md, step 10, part 1)
 - Step 10 removes the code that no path of the firmware reaches. The linker map is the source

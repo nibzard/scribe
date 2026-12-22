@@ -285,9 +285,10 @@ ctest --test-dir build-host-tests --output-on-failure
 `test_ui_screens` runs the screens of the firmware on LVGL 9.4.0, without a display. LVGL draws
 in the memory, and a pointer stands in for the touch screen (`test/ui/ui_test_support.h`). The
 configuration of LVGL is in `test/ui/lv_conf.h`. Its values are those of the device: a test
-compares them with `sdkconfig.defaults` and with the configuration of the two builds. Thus the
-memory limit is the limit of the device (128 KiB for the objects): when a screen needs more, the
-test fails before the device stops in an assert.
+compares them with `sdkconfig.defaults` and with the configuration of the two builds. A clean
+checkout has no build: there the test compares the memory limit of `sdkconfig.defaults` only.
+Thus the memory limit is the limit of the device (128 KiB for the objects): when a screen needs
+more, the test fails before the device stops in an assert.
 
 `tearDown` of each test fails when a draw asked LVGL for a temporary buffer. No screen of Scribe
 needs one. A list that clips its children at rounded corners needs a block of the pool at each
