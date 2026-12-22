@@ -88,6 +88,9 @@ Each line has the file or the document with the details.
   (`ui_app.cpp`). The device shows no message when the Wi-Fi stack does not start.
 - **The CMake tests on the device.** The branch of `test/CMakeLists.txt` for ESP-IDF lists only
   the tests through `test_keybinding`.
+- **The configuration of LVGL in the CI.** The CI has no build of the firmware, thus its test of
+  `test/ui/lv_conf.h` compares the memory limit of `sdkconfig.defaults` only. A tree with a build
+  compares 26 lines of each file of a build (`DOCS.MD`, "Tests of the screens").
 - **The save logic.** The decisions are in `main/save_coordinator.h` with tests. The glue on the
   UI task stays in `app_main.cpp`. `export_in_progress_` is shared by the export to the card and
   Send to Computer.

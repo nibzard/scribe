@@ -300,6 +300,10 @@ Lower priority:
   layout, the Settings screen, the menu, the first-run screen, the strings, and the memory
   that the screens need from the pool of LVGL. `test/CMakeLists.txt` makes the test when
   LVGL is in the tree; the CI uses a checkout of the tag `v9.4.0`.
+- The test of the configuration of LVGL in `test_ui_screens` compares `test/ui/lv_conf.h`
+  with `sdkconfig.defaults`, and with `sdkconfig` and `build-wokwi/sdkconfig` when a build
+  of the firmware made them. The CI has no build. The run of the mirror on `6acfddc` failed
+  on that test, because it read the two files of the builds in each checkout.
 
 ### Removed: the reliability plan (docs/plans/remediation.md, step 10, part 1)
 - Step 10 removes the code that no path of the firmware reaches. The linker map is the source
@@ -640,11 +644,15 @@ Bluetooth keyboard needs a check on the device.
   tests of the tools in `tools/` are 102 tests. The host tests with CMake pass 23 of 23.
 - Each check that needs the device is in `TODO.md`. The sections 3.11 to 3.14 of `DOCS.MD`
   have the checks of their step.
+- The steps of the workflow of the GitHub mirror pass in a clean clone of `e28779c`, without a
+  build of the firmware: 23 tests with CMake, the tests of the tools, and the check of the
+  managed components.
 - The benchmark of the editor (`make -C test benchmark`) ran after the change of `EditorCore`
   (`fb10fd8`), with five matched runs of the sources before and after. The rows of typing are
-  equal or faster. Two rows with copies of 4,000,000 bytes read slower on the host. The cause
-  is the count of the page faults of the host: the rows do the same work. `DOCS.MD` section
-  3.1.1 has the numbers and the commands to count the faults and the instructions.
+  equal or faster. Two rows with copies of 4,000,000 bytes read slower on the host. The rows
+  do the same work, and each row moves with a copy that `fb10fd8` removed. The time follows
+  the count of the page faults of the host. `DOCS.MD` section 3.1.1 has the numbers and the
+  commands to count the faults and the instructions.
 
 ## v0.2.0 - 2026-01-30
 ### Changed

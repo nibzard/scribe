@@ -31,6 +31,8 @@ jobs:
           IDF_PATH: ${{ runner.temp }}/esp-idf
         run: cmake --build build-host-tests
 
+      # The checkout has no build of the firmware. A test that reads `sdkconfig` or
+      # `build-wokwi/sdkconfig` reads the file only when it is there.
       - name: Run tests
         env:
           IDF_PATH: ${{ runner.temp }}/esp-idf
