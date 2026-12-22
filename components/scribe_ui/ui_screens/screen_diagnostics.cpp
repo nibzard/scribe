@@ -173,6 +173,46 @@ void ScreenDiagnostics::updateSelection() {
     lv_obj_invalidate(info_list_);
 }
 
+// The row of the battery. The screen shows the voltage only when the monitor of the battery gave
+// it. Without a value from the monitor, the voltage is an estimate, and the report says so.
+static std::string batteryText(const DeviceFacts& f) {
+    std::string text = "Battery: " + std::to_string(f.battery_percent) + "%";
+    if (f.battery_charging) {
+        text += " (Charging)";
+    }
+    if (f.battery_measured) {
+        char voltage[24];
+        snprintf(voltage, sizeof(voltage), ", %.2f V", static_cast<double>(f.battery_cell_voltage));
+        text += voltage;
+    }
+    return text;
+}
+
+// The row of the clock. The time is in UTC. The clock of a device that no network set can be
+// wrong: compare the time with a clock that you trust. The report says whether a time server set
+// the clock.
+static std::string clockText(const DeviceFacts& f) {
+    // The time has the form 2026-12-22T09:00:00Z. Another form gives no time.
+    if (f.time_iso.size() < 16 || f.time_iso[10] != 'T') {
+        return "Clock: no time";
+    }
+    return "Clock: " + f.time_iso.substr(0, 10) + " " + f.time_iso.substr(11, 5) + " UTC";
+}
+
+// The row of the Wi-Fi. The report has the addresses of the device.
+static std::string wifiText(const DeviceFacts& f) {
+    if (!f.wifi_enabled) {
+        return "WiFi: off";
+    }
+    if (!f.wifi_connected) {
+        return "WiFi: on, not connected";
+    }
+    if (f.ssid.empty()) {
+        return "WiFi: connected";
+    }
+    return "WiFi: connected to " + f.ssid;
+}
+
 void ScreenDiagnostics::updateSystemInfo() {
     if (!info_list_) {
         return;
@@ -217,11 +257,13 @@ void ScreenDiagnostics::updateSystemInfo() {
     addRow(LV_SYMBOL_SD_CARD, buf);
 
     // Battery
-    snprintf(buf, sizeof(buf), "Battery: %d%% %s", f.battery_percent,
-             f.battery_charging ? "(Charging)" : "");
-    addRow(LV_SYMBOL_CHARGE, buf);
+    addRow(LV_SYMBOL_CHARGE, batteryText(f).c_str());
 
-    // Uptime
+    // Wi-Fi
+    addRow(LV_SYMBOL_WIFI, wifiText(f).c_str());
+
+    // Clock and uptime
+    addRow(nullptr, clockText(f).c_str());
     snprintf(buf, sizeof(buf), "Uptime: %llu s", static_cast<unsigned long long>(f.uptime_s));
     addRow(LV_SYMBOL_REFRESH, buf);
 
@@ -244,6 +286,16 @@ void ScreenDiagnostics::updateSystemInfo() {
     snprintf(buf, sizeof(buf), "DMA heap: %u KB free, %u KB block",
              static_cast<unsigned>(f.dma_free_kb), static_cast<unsigned>(f.dma_largest_kb));
     addRow(LV_SYMBOL_DRIVE, buf);
+
+    // The pool of LVGL: the memory of the objects of the screens. A screen cannot be made when
+    // the pool is full.
+    if (f.ui_total_kb > 0) {
+        snprintf(buf, sizeof(buf), "LVGL: %zu/%zu KB (largest %zu)", f.ui_free_kb, f.ui_total_kb,
+                 f.ui_largest_kb);
+    } else {
+        snprintf(buf, sizeof(buf), "LVGL: no value");
+    }
+    addRow(nullptr, buf);
 
     // SDK version
     snprintf(buf, sizeof(buf), "ESP-IDF: %s", f.idf_version);

@@ -1299,12 +1299,15 @@ void test_diagnostics_shows_the_facts_that_the_reader_gives(void) {
         "Internal RAM: 300/768 KB (largest 100)",
         "PSRAM: 30720/32768 KB (largest 1024)",
         "SD card: Mounted",
-        "Battery: 77% (Charging)",
+        "Battery: 77% (Charging), 3.85 V",
+        "WiFi: connected to net",
+        "Clock: 2026-12-22 09:00 UTC",
         "Uptime: 123 s",
         "Audio: open (speaker, mics)",
         "IMU: Ready",
         "SoC: 42.5 C",
         "DMA heap: 180 KB free, 64 KB block",
+        "LVGL: 114/128 KB (largest 6)",
         "ESP-IDF: v5.5.2",
         Strings::getInstance().get("common.back"),
     };
@@ -1328,7 +1331,7 @@ void test_diagnostics_shows_the_facts_that_the_reader_gives(void) {
     std::vector<std::string> rows = probe.rows();
     TEST_ASSERT_EQUAL_size_t(expected.size(), rows.size());
     const char* const changed[] = {"Chip: Unknown 1 cores", "PSRAM: not available", "SD card: Not mounted",
-                                   "Battery: 77% ", "Audio: opens on demand", "IMU: Not detected",
+                                   "Battery: 77%, 3.85 V", "Audio: opens on demand", "IMU: Not detected",
                                    "SoC: no value"};
     for (const char* text : changed) {
         bool found = false;
@@ -1339,6 +1342,24 @@ void test_diagnostics_shows_the_facts_that_the_reader_gives(void) {
         TEST_ASSERT_TRUE_MESSAGE(found, message.c_str());
     }
 
+    // Without a value from the monitor of the battery, the screen shows no voltage: the voltage
+    // is an estimate then. The report says so.
+    d.battery_measured = false;
+    probe.screen.refreshData();
+    ui_test::runFor(50);
+    rows = probe.rows();
+    bool found = false;
+    for (const std::string& row : rows) {
+        found = found || row == "Battery: 77%";
+    }
+    TEST_ASSERT_TRUE_MESSAGE(found, "the list has no row \"Battery: 77%\"");
+
+    // A build of LVGL without a pool gives no value.
+    d.ui_total_kb = 0;
+    probe.screen.refreshData();
+    ui_test::runFor(50);
+    TEST_ASSERT_EQUAL_STRING("LVGL: no value", probe.rows()[14].c_str());
+
     // The screen reads the facts each time that it shows: a new value is in the list.
     d.cpu_mhz = 240;
     probe.screen.show();
@@ -1347,6 +1368,58 @@ void test_diagnostics_shows_the_facts_that_the_reader_gives(void) {
     TEST_ASSERT_EQUAL_STRING("CPU: 240 MHz", rows[1].c_str());
     TEST_ASSERT_EQUAL_INT(0, probe.closed);
     TEST_ASSERT_EQUAL_INT(0, probe.exported);
+}
+
+// The row of the clock shows the time of the device in UTC, and the row of the Wi-Fi shows the
+// state of the connection. The diagnostics report says more: whether a time server set the clock,
+// and the addresses of the device.
+void test_diagnostics_shows_the_clock_and_the_wifi(void) {
+    DiagnosticsProbe probe;
+    const uint32_t wifi_row = 7;
+    const uint32_t clock_row = 8;
+    TEST_ASSERT_EQUAL_STRING("WiFi: connected to net", probe.rows()[wifi_row].c_str());
+    TEST_ASSERT_EQUAL_STRING("Clock: 2026-12-22 09:00 UTC", probe.rows()[clock_row].c_str());
+
+    DeviceFacts& d = ui_test::deviceFacts();
+
+    // The row shows the time in the same way when no time server set the clock in this session.
+    d.clock_synced = false;
+    probe.screen.refreshData();
+    ui_test::runFor(50);
+    TEST_ASSERT_EQUAL_STRING("Clock: 2026-12-22 09:00 UTC", probe.rows()[clock_row].c_str());
+
+    // A time of another form gives no time.
+    d.time_iso = "";
+    probe.screen.refreshData();
+    ui_test::runFor(50);
+    TEST_ASSERT_EQUAL_STRING("Clock: no time", probe.rows()[clock_row].c_str());
+    d.time_iso = "2026-12-22 09:00:00";
+    probe.screen.refreshData();
+    ui_test::runFor(50);
+    TEST_ASSERT_EQUAL_STRING("Clock: no time", probe.rows()[clock_row].c_str());
+
+    // Wi-Fi is off, on without a connection, and connected.
+    d.wifi_enabled = false;
+    d.wifi_connected = false;
+    d.ssid = "";
+    probe.screen.refreshData();
+    ui_test::runFor(50);
+    TEST_ASSERT_EQUAL_STRING("WiFi: off", probe.rows()[wifi_row].c_str());
+
+    d.wifi_enabled = true;
+    probe.screen.refreshData();
+    ui_test::runFor(50);
+    TEST_ASSERT_EQUAL_STRING("WiFi: on, not connected", probe.rows()[wifi_row].c_str());
+
+    d.wifi_connected = true;
+    probe.screen.refreshData();
+    ui_test::runFor(50);
+    TEST_ASSERT_EQUAL_STRING("WiFi: connected", probe.rows()[wifi_row].c_str());
+
+    d.ssid = "library-5g";
+    probe.screen.refreshData();
+    ui_test::runFor(50);
+    TEST_ASSERT_EQUAL_STRING("WiFi: connected to library-5g", probe.rows()[wifi_row].c_str());
 }
 
 // The keys move the selection through the rows. Enter on a row with a fact exports the report;
@@ -1518,13 +1591,17 @@ void test_the_screens_together_leave_memory_in_the_pool(void) {
         first_run_bytes = ui_test::pool().used - before.used - settings_bytes - menu_bytes;
         TEST_ASSERT_TRUE(first_run_bytes < 8u * 1024u);
 
-        // The Diagnostics screen has fourteen rows in its list.
+        // The Diagnostics screen has seventeen rows in its list. Each row costs about 870 bytes
+        // of the pool.
         ScreenDiagnostics diagnostics_screen;
         diagnostics_screen.init();
         diagnostics_screen.show();
         ui_test::runFor(50);
         diagnostics_bytes = ui_test::pool().used - before.used - settings_bytes - menu_bytes - first_run_bytes;
-        TEST_ASSERT_TRUE(diagnostics_bytes < 16u * 1024u);
+        char message[96];
+        std::snprintf(message, sizeof(message), "the Diagnostics screen uses %u bytes",
+                      static_cast<unsigned>(diagnostics_bytes));
+        TEST_ASSERT_TRUE_MESSAGE(diagnostics_bytes < 18u * 1024u, message);
 
         // A list is open on the screen that is on top.
         settings_screen.show();
@@ -1630,6 +1707,7 @@ int main(void) {
     RUN_TEST(test_advanced_back_goes_back_with_the_keys_and_with_a_touch);
     RUN_TEST(test_advanced_back_is_reachable_at_each_ui_scale);
     RUN_TEST(test_diagnostics_shows_the_facts_that_the_reader_gives);
+    RUN_TEST(test_diagnostics_shows_the_clock_and_the_wifi);
     RUN_TEST(test_diagnostics_moves_the_selection_with_the_keys);
     RUN_TEST(test_diagnostics_rows_fit_at_each_scale);
     RUN_TEST(test_diagnostics_back_closes_the_screen_with_a_touch);

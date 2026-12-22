@@ -27,6 +27,11 @@ struct DeviceFacts {
     size_t psram_free_kb = 0;
     size_t psram_total_kb = 0;
     size_t psram_largest_kb = 0;
+    // The pool of LVGL: the memory of the objects of every screen. It has one fixed size, and a
+    // screen cannot be made when the pool is full. The total is 0 when LVGL has no pool.
+    size_t ui_free_kb = 0;
+    size_t ui_total_kb = 0;
+    size_t ui_largest_kb = 0;
     uint64_t uptime_s = 0;
     const char* idf_version = "";
 
@@ -58,13 +63,12 @@ struct DeviceFacts {
     std::string ip;
     std::string mac;
 
-    // The other devices
+    // The other devices. The audio path is open only while a sound plays.
     bool audio_open = false;
-    bool speaker_ready = false;
-    bool microphones_ready = false;
     bool imu_ready = false;
 };
 
 // Reads the facts from the hardware and from the services. Call the function from the UI task
-// only: the sensor of the chip temperature starts on its first call.
+// only: the sensor of the chip temperature starts on its first call, and the pool of LVGL belongs
+// to the UI task.
 DeviceFacts readDeviceFacts();

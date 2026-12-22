@@ -571,15 +571,17 @@ USB drive mode shares the SD (Secure Digital) card with a computer. The device r
 - `usb_storage.env_delete_failed` → **Could not delete .env. Delete it on your computer.**
 
 ### 3.15 Diagnostics
-The Diagnostics screen writes a text report to `/sdcard/Scribe/Logs/`. The report has no token and no key.
+The Diagnostics screen shows the facts of the device in a list. A row with a fact exports a text report to `/sdcard/Scribe/Logs/`. The report has no token and no key.
 - `diagnostics.title` → **Diagnostics**
 - `diagnostics.instruction` → **Up/Down: Move  |  Enter: Select  |  Esc: Close**
 
-The screen has one row for each fact, then the row **Back**. The Up and Down keys (and Tab and
-Shift+Tab) move the selection through the rows. Enter selects the row: a row with a fact exports
-the report, and **Back** closes the screen. A touch on **Back** closes the screen. A touch on a
-row with a fact moves the selection there.
-- `diagnostics.export` → **Export logs**
+The screen has one row for each fact, then the row **Back**. The rows are the chip, the processor, the flash, the internal memory, PSRAM (or **PSRAM: not available**), the card, the battery, Wi-Fi, the clock in UTC, the time since the boot, the audio path, the sensor of movement, the temperature of the chip, the memory for direct memory access (DMA), the memory of LVGL, and the version of ESP-IDF.
+
+The row of the battery shows the voltage only when the monitor of the battery measures it. Without a value from the monitor, the voltage is an estimate.
+
+The Up and Down keys (and Tab and Shift+Tab) move the selection through the rows. Enter selects the row: a row with a fact exports the report, and **Back** closes the screen. A touch on **Back** closes the screen. A touch on a row with a fact moves the selection there.
+
+The report has the facts of the screen and more: the state of the clock, the largest free block of each memory, the addresses of the device in the network, and the settings. `DOCS.MD` section 3.11 has the lines of the report.
 - `diagnostics.export_done` → **Logs exported ✓**
 - `diagnostics.export_failed` → **Export failed. Try again.**
 
@@ -963,7 +965,7 @@ scribe/
 - Unified log tag prefix: `SCRIBE_*`
 - The logs go to the serial port. The firmware writes no log file.
 - `/sdcard/Scribe/Logs/` holds the cursor position of each project (`state_<id>.json`) and the diagnostics reports.
-- The “Diagnostics” screen writes a text report, `diagnostics-<date>_<time>.txt`, with the state of the device. The report has no token and no key.
+- The “Diagnostics” screen writes a text report, `diagnostics-<date>_<time>.txt`, with the state of the device: the version, the time and the state of the clock, the resources of the chip, the card, the battery, the Wi-Fi, the audio path, the sensor of movement, and the settings. The report has no token and no key.
 
 ### Secrets handling
 - Store tokens and keys in NVS (non-volatile storage).
@@ -1008,7 +1010,7 @@ ESP-IDF for Unity and cJSON, and no device.
 - `test_backup_queue`: the rules of the cloud backup
 - `test_ai_context`: the text that goes into a request of the writing assistant
 - `test_save_coordinator`: the decisions of the save logic
-- `test_diagnostics_report`: the text of the diagnostics report
+- `test_diagnostics_report`: the text of the diagnostics report: the sections, the state of the clock, the memory, the battery, the addresses of the device, the settings
 - `test_file_utils`: the SD exporter, and the file helpers with a card that fails
 - `test_storage_recovery`: the save of a manuscript and the recovery after a power cut or a failed save
 - `test_storage_metadata`: `settings.json`, the session state files, and `library.json` with a card that fails
@@ -1018,8 +1020,10 @@ ESP-IDF for Unity and cJSON, and no device.
 display. The tests play the keys and the touch screen, read the objects, and check the
 configuration of LVGL against the configuration of the device. The tests cover the keyboard
 layout (US is the default, the menu item, the list of the layouts, the row of the first-run
-screen), the Settings screen, the menu, the memory that the screens need from the 128 KiB pool
-of LVGL, and the strings of the user interface.
+screen), the Settings screen, the menu, the first-run screen, the Back item of the Advanced
+settings, the Diagnostics screen (the rows at each scale of the interface, the keys, the touch
+screen), the memory that the screens need from the 128 KiB pool of LVGL, and the strings of the
+user interface.
 
 The target needs the LVGL of the component manager, which is in the tree after
 `idf.py reconfigure`. The CI (continuous integration) has a checkout of the tag `v9.4.0`:

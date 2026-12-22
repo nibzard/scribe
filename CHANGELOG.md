@@ -371,6 +371,31 @@ Lower priority:
 - The tests of the screens cover the selection with the keys, the touch, and the width of the
   text of each row at the scales 50 to 150 of the interface.
 
+### Added: the new facts of the diagnostics (docs/plans/remediation.md, step 10, part 3)
+- The diagnostics report and the Diagnostics screen show facts that the device could give but
+  did not show: the state of the clock, the voltage of the battery, the addresses of the device
+  in the network (in the report), the memory for direct memory access (DMA), the memory of LVGL,
+  and the temperature of the chip. The screen shows the time in UTC.
+- The line of the clock says "synchronized by a time server" or "not synchronized since the
+  boot". A clock that no network set makes the connection to GitHub fail. The flag is true only
+  after a time server set the clock in the session: after a boot, the board clock can have the
+  correct time before that.
+- The line of the voltage of the battery says "measured" or "estimate". The screen shows the
+  voltage only when the monitor of the battery measures it.
+- `readDeviceFacts()` reads all the facts in one call, for the screen and for the report.
+  `isTimeSynced()` reads an atomic flag: the callback of the time server sets it on the task of
+  the network.
+- The row "LVGL" of the Diagnostics screen shows the memory that the screens use in the pool of
+  LVGL (128 KiB). When the first number is small, a new screen cannot be made.
+- `test_diagnostics_report` has 12 tests. One compares the complete text of a report where
+  everything is on. `make -C test run` has 20 test programs with 458 tests.
+
+### Removed: the lines without information (docs/plans/remediation.md, step 10, part 3)
+- The lines "Speaker:" and "Microphones:" of the report are gone. The audio path opens when a
+  sound plays, thus the two lines said nothing. The functions `AudioManager::hasSpeaker()`,
+  `AudioManager::hasMicrophones()` and `soc_temperature::isAvailable()` are gone with them.
+- The string `diagnostics.export` ("Export logs") is gone: no code used it.
+
 ## v0.2.0 - 2026-01-30
 ### Changed
 - Tightened the automation workflow to require PRs to link issues and close them after merge.

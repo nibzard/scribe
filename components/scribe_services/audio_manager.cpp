@@ -240,7 +240,6 @@ esp_err_t AudioManager::init() {
     }
 
     speaker_ready_.store(true);
-    mic_ready_.store(true);
     setSpeakerVolume(speaker_volume_);
     initialized_.store(true);
 
@@ -277,7 +276,6 @@ esp_err_t AudioManager::deinit() {
     tab5::IOExpander::getInstance().setSpeakerEnable(false);
 
     speaker_ready_.store(false);
-    mic_ready_.store(false);
     initialized_.store(false);
 
     if (ret != ESP_OK) {

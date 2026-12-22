@@ -379,7 +379,6 @@
   "diagnostics": {
     "title": "Diagnostics",
     "instruction": "Up/Down: Move  |  Enter: Select  |  Esc: Close",
-    "export": "Export logs",
     "export_done": "Logs exported \u2713",
     "export_failed": "Export failed. Try again."
   },

@@ -48,6 +48,9 @@ DeviceFacts defaultDeviceFacts() {
     d.psram_free_kb = 30720;
     d.psram_total_kb = 32768;
     d.psram_largest_kb = 1024;
+    d.ui_free_kb = 114;
+    d.ui_total_kb = 128;
+    d.ui_largest_kb = 6;
     d.uptime_s = 123;
     d.idf_version = "v5.5.2";
     d.soc_available = true;
@@ -66,8 +69,6 @@ DeviceFacts defaultDeviceFacts() {
     d.ip = "192.168.1.5";
     d.mac = "24:6F:28:AA:BB:CC";
     d.audio_open = true;
-    d.speaker_ready = true;
-    d.microphones_ready = true;
     d.imu_ready = true;
     return d;
 }

@@ -9,6 +9,8 @@
 #include "storage_manager.h"
 #include "wifi_manager.h"
 
+#include <lvgl.h>
+
 #include <esp_chip_info.h>
 #include <esp_flash.h>
 #include <esp_heap_caps.h>
@@ -62,6 +64,12 @@ DeviceFacts readDeviceFacts() {
         f.psram_free_kb = toKb(heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
         f.psram_largest_kb = toKb(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM));
     }
+    // The pool of LVGL. Only the UI task can read it.
+    lv_mem_monitor_t ui{};
+    lv_mem_monitor(&ui);
+    f.ui_total_kb = toKb(ui.total_size);
+    f.ui_free_kb = toKb(ui.free_size);
+    f.ui_largest_kb = toKb(ui.free_biggest_size);
     f.uptime_s = static_cast<uint64_t>(esp_timer_get_time() / 1000000);
     f.idf_version = esp_get_idf_version();
 
@@ -99,8 +107,6 @@ DeviceFacts readDeviceFacts() {
     // The other devices
     AudioManager& audio = AudioManager::getInstance();
     f.audio_open = audio.isAvailable();
-    f.speaker_ready = audio.hasSpeaker();
-    f.microphones_ready = audio.hasMicrophones();
     f.imu_ready = ImuManager::getInstance().isAvailable();
 
     return f;

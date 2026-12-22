@@ -185,10 +185,21 @@ Key files:
   screen. Esc closes the screen.
 - A touch on “Back” closes the screen. A touch on a row with a fact moves the selection there.
   A drag scrolls the list.
+- The rows are the chip, the processor, the flash, the internal memory, PSRAM (or “PSRAM: not
+  available”), the card, the battery, Wi-Fi, the clock in UTC, the time since the boot, the audio
+  path, the sensor of movement, the temperature of the chip, the memory for direct memory access
+  (DMA), the memory of LVGL, and the version of ESP-IDF.
+- The row of the battery shows the voltage only when the monitor of the battery measures it.
+  Without a value from the monitor, the voltage is an estimate.
+- The diagnostics report has the same facts and more: the state of the clock (a time server set
+  it in this session, or not), the largest free block of each memory, the addresses of the
+  device in the network (when it has them), and the settings. The report has no token and no key.
 
 Key files:
 - Help screen: `components/scribe_ui/ui_screens/screen_help.cpp`
 - Diagnostics screen: `components/scribe_ui/ui_screens/screen_diagnostics.cpp`
+- The reader of the facts: `components/scribe_services/diagnostics_facts.cpp`
+- The text of the report: `main/diagnostics_text.cpp`
 
 ### 2.9 Recovery + First Run
 - Recovery screen offers repair actions and recovery options after failures.
@@ -232,7 +243,7 @@ idf.py -B build-wokwi -D SDKCONFIG=build-wokwi/sdkconfig -D SDKCONFIG_DEFAULTS="
 
 ### 3.1.1 Host Tests and Host Benchmark
 
-Host tests need no device. Twenty test programs with 453 tests run in about one minute.
+Host tests need no device. Twenty test programs with 458 tests run in about one minute.
 
 ```bash
 make -C test run
@@ -262,10 +273,11 @@ The tests cover the keyboard layout (US is the default, the menu item, the list 
 the row of the first-run screen), the Settings screen (the lists on the first open and on the
 next opens, with keys and with the touch screen), the menu, the first-run screen at each scale
 of the interface and on the small display of the simulator, the Back item of the Advanced
-settings (with the keys and with the touch screen, at each scale of the interface), the strings of
-the user interface (each key of the sources is in the file, and each character has a glyph in
-each font at each scale), and the memory that the screens need together. `test/test_ui_screens.cpp`
-has 37 tests.
+settings (with the keys and with the touch screen, at each scale of the interface), the
+Diagnostics screen (the rows at each scale of the interface, the keys, the touch screen, and the
+facts that the reader gives), the strings of the user interface (each key of the sources is in the
+file, and each character has a glyph in each font at each scale), and the memory that the screens
+need together. `test/test_ui_screens.cpp` has 42 tests.
 
 ```bash
 make -C test ui                                   # build and run
@@ -288,8 +300,11 @@ cmake -S test -B build-host-tests -DLVGL_DIR=/path/to/lvgl
 ```
 
 The screens that the tests compile are in the list `UI_SCREEN_NAMES` of `test/Makefile` and in
-`SCRIBE_UI_SCREEN_NAMES` of `test/CMakeLists.txt`. Change the two lists together. A screen that
-includes the headers of a device service (Wi-Fi, backup, diagnostics) is not in the lists.
+`SCRIBE_UI_SCREEN_NAMES` of `test/CMakeLists.txt`. Change the two lists together. The Wi-Fi
+screen, the backup screen, the storage screen, the AI screens, the Bluetooth screen, and the
+Magic Bar are not in the lists: they call the services of the device directly. The Diagnostics
+screen is in the lists because a test stands in for `readDeviceFacts()`
+(`test/ui/ui_test_support.cpp`).
 
 The storage tests run the storage code of the device on a card that is a folder under
 `/tmp` (`SCRIBE_BASE_PATH`). The headers in `test/host/` stand in for the ESP-IDF headers.
@@ -307,8 +322,11 @@ document, a queue that is full, the retry after a failed save. The logic has no 
 and no I/O; `app_main.cpp` reports what happened and does what the decision says.
 
 `test_diagnostics_report` builds the text of the diagnostics report (`main/diagnostics_text.h`)
-from facts that the test sets: the sections of the report, the state of the card, the name of
-the network only when the device is connected, and the labels of the settings.
+from facts that the test sets: the sections of the report, the state of the clock, the memory
+(internal, DMA, PSRAM, and LVGL), the temperature of the chip or the absence of a value, the
+state of the card, the charge and the voltage of the battery (measured or an estimate), the name
+of the network and the addresses only when the device has them, and the labels of the settings.
+One test compares the complete text of a report where everything is on.
 `main/diagnostics_report.cpp` adds the settings to the facts of the device; it does not make
 the text. `readDeviceFacts()` (`components/scribe_services/diagnostics_facts.h`) reads the facts
 of the device, for the report and for the Diagnostics screen.
@@ -674,11 +692,14 @@ responsibilities and the core files to start with.
   one queue and calls it under its mutex.
 - `components/scribe_services/power_manager.*`: Sleep/awake, auto-sleep, battery callbacks.
 - `components/scribe_services/battery.*`: Battery percent/charging status via INA226.
-- `components/scribe_services/rtc_time.*`: SNTP + RTC time sync utilities.
+- `components/scribe_services/rtc_time.*`: the clock of the device: the time of the real-time
+  clock at the boot, then the time of a time server (SNTP). `isTimeSynced()` is true after a
+  time server set the clock in the session.
 - `components/scribe_services/soc_temperature.*`: the temperature of the chip through its sensor.
 - `components/scribe_services/diagnostics_facts.*`: the facts of the device (`DeviceFacts`) for
   the Diagnostics screen and the diagnostics report. `readDeviceFacts()` reads the chip, the
-  memory, the card, the battery, Wi-Fi, the audio path and the IMU in one call, on the UI task.
+  three memories (internal, for DMA, and the pool of LVGL), the temperature of the chip, the
+  card, the battery, Wi-Fi, the audio path and the IMU in one call, on the UI task.
 - `components/scribe_services/audio_manager.*`: ES8388 speaker + ES7210 mic support.
 - `components/scribe_services/imu_manager.*`: BMI270 IMU init + polling.
 
@@ -959,8 +980,8 @@ list:
 - A host test can use a function that the firmware does not use. A test of the function alone
   is not a reason to keep it.
 
-After the removals, 69 functions of the components of the repository are in no ELF. Each one
-has one of four decisions.
+After part 1, 69 functions of the components of the repository were in no ELF. Each one has one
+of four decisions. Part 3 gives four of them a use and removes one: 64 are in no ELF today.
 
 **A planned step uses the function.**
 
@@ -973,9 +994,6 @@ has one of four decisions.
 | `WiFiManager::deinitWiFiStack()`, `powerOffModule()` | Step 12, #34 | The Wi-Fi chip gets power only when necessary. |
 | `WiFiPolicy::nextAutomaticMs()` | Step 12, #34 | The time of the next automatic connection. |
 | The close callbacks of `ScreenFirstRun`, `ScreenHelp`, `ScreenMenu`, `ScreenNewProject`, `ScreenProjects`, and `ScreenUsbStorage` | UX3, UX5 | Touch must exit each flow. Today only a key closes these screens. |
-| `Battery::getVoltage()` | Step 10, part 3 | The diagnostics report shows the voltage of the battery. |
-| `WiFiManager::getIPAddress()`, `getMacAddress()` | Step 10, part 3 | The report shows the addresses when Wi-Fi is on. |
-| `isTimeSynced()`, `soc_temperature::isAvailable()` | Step 10, part 3 | The report shows the state of the clock and of the sensor. |
 
 **The function stays, with a reason.**
 
@@ -1017,6 +1035,7 @@ has one of four decisions.
 | `utf8::append()`, `appendChar()`, `encode()` | No caller in the firmware, in the tests, or in the tools. |
 | The three TrueType files in the binary, and the TinyTTF path of `fonts.cpp` | No code read the files. See "The TrueType fonts" below. |
 | The second call of `Battery::init()` at boot | `PowerManager::init()` starts the battery monitor. |
+| `soc_temperature::isAvailable()`, and `hasSpeaker()` and `hasMicrophones()` of `AudioManager` (part 3) | The Diagnostics screen and the report read the sensor in one call: the value or no value. The audio path opens when a sound plays, thus a line about the speaker and the microphones said nothing. `hasSpeaker()` and `hasMicrophones()` had one caller, the report. |
 
 `HUDOverlay` is gone since `48875c3`: the HUD of the editor is in `screen_editor.cpp`.
 
@@ -1050,15 +1069,17 @@ its code is in the history of git.
 
 **The result.** The two builds have no warning.
 
-| Binary | Before step 10 | After part 1 | After part 2 | Difference |
-|--------|----------------|--------------|--------------|------------|
-| Device | 6,943,632 bytes | 6,942,688 bytes | 5,658,208 bytes | −1,285,424 bytes |
-| Simulator | 6,828,640 bytes | 6,827,392 bytes | 5,542,912 bytes | −1,285,728 bytes |
+| Binary | Before step 10 | After part 1 | After part 2 | After part 3 | Difference |
+|--------|----------------|--------------|--------------|--------------|------------|
+| Device | 6,943,632 bytes | 6,942,688 bytes | 5,658,208 bytes | 5,661,408 bytes | −1,282,224 bytes |
+| Simulator | 6,828,640 bytes | 6,827,392 bytes | 5,542,912 bytes | 5,546,128 bytes | −1,282,512 bytes |
 
 Part 1 changes the binaries little: the linker dropped most of the removed functions before.
 The gain is in the source: about 700 lines less, and each function that stays has a caller, a
 test that needs it, or a reason in the tables above. Part 2 removes 1,284,480 bytes in each
-binary: the TrueType files, with their alignment.
+binary: the TrueType files, with their alignment. After part 2 come the units for the
+Diagnostics screen and its report: together they add 3,200 bytes to the binary of the device and
+3,216 bytes to the simulator.
 
 The tests of the screens cover the Back item of the Advanced settings: with the keys (Down
 around the list to Back, Up from the first item, then Enter) and with the touch screen, at each
@@ -1073,6 +1094,46 @@ fit. The tests of the screens move the selection through the rows, select a fact
 “Back”, and compare the text of each row with the place of the row at the scales 50, 75, 100,
 125, and 150. The change adds 592 bytes to the binary of the device and 608 bytes to the
 simulator.
+
+**Part 3: the diagnostics report and the Diagnostics screen.** One reader gives the facts to the
+screen and to the report (`readDeviceFacts()`), and `main/diagnostics_text.cpp` makes the text of
+the report with no I/O. The report and the screen show facts that the device could give but did
+not show:
+
+- The state of the clock: `Clock: synchronized by a time server` or `Clock: not synchronized
+  since the boot`. `isTimeSynced()` is true only after a time server set the clock in the
+  session. After a boot, the board clock can have the correct time before that: the line
+  `Timestamp:` shows the time of the device. A clock that no network set makes the connection to
+  GitHub fail, and the line separates that defect from a defect of the token.
+- The voltage of the battery, with its origin: `Cell voltage: 3.85 V (measured)` when the monitor
+  of the battery gives it, and `(estimate)` when the device estimates it from the charge. The
+  screen shows the voltage only when it is measured.
+- The addresses of the device: `IP:` during a connection and `MAC:` after the first start of the
+  driver of the Wi-Fi. The screen shows only the state of the Wi-Fi and the name of the network.
+- The memory for DMA, the pool of LVGL (`LVGL memory: 96/128 KB (largest 20)`), and the
+  temperature of the chip. A sensor without a value gives `SoC temperature: no value`: the
+  sensor has a range of −10 to 80 degrees Celsius.
+
+The screen has a row for each: the clock in UTC next to the time since the boot, and the pool of
+LVGL next to the memory for DMA. `Charge: 77% (Charging)` has no space at its end. The lines
+`Speaker:` and `Microphones:` are gone: the audio path opens when a sound plays, thus the two
+lines said nothing. The string `diagnostics.export` is gone too: no code used it.
+
+The rows of a list cost memory in the pool of LVGL, 128 KiB on the device. A row of the
+Diagnostics screen costs about 870 bytes with its selection style, and the rows stay in the pool
+after the first visit. The test of the pool measures the screen after the other screens: the
+limit for the Diagnostics screen is 18 KiB, and the screen uses 16,440 bytes with its 17 rows.
+The row “LVGL” of the screen shows the real number on the device.
+
+Part 3 adds 1,184 bytes to the binary of the device and 1,168 bytes to the simulator. These
+checks need the device:
+
+1. Open Settings, Advanced, Diagnostics. Read the rows: the clock in UTC, the battery with the
+   voltage, the Wi-Fi, the pool of LVGL, the temperature of the chip, and the memory for DMA.
+2. Read the row “LVGL”. When the first number is small (under 16 KB free), tell the number in an
+   issue: the screens together are near the limit of the pool.
+3. Turn Wi-Fi on and export the report. Read the lines `Clock`, `Cell voltage`, `IP`, `MAC`,
+   `SoC temperature`, `DMA memory`, `LVGL memory`, and `Audio`.
 
 ## 4. Chapter 1: USB Storage + .env Import
 

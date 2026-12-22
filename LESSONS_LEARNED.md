@@ -497,3 +497,17 @@ need the device are in `docs/plans/remediation.md` and in `/notes/`.
   (`LV_LABEL_LONG_MODE_SCROLL_CIRCULAR`), and the host tests write no pixel. Compare the width
   of the text with the place of the row at each scale, as `test_ui_screens` does for the
   Diagnostics screen.
+- **Each row of a list costs memory in the pool of LVGL.** The pool of the device is 128 KiB.
+  A row of `lv_list_add_button` with a selection style costs about 870 bytes, and the rows
+  stay in the pool after the first visit. Three new rows on the Diagnostics screen made the
+  test of the pool fail: the screen uses 16,440 bytes with 17 rows. Count the bytes when you
+  add rows, and keep a test that measures each screen. A label in a column costs about 380
+  bytes.
+- **A line of a report must say something in each state.** The report had `Speaker: no` and
+  `Microphones: no` on a device with a speaker and two microphones, because the audio path
+  opens only when a sound plays. Read each line in the states that the device can have before
+  you keep it.
+- **A flag that is true only after an event of the session says so.** `isTimeSynced()` is true
+  only after a time server sets the clock in the session. After a boot, the board clock can
+  have the correct time while the flag is false. The report says "not synchronized since the
+  boot" and shows the time: "not synchronized" alone was wrong.
