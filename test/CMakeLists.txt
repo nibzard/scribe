@@ -160,6 +160,12 @@ else()
                     "${CMAKE_CURRENT_LIST_DIR}/../main/storage_request.cpp"
                     "${SCRIBE_EDITOR_DIR}/piece_table.cpp")
     target_include_directories(test_storage_request PRIVATE "${CMAKE_CURRENT_LIST_DIR}/../main")
+    # test_ina226 runs the driver of the battery monitor on a fake I2C bus. The headers in host/
+    # stand in for the I2C and GPIO headers of ESP-IDF.
+    set(SCRIBE_HW_DIR "${SCRIBE_COMPONENTS_DIR}/scribe_hw")
+    add_scribe_test(test_ina226 "${CMAKE_CURRENT_LIST_DIR}/test_ina226.cpp"
+                    "${SCRIBE_HW_DIR}/tab5_i2c.cpp" "${SCRIBE_HW_DIR}/tab5_ina226.cpp")
+    target_include_directories(test_ina226 PRIVATE "${SCRIBE_HW_DIR}" "${SCRIBE_HOST_DIR}")
     # test_fonts reads files of the repository: the sources of the keyboard layouts and the
     # generated fonts. Thus it is a test of the host only. SCRIBE_ROOT is the root of the
     # repository.

@@ -69,6 +69,30 @@ cable to a computer changes the sleep: the device may not sleep.
 | Send to Computer | One send of 10,000 characters | | |
 | Power off | 1 min after Menu → Power off | | |
 
+### The monitor of the battery (issue #32)
+
+Since 2026-12-23, the firmware reads the monitor at the address 0x41. Before, it read 0x40 and
+the log said "INA226 not detected". No device was attached for a check. The voltage input of
+the monitor gave no value on the device before, thus its reading is not known. Do these checks
+before the measurements:
+
+- [ ] The log has no line "INA226 not detected". The line "Battery monitor initialized" ends
+  with "measured".
+- [ ] On the battery, Settings → Diagnostics: the row "Battery" shows a voltage near 3.7 V for
+  one cell and a percentage that changes slowly. A voltage near 0 V or a percentage that jumps
+  means that the input of the monitor does not read the pack. Write the values here and stop:
+  the code goes back to the estimate.
+- [ ] The row "Battery power" shows a power and a current, and the report has the same line.
+  The power changes with the brightness: close the screen, change the brightness, and open the
+  screen again.
+- [ ] With the cable in a charger, the current changes. Write here the sign of the current while
+  the battery charges, and the sign while it discharges:
+
+The monitor sits between the battery and the device. On USB, the power is the power that goes
+to the battery or that comes from it, not the power of the device. Each row of the table needs
+the device on the battery for this reason, and the USB-C power meter gives the power of the
+device on USB.
+
 ## Open work without an issue
 
 Each line has the file or the document with the details.

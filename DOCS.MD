@@ -194,11 +194,15 @@ Key files:
 - A touch on “Back” closes the screen. A touch on a row with a fact moves the selection there.
   A drag scrolls the list.
 - The rows are the chip, the processor, the flash, the internal memory, PSRAM (or “PSRAM: not
-  available”), the card, the battery, Wi-Fi, the clock in UTC, the time since the boot, the audio
-  path, the sensor of movement, the temperature of the chip, the memory for direct memory access
-  (DMA), the memory of LVGL, and the version of ESP-IDF.
+  available”), the card, the battery, the power of the battery, Wi-Fi, the clock in UTC, the time
+  since the boot, the audio path, the sensor of movement, the temperature of the chip, the memory
+  for direct memory access (DMA), the memory of LVGL, and the version of ESP-IDF.
 - The row of the battery shows the voltage only when the monitor of the battery measures it.
   Without a value from the monitor, the voltage is an estimate.
+- The row of the battery power shows the power and the current of the battery, for example
+  “Battery power: -947 mW, current -123 mA”, or “Battery power: no value”. The monitor sits
+  between the battery and the device: on the battery, the power is that of the device. On USB,
+  it is not. The report has the same line.
 - The diagnostics report has the same facts and more: the state of the clock (a time server set
   it in this session, or not), the largest free block of each memory, the addresses of the
   device in the network (when it has them), and the settings. The report has no token and no key.
@@ -821,7 +825,10 @@ responsibilities and the core files to start with.
 #### 3.6.8 Hardware Abstractions
 - `components/scribe_hw/tab5_i2c.*`: Shared I2C bus + device helpers.
 - `components/scribe_hw/tab5_io_expander.*`: IO expander control for Tab5 peripherals.
-- `components/scribe_hw/tab5_ina226.*`: INA226 power monitor interface.
+- `components/scribe_hw/tab5_ina226.*`: the driver of the battery monitor (INA226). The monitor
+  is at the address 0x41 on the M5Tab5; 0x40 is the ES7210. `init()` accepts the two identifiers
+  of the die (0x2260 and 0x2261). `readCurrent()` gives the current through the shunt after
+  `configure()`. `test_ina226` runs the driver on a fake I2C bus.
 - `components/scribe_hw/tab5_rx8130.*`: RX8130 RTC access.
 - `components/sensor_bmi270/*`: Vendor BMI270 driver sources and headers.
 
@@ -1747,9 +1754,12 @@ the rules of the Wi-Fi policy (`test_wifi_policy`). They do not run FreeRTOS, th
 Bluetooth keyboard, or the sleep.
 
 The Diagnostics screen shows the temperature of the SoC (System on a Chip), the battery in
-percent, the state of the charge, and the voltage of the cell. It shows no current. The table in
-`TODO.md` lists the measurements with their conditions. Fill the table before a change of one
-of the five issues.
+percent, the state of the charge, the voltage of the cell, and the power and the current of the
+battery. Before 2026-12-23, the firmware did not detect the monitor of the battery: it read the
+address 0x40, and the monitor is at 0x41 on the M5Tab5 (`DEVICE-SPECS.md`). The code reads 0x41
+now. No device was attached for a check, thus `TODO.md` has the checks of the monitor before
+the table. The table in `TODO.md` lists the measurements with their conditions. Fill the table
+before a change of one of the five issues.
 
 ### 3.14 Step 13: Repository, Patches, and the Configuration Check
 

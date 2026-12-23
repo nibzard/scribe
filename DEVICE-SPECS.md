@@ -284,7 +284,7 @@ Tab5 is a highly expandable, portable smart-IoT terminal development device desi
 #### Sensor & RTC I2C Bus (Shared I2C-1)
 | ESP32-P4 Pin | Function | Device | I2C Address |
 |---|---|---|---|
-| G32 | SCL | BMI270, RX8130CE, INA226 | 0x68, 0x32, 0x40 |
+| G32 | SCL | BMI270, RX8130CE, INA226 | 0x68, 0x32, 0x41 |
 | G31 | SDA | BMI270, RX8130CE, INA226 |  |
 
 #### Interrupt Wakeup (PMS150G-U06 Power Management)

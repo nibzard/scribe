@@ -93,6 +93,9 @@ DeviceFacts readDeviceFacts() {
     f.battery_charging = battery.isCharging();
     f.battery_measured = battery.hasMonitorValue();
     f.battery_cell_voltage = battery.getVoltage();
+    f.battery_power_measured = battery.hasPowerValue();
+    f.battery_current_ma = battery.getCurrent() * 1000.0f;
+    f.battery_power_mw = battery.getPowerMw();
 
     // Wi-Fi. The stack gives the address of the device only while it runs.
     WiFiManager& wifi = WiFiManager::getInstance();

@@ -15,6 +15,7 @@ UTILS_DIR = $(COMPONENTS)/scribe_utils
 SERVICES_DIR = $(COMPONENTS)/scribe_services
 STORAGE_DIR = $(COMPONENTS)/scribe_storage
 EXPORT_DIR = $(COMPONENTS)/scribe_export
+HW_DIR = $(COMPONENTS)/scribe_hw
 MAIN_DIR = ../main
 UNITY_DIR = $(IDF_PATH)/components/unity/unity/src
 UNITY_SRC = $(UNITY_DIR)/unity.c
@@ -51,7 +52,7 @@ TESTS = test_piece_table test_undo_stack test_editor_core test_line_layout test_
         test_keymap test_key_report_tracker test_ble_hid test_key_pipeline test_keybinding \
         test_send_text test_fonts test_wifi_policy test_backup_queue test_ai_context \
         test_ai_request test_save_coordinator test_diagnostics_report \
-        test_storage_request \
+        test_storage_request test_ina226 \
         test_file_utils test_storage_recovery test_storage_metadata
 
 .PHONY: all run clean benchmark $(TESTS)
@@ -131,6 +132,11 @@ test_diagnostics_report: test_diagnostics_report.cpp $(MAIN_DIR)/diagnostics_tex
 test_storage_request: test_storage_request.cpp $(MAIN_DIR)/storage_request.cpp \
                        $(EDITOR_DIR)/piece_table.cpp
 	$(CXX) $(CXXFLAGS) -I$(MAIN_DIR) -o $@ $^ $(UNITY_OBJ)
+
+# test_ina226 runs the driver of the battery monitor on a fake I2C bus. The headers in host/ stand
+# in for the I2C and GPIO headers of ESP-IDF.
+test_ina226: test_ina226.cpp $(HW_DIR)/tab5_i2c.cpp $(HW_DIR)/tab5_ina226.cpp
+	$(CXX) $(CXXFLAGS) -I$(HW_DIR) -I$(HOST_DIR) -o $@ $^ $(UNITY_OBJ)
 
 $(UNITY_OBJ): $(UNITY_SRC)
 	$(CC) -std=c11 -O1 -c -o $@ $<

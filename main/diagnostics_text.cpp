@@ -89,6 +89,9 @@ std::string formatDiagnosticsReport(const DiagnosticsFacts& f) {
     // estimates the voltage from the charge, and the report says so.
     appendLine(report, "Cell voltage: %.2f V (%s)", d.battery_cell_voltage,
                d.battery_measured ? "measured" : "estimate");
+    // The monitor sits between the battery and the device. On the battery, the power is that of
+    // the device; on USB, it is the power that goes to the battery or comes from it.
+    appendLine(report, "%s", batteryPowerText(d).c_str());
     report += '\n';
 
     report += "WiFi\n";

@@ -730,3 +730,16 @@ Notes of step 11 (the responsibilities of the tasks):
 - **Check rename success before calling `recoverAtomicWrite` on damaged metadata.** If moving a corrupted `settings.json` or `library.json` to `.bak` fails, `recoverAtomicWrite` sees the original path still present and unlinks `.tmp` and `.old` — destroying the only valid recovery copies.
 - **Keep `target_is_current` and clear-generation checks symmetric across success and failure in `BackupQueue`.** Ignoring `target_is_current` on failure let an old target's 401/409 poison a newly configured target with backoff and conflict state; tracking `clear_generation_` preserves `syncing() == true` while preventing an orphaned upload from recording after off/on.
 - **USB drive mode exit must restore sleep blocking and validate `.env` outcomes accurately.** `USB_STORAGE_EXITED` never cleared `setSleepBlocked(true)`, and `envImportOutcome()` mapped missing `.env` (`!found && error.empty()`) to `Error` and oversized `.env` to `Empty`.
+
+## 2026-12-23 — The open issues without a device
+
+- **The battery monitor was at another address.** The notes of 2026-12-20 say that the monitor
+  of the battery is not detected, and no one looked for the cause. The firmware read 0x40, the
+  default address of the INA226. On the M5Tab5 the monitor is at 0x41, and 0x40 is the ES7210:
+  `managed_components/espp__m5stack-tab5/src/power.cpp` and the demo of M5Stack say so. When a
+  device is not detected, compare the address in the code with the address in the code of the
+  vendor before a conclusion about the hardware.
+- **Read the data sheet for each value that the code assumes.** The data sheet of the INA226
+  gives two identifiers of the die (0x2260 and 0x2261), and the code accepted one. It gives the
+  time of the first result with averaging: 16 pairs of conversions take 35.2 ms, and the code
+  waited 30 ms. A comment in the driver of a vendor can be wrong too: read the data sheet.

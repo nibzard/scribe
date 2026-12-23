@@ -35,6 +35,15 @@ public:
     // True after `update` read a value from the monitor
     bool hasMonitorValue() const { return has_monitor_value_.load(); }
 
+    // The current of the battery in amperes, with the sign of the monitor. The power of the
+    // battery in milliwatts: the voltage of the pack times the current. The monitor sits between
+    // the battery and the device, thus on USB the values are not those of the device.
+    float getCurrent() const;
+    float getPowerMw() const;
+
+    // True after `update` read a current from the monitor. Before that, the values above are 0.
+    bool hasPowerValue() const { return has_power_value_.load(); }
+
 private:
     Battery() = default;
     ~Battery() = default;
@@ -44,6 +53,9 @@ private:
     std::atomic<float> voltage_{4.2f};
     std::atomic<bool> charging_{false};
     std::atomic<bool> has_monitor_value_{false};
+    std::atomic<float> current_{0.0f};
+    std::atomic<float> power_mw_{0.0f};
+    std::atomic<bool> has_power_value_{false};
 
     tab5::Ina226 ina226_{};
     bool ina226_ready_{false};

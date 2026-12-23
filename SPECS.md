@@ -565,9 +565,11 @@ The Diagnostics screen shows the facts of the device in a list. A row with a fac
 - `diagnostics.title` → **Diagnostics**
 - `diagnostics.instruction` → **Up/Down: Move  |  Enter: Select  |  Esc: Close**
 
-The screen has one row for each fact, then the row **Back**. The rows are the chip, the processor, the flash, the internal memory, PSRAM (or **PSRAM: not available**), the card, the battery, Wi-Fi, the clock in UTC, the time since the boot, the audio path, the sensor of movement, the temperature of the chip, the memory for direct memory access (DMA), the memory of LVGL, and the version of ESP-IDF.
+The screen has one row for each fact, then the row **Back**. The rows are the chip, the processor, the flash, the internal memory, PSRAM (or **PSRAM: not available**), the card, the battery, the power of the battery, Wi-Fi, the clock in UTC, the time since the boot, the audio path, the sensor of movement, the temperature of the chip, the memory for direct memory access (DMA), the memory of LVGL, and the version of ESP-IDF.
 
 The row of the battery shows the voltage only when the monitor of the battery measures it. Without a value from the monitor, the voltage is an estimate.
+
+The row of the battery power shows the power and the current of the battery, for example **Battery power: -947 mW, current -123 mA**. Without a value from the monitor, the row is **Battery power: no value**. The monitor sits between the battery and the device: on the battery, the power is that of the device. On USB, it is the power that goes to the battery or that comes from it. The sign is the sign of the monitor. The diagnostics report has the same line.
 
 The Up and Down keys (and Tab and Shift+Tab) move the selection through the rows. Enter selects the row: a row with a fact exports the report, and **Back** closes the screen. A touch on **Back** closes the screen. A touch on a row with a fact moves the selection there.
 
@@ -992,7 +994,7 @@ scribe/
   - reports the characters that it cannot send
 
 ### Unit tests (hosted)
-`make -C test run` builds and runs the 22 test programs below in about one minute. They need
+`make -C test run` builds and runs the 23 test programs below in about one minute. They need
 ESP-IDF for Unity and cJSON, and no device.
 
 - `test_piece_table`: insert and delete, snapshots, compaction, a small piece list while typing
@@ -1012,7 +1014,8 @@ ESP-IDF for Unity and cJSON, and no device.
 - `test_ai_context`: the text that goes into a request of the writing assistant
 - `test_ai_request`: the number of an AI request, the events of a cancelled request, and the time limit of two minutes
 - `test_save_coordinator`: the decisions of the save logic
-- `test_diagnostics_report`: the text of the diagnostics report: the sections, the state of the clock, the memory, the battery, the addresses of the device, the settings
+- `test_diagnostics_report`: the text of the diagnostics report: the sections, the state of the clock, the memory, the battery (the charge, the voltage, the power), the addresses of the device, the settings
+- `test_ina226`: the driver of the battery monitor on a fake I2C bus: the address of the board, the two identifiers of the die, the configuration and the calibration registers, the voltage, the current
 - `test_storage_request`: the types of the requests of the storage task, and the numbers in the events of its results
 - `test_file_utils`: the SD exporter, and the file helpers with a card that fails
 - `test_storage_recovery`: the save of a manuscript and the recovery after a power cut or a failed save

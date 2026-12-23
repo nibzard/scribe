@@ -1533,6 +1533,7 @@ void test_diagnostics_shows_the_facts_that_the_reader_gives(void) {
         "PSRAM: 30720/32768 KB (largest 1024)",
         "SD card: Mounted",
         "Battery: 77% (Charging), 3.85 V",
+        "Battery power: -947 mW, current -123 mA",
         "WiFi: connected to net",
         "Clock: 2026-12-22 09:00 UTC",
         "Uptime: 123 s",
@@ -1576,8 +1577,9 @@ void test_diagnostics_shows_the_facts_that_the_reader_gives(void) {
     }
 
     // Without a value from the monitor of the battery, the screen shows no voltage: the voltage
-    // is an estimate then. The report says so.
+    // is an estimate then. It shows that the monitor gave no power. The report says both.
     d.battery_measured = false;
+    d.battery_power_measured = false;
     probe.screen.refreshData();
     ui_test::runFor(50);
     rows = probe.rows();
@@ -1586,12 +1588,13 @@ void test_diagnostics_shows_the_facts_that_the_reader_gives(void) {
         found = found || row == "Battery: 77%";
     }
     TEST_ASSERT_TRUE_MESSAGE(found, "the list has no row \"Battery: 77%\"");
+    TEST_ASSERT_EQUAL_STRING("Battery power: no value", rows[7].c_str());
 
     // A build of LVGL without a pool gives no value.
     d.ui_total_kb = 0;
     probe.screen.refreshData();
     ui_test::runFor(50);
-    TEST_ASSERT_EQUAL_STRING("LVGL: no value", probe.rows()[14].c_str());
+    TEST_ASSERT_EQUAL_STRING("LVGL: no value", probe.rows()[15].c_str());
 
     // The screen reads the facts each time that it shows: a new value is in the list.
     d.cpu_mhz = 240;
@@ -1608,8 +1611,8 @@ void test_diagnostics_shows_the_facts_that_the_reader_gives(void) {
 // and the addresses of the device.
 void test_diagnostics_shows_the_clock_and_the_wifi(void) {
     DiagnosticsProbe probe;
-    const uint32_t wifi_row = 7;
-    const uint32_t clock_row = 8;
+    const uint32_t wifi_row = 8;
+    const uint32_t clock_row = 9;
     TEST_ASSERT_EQUAL_STRING("WiFi: connected to net", probe.rows()[wifi_row].c_str());
     TEST_ASSERT_EQUAL_STRING("Clock: 2026-12-22 09:00 UTC", probe.rows()[clock_row].c_str());
 
@@ -2100,7 +2103,7 @@ void test_the_screens_together_leave_memory_in_the_pool(void) {
         first_run_bytes = ui_test::pool().used - before.used - settings_bytes - menu_bytes;
         TEST_ASSERT_TRUE(first_run_bytes < 8u * 1024u);
 
-        // The Diagnostics screen has seventeen text rows in its list. Each row costs about 290
+        // The Diagnostics screen has eighteen text rows in its list. Each row costs about 290
         // bytes of the pool on the host.
         ScreenDiagnostics diagnostics_screen;
         diagnostics_screen.init();
@@ -2442,7 +2445,7 @@ void test_all_the_screens_together_leave_memory_in_the_pool(void) {
         find_bar.hide();
         ui_test::runFor(50);
 
-        // The Diagnostics screen has seventeen text rows in its list. Each row costs about 290
+        // The Diagnostics screen has eighteen text rows in its list. Each row costs about 290
         // bytes of the pool on the host.
         ScreenDiagnostics diagnostics;
         diagnostics.init();

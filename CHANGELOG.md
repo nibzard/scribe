@@ -654,6 +654,29 @@ Bluetooth keyboard needs a check on the device.
   the count of the page faults of the host. `DOCS.MD` section 3.1.1 has the numbers and the
   commands to count the faults and the instructions.
 
+### Fixed: the battery monitor of the M5Tab5 (issue #32)
+- The firmware did not detect the monitor of the battery. The log said "INA226 not detected"
+  on the device. The cause is the address: the firmware read 0x40, and the monitor is at 0x41
+  on the M5Tab5. 0x40 is the ES7210, the converter of the microphones. `tab5_ina226.h` and
+  `DEVICE-SPECS.md` have 0x41.
+- `Ina226::init()` accepts the two identifiers of the die in the data sheet (0x2260 and
+  0x2261). Before, it accepted 0x2260 only.
+- `Battery::init()` waits 50 ms after the configuration of the monitor. The monitor averages
+  16 pairs of one shunt conversion and one bus conversion, and the first complete value comes
+  after 35.2 ms. Before, the wait was 30 ms.
+- `Ina226::readCurrent()` reads the register of the shunt voltage and gives the current
+  through the shunt. `Battery` keeps the current and the power of the battery
+  (`getCurrent()`, `getPowerMw()`, `hasPowerValue()`).
+- The Diagnostics screen and the diagnostics report have the line "Battery power: <power>,
+  current <current>". Without a value from the monitor, the line is "Battery power: no
+  value". The Diagnostics screen has 18 rows.
+- `test_ina226` runs the driver of the monitor on a fake I2C bus (13 tests). The headers
+  `test/host/driver/i2c_master.h` and `test/host/driver/gpio.h` stand in for the headers of
+  ESP-IDF. `make -C test run` has 23 test programs with 536 tests.
+- **Check on the device:** the monitor was never detected on the device, thus the code of the
+  address has no run on it. The voltage and the percentage must be plausible, and the row
+  "Battery power" must show a value (`TODO.md`, "The monitor of the battery").
+
 ## v0.2.0 - 2026-01-30
 ### Changed
 - Tightened the automation workflow to require PRs to link issues and close them after merge.
