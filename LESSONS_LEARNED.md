@@ -730,3 +730,81 @@ Notes of step 11 (the responsibilities of the tasks):
 - **Check rename success before calling `recoverAtomicWrite` on damaged metadata.** If moving a corrupted `settings.json` or `library.json` to `.bak` fails, `recoverAtomicWrite` sees the original path still present and unlinks `.tmp` and `.old` — destroying the only valid recovery copies.
 - **Keep `target_is_current` and clear-generation checks symmetric across success and failure in `BackupQueue`.** Ignoring `target_is_current` on failure let an old target's 401/409 poison a newly configured target with backoff and conflict state; tracking `clear_generation_` preserves `syncing() == true` while preventing an orphaned upload from recording after off/on.
 - **USB drive mode exit must restore sleep blocking and validate `.env` outcomes accurately.** `USB_STORAGE_EXITED` never cleared `setSleepBlocked(true)`, and `envImportOutcome()` mapped missing `.env` (`!found && error.empty()`) to `Error` and oversized `.env` to `Empty`.
+
+## 2026-12-23 — The open issues without a device
+
+- **The battery monitor was at another address.** The notes of 2026-12-20 say that the monitor
+  of the battery is not detected, and no one looked for the cause. The firmware read 0x40, the
+  default address of the INA226. On the M5Tab5 the monitor is at 0x41, and 0x40 is the ES7210:
+  `managed_components/espp__m5stack-tab5/src/power.cpp` and the demo of M5Stack say so. When a
+  device is not detected, compare the address in the code with the address in the code of the
+  vendor before a conclusion about the hardware.
+- **Read the data sheet for each value that the code assumes.** The data sheet of the INA226
+  gives two identifiers of the die (0x2260 and 0x2261), and the code accepted one. It gives the
+  time of the first result with averaging: 16 pairs of conversions take 35.2 ms, and the code
+  waited 30 ms. A comment in the driver of a vendor can be wrong too: read the data sheet.
+- **Read each return value of a function of a vendor before a loop that ends on an error.**
+  The task of the USB keyboard ended when `hid_host_handle_events()` gave a result other
+  than `ESP_OK`. The function also gives `ESP_ERR_TIMEOUT` when no report comes in the time
+  of the wait. The defect came with the repeat of a held key (#29), which made the wait short.
+  No device showed it: the owner uses a Bluetooth keyboard. A loop on a function of a vendor
+  needs a test with a stand-in that gives each result of the source.
+- **A fake of a test keeps its state from the start of the test.** The first fake of
+  FreeRTOS set the counter of the deleted tasks to zero at each `xTaskCreate`, and two
+  tests read the counter from the start of the test. The tests failed with a correct
+  firmware. Count what the tests compare, and use a flag for the state of one task.
+- **The two USB stacks of the firmware use one controller.** On the ESP32-P4, TinyUSB takes
+  the high-speed port and the USB host library takes controller 0: the same registers and
+  the same interrupt source. The firmware stops the keyboard host before each session of
+  the device mode. Read the configuration of each stack before you say that two stacks can
+  run together.
+- **In a callback of the input device, `lv_event_get_indev()` is not the device.** The
+  callback of a touch for Dim and Doze called `lv_indev_wait_release(lv_event_get_indev(e))`.
+  For an event of the input device, that function gives the object under the finger,
+  because the object is the param of the event. The call set one bit in the roller of the
+  Settings screen, and the test of the screens stopped with a segmentation fault. The code
+  for the device had the same line, and no device ran it. Use `lv_indev_active()` in that
+  callback. A test that mirrors a callback of the app with its own callback proves a rule
+  of the library only when it uses the same functions as the app.
+- **A guard that keeps a state must also set it.** The glue of Dim and Doze returned before
+  the write of the backlight during a "Send to Computer", to keep the screen on. A key can
+  start the send in Doze, and the screen stayed off during the whole send. The build and
+  the tests were green: no host test compiles that glue. A read of the full diff before
+  the merge found it. When a rule says "the level is X during Y", write X when Y starts.
+  Put the rule in the pure logic, where a test fails first.
+- **A hardware watchpoint of GDB does not stop on this host.** GDB accepts `watch`, and
+  the program changes the byte without a stop. A program of ten lines showed it. When a
+  byte of the memory changes without a reason, step the source lines in a loop (`while`
+  with `next`) and read the byte after each step.
+- **Read the locks of the drivers before a design for the frequency of the CPU.** The
+  first design for issue #37 had an option, a policy, and a lock in the firmware. The
+  driver of the display holds a lock `ESP_PM_CPU_FREQ_MAX` for the life of the panel,
+  and a lock `ESP_PM_NO_LIGHT_SLEEP` for the life of the bus. Thus the power management
+  of ESP-IDF cannot act on the M5Tab5 while the display is on. Three reads gave the
+  proof: the function that picks the mode (`get_lowest_allowed_mode()` in
+  `pm_impl.c`), the names of the locks (`rg` on `"dsi_dpi"`), and the disassembly of
+  the firmware (`objdump -d -C` shows the calls of `esp_pm_lock_acquire()`).
+- **The tickless idle of ESP-IDF does nothing without a sleep.**
+  `portSUPPRESS_TICKS_AND_SLEEP` is `vApplicationSleep()`. The function steps the tick
+  only after `esp_light_sleep_start()`. Without the automatic light sleep, the system
+  tick stays at 100 Hz.
+- **A pattern with the return type of a function finds nothing.** In the source of
+  ESP-IDF, a definition can have an attribute before its name (`IRAM_ATTR`). The return
+  type can be different from the guess (`esp_err_t`, not `bool`). An entry of a Kconfig
+  file can be indented. Search for the name of the function, then read the lines around
+  the hit.
+- **A request that waits for a control transfer cannot run on the client task.** The open
+  of a USB keyboard sends two class requests from the callback of the HID driver. That
+  callback runs in `usb_host_client_handle_events()`, and the same function calls the
+  callback that ends each control transfer. The first request ends at its time-out of
+  5 s. The sequence of the calls is the sequence of the example of ESP-IDF, but the
+  example runs it on the task of `app_main`. When code takes a sequence from an example,
+  read where the example runs it. Then read the contract of each function that waits:
+  `usb_host.h` says where the callback runs. The author read the same lines in the work
+  on #36 without a remark. An independent review found the defect.
+- **Read the error path before you state its time.** The first description of that defect
+  said "two time-outs of 5 s". The second request is refused at once, because the first
+  control transfer is still in flight for the library. And the reset of EP0 after the
+  time-out is refused too: the users of the library cannot address EP0. A read of each
+  return value of the path gave the true time: 5 s. No device confirmed it: the check is
+  in `TODO.md`.

@@ -759,6 +759,68 @@ void test_settings_a_drag_in_the_list_accepts_the_option_in_the_middle(void) {
     TEST_ASSERT_FALSE(probe.screen.pickerActive());
 }
 
+// In Doze, the screen is dark (issue #38). The app refuses a touch in Doze in its callback on
+// the input device: the touch turns the backlight on, and it does not click the object under
+// the finger. The test pins the rules of LVGL that the app relies on:
+//
+// - An event of the input device goes to the callbacks of the device first, then to the object.
+//   In a callback of the device, `lv_indev_active()` is the device, and `lv_event_get_indev()`
+//   is the object under the finger. A call of `lv_indev_wait_release()` with that value writes
+//   into the object.
+// - `lv_indev_stop_processing()` keeps the press from the object, and
+//   `lv_indev_wait_release()` ends the touch without a click. Without these calls, the same
+//   touch accepts the option (the two tests before).
+void test_settings_a_refused_touch_does_not_click(void) {
+    SettingsProbe probe;
+    probe.screen.openPicker("keyboard_layout");
+    lv_obj_t* roller = probe.screen.pickerRoller();
+    int x = 0;
+    int y = 0;
+    ui_test::center(roller, x, y);
+    struct Rule {
+        int presses = 0;  // The events LV_EVENT_PRESSED of the input device
+        int presses_on_object = 0;  // The events LV_EVENT_PRESSED of the roller
+        const void* param = nullptr;  // The param of the first event of the input device
+    } rule;
+    lv_indev_add_event_cb(
+        ui_test::touchPointer(),
+        [](lv_event_t* event) {
+            auto* rule = static_cast<Rule*>(lv_event_get_user_data(event));
+            ++rule->presses;
+            rule->param = lv_event_get_param(event);
+            // The app refuses a touch only in Doze: the first touch here.
+            if (rule->presses == 1) {
+                lv_indev_stop_processing(lv_indev_active());
+                lv_indev_wait_release(lv_indev_active());
+            }
+        },
+        LV_EVENT_PRESSED, &rule);
+    lv_obj_add_event_cb(
+        roller,
+        [](lv_event_t* event) {
+            ++static_cast<Rule*>(lv_event_get_user_data(event))->presses_on_object;
+        },
+        LV_EVENT_PRESSED, &rule);
+    const int third = y + 2 * rowPitch(roller);
+    // The point is the third option, as in the test before.
+    ui_test::tap(x, third);
+    ui_test::runFor(200);
+    // The param of the event of the input device is the object under the finger.
+    TEST_ASSERT_EQUAL_PTR(roller, rule.param);
+    // The input device got one press. The roller got none, and no option is accepted.
+    TEST_ASSERT_EQUAL_INT(1, rule.presses);
+    TEST_ASSERT_EQUAL_INT(0, rule.presses_on_object);
+    TEST_ASSERT_EQUAL_INT(0, static_cast<int>(probe.changes.size()));
+    TEST_ASSERT_TRUE(probe.screen.pickerActive());
+    // The touch that follows is a normal touch: the refusal is for one touch.
+    ui_test::tap(x, third);
+    ui_test::runFor(100);
+    TEST_ASSERT_EQUAL_INT(2, rule.presses);
+    TEST_ASSERT_EQUAL_INT(1, rule.presses_on_object);
+    TEST_ASSERT_EQUAL_INT(1, static_cast<int>(probe.changes.size()));
+    TEST_ASSERT_FALSE(probe.screen.pickerActive());
+}
+
 // ============================================================================
 // The menu
 // ============================================================================
@@ -1533,6 +1595,7 @@ void test_diagnostics_shows_the_facts_that_the_reader_gives(void) {
         "PSRAM: 30720/32768 KB (largest 1024)",
         "SD card: Mounted",
         "Battery: 77% (Charging), 3.85 V",
+        "Battery power: -947 mW, current -123 mA",
         "WiFi: connected to net",
         "Clock: 2026-12-22 09:00 UTC",
         "Uptime: 123 s",
@@ -1576,8 +1639,9 @@ void test_diagnostics_shows_the_facts_that_the_reader_gives(void) {
     }
 
     // Without a value from the monitor of the battery, the screen shows no voltage: the voltage
-    // is an estimate then. The report says so.
+    // is an estimate then. It shows that the monitor gave no power. The report says both.
     d.battery_measured = false;
+    d.battery_power_measured = false;
     probe.screen.refreshData();
     ui_test::runFor(50);
     rows = probe.rows();
@@ -1586,12 +1650,13 @@ void test_diagnostics_shows_the_facts_that_the_reader_gives(void) {
         found = found || row == "Battery: 77%";
     }
     TEST_ASSERT_TRUE_MESSAGE(found, "the list has no row \"Battery: 77%\"");
+    TEST_ASSERT_EQUAL_STRING("Battery power: no value", rows[7].c_str());
 
     // A build of LVGL without a pool gives no value.
     d.ui_total_kb = 0;
     probe.screen.refreshData();
     ui_test::runFor(50);
-    TEST_ASSERT_EQUAL_STRING("LVGL: no value", probe.rows()[14].c_str());
+    TEST_ASSERT_EQUAL_STRING("LVGL: no value", probe.rows()[15].c_str());
 
     // The screen reads the facts each time that it shows: a new value is in the list.
     d.cpu_mhz = 240;
@@ -1608,8 +1673,8 @@ void test_diagnostics_shows_the_facts_that_the_reader_gives(void) {
 // and the addresses of the device.
 void test_diagnostics_shows_the_clock_and_the_wifi(void) {
     DiagnosticsProbe probe;
-    const uint32_t wifi_row = 7;
-    const uint32_t clock_row = 8;
+    const uint32_t wifi_row = 8;
+    const uint32_t clock_row = 9;
     TEST_ASSERT_EQUAL_STRING("WiFi: connected to net", probe.rows()[wifi_row].c_str());
     TEST_ASSERT_EQUAL_STRING("Clock: 2026-12-22 09:00 UTC", probe.rows()[clock_row].c_str());
 
@@ -2100,7 +2165,7 @@ void test_the_screens_together_leave_memory_in_the_pool(void) {
         first_run_bytes = ui_test::pool().used - before.used - settings_bytes - menu_bytes;
         TEST_ASSERT_TRUE(first_run_bytes < 8u * 1024u);
 
-        // The Diagnostics screen has seventeen text rows in its list. Each row costs about 290
+        // The Diagnostics screen has eighteen text rows in its list. Each row costs about 290
         // bytes of the pool on the host.
         ScreenDiagnostics diagnostics_screen;
         diagnostics_screen.init();
@@ -2442,7 +2507,7 @@ void test_all_the_screens_together_leave_memory_in_the_pool(void) {
         find_bar.hide();
         ui_test::runFor(50);
 
-        // The Diagnostics screen has seventeen text rows in its list. Each row costs about 290
+        // The Diagnostics screen has eighteen text rows in its list. Each row costs about 290
         // bytes of the pool on the host.
         ScreenDiagnostics diagnostics;
         diagnostics.init();
@@ -2653,6 +2718,7 @@ int main(void) {
     RUN_TEST(test_the_font_size_steps_through_the_sizes_of_the_fonts);
     RUN_TEST(test_settings_a_touch_on_an_option_accepts_it);
     RUN_TEST(test_settings_a_drag_in_the_list_accepts_the_option_in_the_middle);
+    RUN_TEST(test_settings_a_refused_touch_does_not_click);
     RUN_TEST(test_menu_starts_at_the_first_item_and_runs_it);
     RUN_TEST(test_menu_selection_wraps);
     RUN_TEST(test_menu_has_keyboard_layout_next_to_settings);

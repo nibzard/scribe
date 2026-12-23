@@ -4,8 +4,10 @@
 // ABOUTME: screen and give their own facts.
 #pragma once
 
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <string>
 
 // The state of the device at one moment. The sizes are in kilobytes (KB) and in megabytes (MB),
@@ -55,6 +57,13 @@ struct DeviceFacts {
     bool battery_measured = false;
     float battery_cell_voltage = 0.0f;
 
+    // The monitor of the battery sits between the battery and the device. Its values are those of
+    // the device only when the device runs on the battery. The values have the sign of the
+    // monitor. `battery_power_measured` is false when the monitor gave no value.
+    bool battery_power_measured = false;
+    float battery_current_ma = 0.0f;
+    float battery_power_mw = 0.0f;
+
     // Wi-Fi. The name of the network is there only during a connection. An address is empty
     // when the device has none.
     bool wifi_enabled = false;
@@ -67,6 +76,29 @@ struct DeviceFacts {
     bool audio_open = false;
     bool imu_ready = false;
 };
+
+// A value in thousandths of a unit, as a short text. Below one unit the text has the number in
+// thousandths ("486 mW"). From one unit it has two digits after the point ("1.23 W").
+inline std::string formatMilli(float value, const char* small_unit, const char* unit) {
+    char text[32];
+    const float magnitude = (value < 0.0f) ? -value : value;
+    if (magnitude < 1000.0f) {
+        std::snprintf(text, sizeof(text), "%ld %s", std::lround(value), small_unit);
+    } else {
+        std::snprintf(text, sizeof(text), "%.2f %s", static_cast<double>(value) / 1000.0, unit);
+    }
+    return text;
+}
+
+// The text of the power and of the current of the battery. The Diagnostics screen and the
+// diagnostics report show the same text. Without a value from the monitor, the text says so.
+inline std::string batteryPowerText(const DeviceFacts& f) {
+    if (!f.battery_power_measured) {
+        return "Battery power: no value";
+    }
+    return "Battery power: " + formatMilli(f.battery_power_mw, "mW", "W") + ", current " +
+           formatMilli(f.battery_current_ma, "mA", "A");
+}
 
 // Reads the facts from the hardware and from the services. Call the function from the UI task
 // only: the sensor of the chip temperature starts on its first call, and the pool of LVGL belongs

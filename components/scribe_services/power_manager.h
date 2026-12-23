@@ -1,6 +1,7 @@
 #pragma once
 
 #include <esp_err.h>
+#include "sdkconfig.h"
 #include <functional>
 #include <atomic>
 #include <freertos/FreeRTOS.h>
@@ -92,6 +93,15 @@ public:
     // Stop activity monitoring
     esp_err_t stopActivityMonitoring();
 
+#if CONFIG_SCRIBE_DIM_DOZE
+    // The level of the backlight after the time without input: the level of the user, the
+    // level of Dim, or 0 in Doze (`BacklightPolicy`). Dim and Doze follow the automatic
+    // sleep: they are on when that sleep is on and is not blocked. `work_on_screen` is true
+    // while work shows its progress on the screen: the level is the level of the user then.
+    // The UI task calls the function after each event.
+    int backlightPercentAfterIdle(int user_percent, bool work_on_screen) const;
+#endif
+
 private:
     PowerManager()
         : state_(PowerState::ACTIVE), auto_sleep_timeout_(AutoSleepTimeout::MIN_15) {}
@@ -117,6 +127,10 @@ private:
     void checkInactivitySleep();
 
     bool touch_wake_enabled_ = false;
+
+    // True when the device stopped the USB keyboard host before the sleep, thus the host
+    // starts again at the wake. The option SCRIBE_USB_OFF_IN_SLEEP turns this on.
+    bool usb_host_was_running_ = false;
 
     // Configure wake sources: the power button and a touch on the screen
     esp_err_t configureWakeSources();

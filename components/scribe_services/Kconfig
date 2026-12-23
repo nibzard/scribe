@@ -1,0 +1,27 @@
+# ABOUTME: The build options of the services: power, Wi-Fi, backup, and the devices of the board.
+# ABOUTME: An option here is an experiment that is off by default. TODO.md has its procedure.
+
+menu "Scribe power"
+
+config SCRIBE_USB_OFF_IN_SLEEP
+    bool "Stop the USB keyboard host in light sleep"
+    default n
+    help
+        Experiment for the measurement of the power. Before a light sleep, the firmware
+        stops the USB keyboard host and cuts the power of the USB-A port. At the wake, it
+        gives the power back and starts the host. A USB keyboard that stays plugged in
+        connects again after the wake: its keys are lost until that connection. TODO.md has
+        the procedure of the measurement.
+
+config SCRIBE_DIM_DOZE
+    bool "Dim and Doze: a lower backlight after a time without input"
+    default n
+    help
+        Experiment for the measurement of the power. After one minute without input, the
+        backlight goes to 30 percent of the level of the user (5 percent at the least).
+        After three minutes, the backlight is off: Doze. The device stays awake: a key or
+        a touch gives the level of the user back. Dim and Doze are on only when the
+        automatic sleep is on and is not blocked. TODO.md has the procedure of the
+        measurement.
+
+endmenu

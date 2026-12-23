@@ -32,6 +32,9 @@ constexpr float kEstimatedCellVoltage = 3.85f;
 // that the monitor is off.
 constexpr float kMinimumPackVoltage = 5.0f;
 
+// The pack has two cells in series. The monitor reads the voltage of the pack.
+constexpr float kCells = 2.0f;
+
 }  // namespace
 
 Battery& Battery::getInstance() {
@@ -58,9 +61,9 @@ esp_err_t Battery::init() {
         if (ina226_.configure(cfg) != ESP_OK) {
             ESP_LOGW(TAG, "The battery monitor has no configuration. Readings can be wrong.");
         }
-        // The monitor averages 16 measurements. The first complete value comes after
-        // 16 x 1.1 ms + 1.1 ms.
-        vTaskDelay(pdMS_TO_TICKS(30));
+        // The monitor averages 16 pairs of one shunt conversion and one bus conversion. The first
+        // complete value comes after 16 x (1.1 ms + 1.1 ms) = 35.2 ms.
+        vTaskDelay(pdMS_TO_TICKS(50));
     } else {
         ESP_LOGW(TAG, "INA226 not detected; battery readings will be estimated");
     }
@@ -86,7 +89,7 @@ esp_err_t Battery::readCellVoltage(float& out) {
     if (pack_voltage < kMinimumPackVoltage || pack_voltage > 10.0f) {
         return ESP_ERR_INVALID_RESPONSE;
     }
-    out = pack_voltage * 0.5f;
+    out = pack_voltage / kCells;
     return ESP_OK;
 }
 
@@ -115,6 +118,16 @@ bool Battery::update() {
     voltage_.store(cell_voltage);
     percentage_.store(voltageToPercentage(cell_voltage));
     charging_.store(tab5::IOExpander::getInstance().isCharging());
+
+    // The current and the power have no estimate. A failed read keeps the last good value, and
+    // before the first good read there is no value. The power needs the voltage of the monitor:
+    // with an estimate, it would be an estimate too.
+    float current = 0.0f;
+    if (ina226_ready_ && has_monitor_value_.load() && ina226_.readCurrent(current) == ESP_OK) {
+        current_.store(current);
+        power_mw_.store(cell_voltage * kCells * current * 1000.0f);
+        has_power_value_.store(true);
+    }
 
     ESP_LOGD(TAG, "Battery: %d%%, %.2fV, Charging: %s",
              percentage_.load(), voltage_.load(), charging_.load() ? "yes" : "no");
@@ -151,4 +164,12 @@ float Battery::getVoltage() const {
 
 bool Battery::isCharging() const {
     return charging_.load();
+}
+
+float Battery::getCurrent() const {
+    return current_.load();
+}
+
+float Battery::getPowerMw() const {
+    return power_mw_.load();
 }

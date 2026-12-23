@@ -77,6 +77,9 @@ Notes:
 ## Configuration
 
 - `sdkconfig.defaults` holds the complete configuration of the device. `sdkconfig.hardware` has no override today.
+- `sdkconfig.usb-off` is the build of an experiment for the power. Before a light sleep, the firmware stops the USB keyboard host and cuts the power of the USB-A port (`CONFIG_SCRIBE_USB_OFF_IN_SLEEP=y`). The option is off by default. `TODO.md` has the procedure.
+- `sdkconfig.dim-doze` is the build of an experiment for the power. Without input, the backlight goes down after one minute and off after three minutes (`CONFIG_SCRIBE_DIM_DOZE=y`). The option is off by default. `TODO.md` has the procedure.
+- `sdkconfig.pm` is the build of an experiment for the power. It turns on the power management of ESP-IDF: `CONFIG_PM_ENABLE=y`, the tickless idle, and the dynamic frequency scaling. The display keeps the CPU at 360 MHz and blocks the automatic light sleep, thus the firmware is for a confirmation with the meter. `TODO.md` has the procedure.
 - An existing `sdkconfig` file wins over every file in `SDKCONFIG_DEFAULTS`. Delete `sdkconfig` when you change a value in `sdkconfig.defaults`.
 - After `git pull`, the build stops when `sdkconfig` has a value that differs from the defaults. It lists the values. Delete `sdkconfig` and build again. `tools/check_sdkconfig.py` makes the comparison.
 - `managed_components/` is in the repository. Four files have a local patch (`docs/patches/managed-components.patch`). The build compares each file with its manifest. `DOCS.MD` section 3.14 has the details.

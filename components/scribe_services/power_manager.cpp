@@ -1,4 +1,5 @@
 #include "power_manager.h"
+#include "sdkconfig.h"
 #include <esp_log.h>
 #include <esp_sleep.h>
 #include <driver/gpio.h>
@@ -6,6 +7,12 @@
 #include "battery.h"
 #include "../scribe_hw/tab5_io_expander.h"
 #include "../scribe_ui/mipi_dsi_display.h"
+#if CONFIG_SCRIBE_USB_OFF_IN_SLEEP
+#include "../scribe_input/keyboard_host_control.h"
+#endif
+#if CONFIG_SCRIBE_DIM_DOZE
+#include "backlight_policy.h"
+#endif
 
 static const char* TAG = "SCRIBE_POWER";
 
@@ -68,8 +75,23 @@ esp_err_t PowerManager::prepareForSleep() {
     MIPIDSI::setBacklight(0);
     MIPIDSI::sleep(true);
 
-    // TODO: Stop USB host (save power)
-    // TODO: Reduce CPU frequency
+#if CONFIG_SCRIBE_USB_OFF_IN_SLEEP
+    // The keyboard on the USB-A port closes, and each key that is down sends its release.
+    // The port gives no power in the sleep: a device that stays plugged in draws nothing.
+    usb_host_was_running_ = keyboard_host_is_running();
+    if (usb_host_was_running_) {
+        esp_err_t ret = keyboard_host_stop();
+        if (ret != ESP_OK) {
+            ESP_LOGW(TAG, "The USB keyboard host did not stop: %s", esp_err_to_name(ret));
+        }
+    }
+    esp_err_t ret = tab5::IOExpander::getInstance().setUsb5VEnable(false);
+    if (ret != ESP_OK) {
+        ESP_LOGW(TAG, "The USB-A port keeps its power: %s", esp_err_to_name(ret));
+    }
+#endif
+    // The CPU needs no lower frequency here: the light sleep stops its clock. With the power
+    // management of ESP-IDF on, the display keeps the CPU at its maximum frequency (issue #37).
 
     // Configure wake sources
     configureWakeSources();
@@ -87,8 +109,21 @@ esp_err_t PowerManager::resumeFromSleep() {
     MIPIDSI::sleep(false);
     MIPIDSI::setBacklight(50);  // Default brightness on wake
 
-    // TODO: Restart USB host
-    // TODO: Restore CPU frequency
+#if CONFIG_SCRIBE_USB_OFF_IN_SLEEP
+    // The port gives its power back, then the host starts. A keyboard that stays plugged in
+    // connects again by itself.
+    esp_err_t ret = tab5::IOExpander::getInstance().setUsb5VEnable(true);
+    if (ret != ESP_OK) {
+        ESP_LOGW(TAG, "The USB-A port has no power: %s", esp_err_to_name(ret));
+    }
+    if (usb_host_was_running_) {
+        usb_host_was_running_ = false;
+        ret = keyboard_host_start();
+        if (ret != ESP_OK) {
+            ESP_LOGW(TAG, "The USB keyboard host did not start: %s", esp_err_to_name(ret));
+        }
+    }
+#endif
 
     return ESP_OK;
 }
@@ -255,3 +290,16 @@ esp_err_t PowerManager::stopActivityMonitoring() {
     ESP_LOGI(TAG, "Activity monitoring stopped");
     return ESP_OK;
 }
+
+#if CONFIG_SCRIBE_DIM_DOZE
+int PowerManager::backlightPercentAfterIdle(int user_percent, bool work_on_screen) const {
+    // Dim and Doze follow the automatic sleep. They are on when that sleep is on and is not
+    // blocked, for example while a computer reads the SD card.
+    const bool enabled = activity_monitoring_.load() &&
+                         auto_sleep_timeout_.load() != AutoSleepTimeout::OFF &&
+                         !sleep_blocked_.load() && state_.load() == PowerState::ACTIVE;
+    const int64_t idle_ms = static_cast<int64_t>(xTaskGetTickCount() - last_activity_time_.load()) *
+                            portTICK_PERIOD_MS;
+    return BacklightPolicy::targetPercent(user_percent, idle_ms, enabled, work_on_screen);
+}
+#endif

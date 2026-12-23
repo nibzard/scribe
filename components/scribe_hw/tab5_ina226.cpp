@@ -3,10 +3,18 @@ namespace tab5 {
 
 namespace {
 constexpr uint8_t kRegConfig = 0x00;
+constexpr uint8_t kRegShuntVoltage = 0x01;
 constexpr uint8_t kRegBusVoltage = 0x02;
 constexpr uint8_t kRegCalibration = 0x05;
 constexpr uint8_t kRegDeviceId = 0xFF;
-constexpr uint16_t kExpectedDeviceId = 0x2260;
+
+// The data sheet of the INA226 gives two identifiers for the die.
+constexpr uint16_t kDieId = 0x2260;
+constexpr uint16_t kOtherDieId = 0x2261;
+
+// One bit of each voltage register of the monitor, in volts.
+constexpr float kShuntVoltageLsb = 2.5e-6f;
+constexpr float kBusVoltageLsb = 1.25e-3f;
 }
 
 bool Ina226::init() {
@@ -17,7 +25,7 @@ bool Ina226::init() {
         return false;
     }
     uint16_t id = readRegister16(kRegDeviceId);
-    initialized_ = (id == kExpectedDeviceId);
+    initialized_ = (id == kDieId || id == kOtherDieId);
     return initialized_;
 }
 
@@ -26,6 +34,8 @@ esp_err_t Ina226::configure(const Config& cfg) {
                    | (static_cast<uint16_t>(cfg.bus_conversion_time) << 6)
                    | (static_cast<uint16_t>(cfg.shunt_conversion_time) << 3)
                    | static_cast<uint16_t>(cfg.mode);
+
+    shunt_res_ = cfg.shunt_res;
 
     esp_err_t ret = writeRegister16(kRegConfig, value);
 
@@ -43,7 +53,21 @@ esp_err_t Ina226::readBusVoltage(float& out) {
         return ret;
     }
     int16_t raw = static_cast<int16_t>(buf[0] << 8 | buf[1]);
-    out = raw * 0.00125f;
+    out = raw * kBusVoltageLsb;
+    return ESP_OK;
+}
+
+esp_err_t Ina226::readCurrent(float& out) {
+    if (!(shunt_res_ > 0.0f)) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    uint8_t buf[2] = {0, 0};
+    esp_err_t ret = dev_.readReg(kRegShuntVoltage, buf, sizeof(buf));
+    if (ret != ESP_OK) {
+        return ret;
+    }
+    int16_t raw = static_cast<int16_t>(buf[0] << 8 | buf[1]);
+    out = (raw * kShuntVoltageLsb) / shunt_res_;
     return ESP_OK;
 }
 

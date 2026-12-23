@@ -49,6 +49,7 @@
 #include <freertos/task.h>
 #include <m5stack-tab5.hpp>
 #include <esp_err.h>
+#include "sdkconfig.h"
 #include <esp_log.h>
 #include <esp_timer.h>
 #include <lvgl.h>
@@ -479,6 +480,13 @@ static void handleKeyEvent(const KeyEvent& key_event) {
         // Text that the user types now is lost at the power off
         return;
     }
+#if CONFIG_SCRIBE_DIM_DOZE
+    // Each key press gives the backlight the level of the user back. The reset comes before
+    // the handlers: the detector of the held Space gives no key to the UI.
+    if (key_event.pressed) {
+        PowerManager::getInstance().resetActivityTimer();
+    }
+#endif
 
     bool handled = false;
     // Give Space to the detector when the editor has the key, or when the detector waits for
@@ -782,6 +790,12 @@ static void uiPeriodicWork() {
     // The policy of the WiFi starts or stops the WiFi for a request, the schedule, or the
     // end of the work.
     g_ui->tickWiFiPolicy();
+
+#if CONFIG_SCRIBE_DIM_DOZE
+    // Dim and Doze: the backlight follows the time without input. The periodic work runs
+    // after each event, thus a key gives the level of the user back at once.
+    g_ui->applyIdleBacklight();
+#endif
 }
 
 static void ui_task(void* arg) {

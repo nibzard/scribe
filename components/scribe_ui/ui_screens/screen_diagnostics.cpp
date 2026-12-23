@@ -101,7 +101,7 @@ void ScreenDiagnostics::refreshData() {
 }
 
 lv_obj_t* ScreenDiagnostics::addRow(const char* icon, const char* text) {
-    // A row is a label with the icon and the text. The screen has 17 rows, and the rows stay in the
+    // A row is a label with the icon and the text. The screen has 18 rows, and the rows stay in the
     // memory after the first visit. A row that is a button with an image and a label costs three
     // times more (see `Theme::createTextRow()`).
     lv_obj_t* row = Theme::createTextRow(info_list_, icon, text);
@@ -250,6 +250,10 @@ void ScreenDiagnostics::updateSystemInfo() {
 
     // Battery
     addRow(LV_SYMBOL_CHARGE, batteryText(f).c_str());
+
+    // The power and the current of the battery. The monitor sits between the battery and the
+    // device: on the battery, the power is that of the device. The report has the same text.
+    addRow(LV_SYMBOL_CHARGE, batteryPowerText(f).c_str());
 
     // Wi-Fi
     addRow(LV_SYMBOL_WIFI, wifiText(f).c_str());

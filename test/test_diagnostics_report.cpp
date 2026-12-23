@@ -59,6 +59,9 @@ DiagnosticsFacts completeFacts() {
     d.battery_charging = true;
     d.battery_measured = true;
     d.battery_cell_voltage = 3.85f;
+    d.battery_power_measured = true;
+    d.battery_current_ma = -123.0f;
+    d.battery_power_mw = -947.1f;
     d.wifi_enabled = true;
     d.wifi_connected = true;
     d.ssid = "net";
@@ -96,7 +99,8 @@ const std::string kCompleteReport =
            "ESP-IDF: v5.5.2"}) +
     "\n" +
     lines({"Storage", "SD card: Mounted", "Free space: 1177 MB"}) + "\n" +
-    lines({"Battery", "Charge: 77% (Charging)", "Cell voltage: 3.85 V (measured)"}) + "\n" +
+    lines({"Battery", "Charge: 77% (Charging)", "Cell voltage: 3.85 V (measured)",
+           "Battery power: -947 mW, current -123 mA"}) + "\n" +
     lines({"WiFi", "Enabled: yes", "Connected: yes", "SSID: net", "IP: 192.168.1.5",
            "MAC: 24:6F:28:AA:BB:CC"}) +
     "\n" +
@@ -230,16 +234,42 @@ void test_the_report_shows_the_charge_and_the_voltage_of_the_battery(void) {
     f.device.battery_charging = false;
     f.device.battery_measured = false;
     f.device.battery_cell_voltage = 3.85f;
+    f.device.battery_power_measured = false;
     std::string report = formatDiagnosticsReport(f);
-    TEST_ASSERT_TRUE(report.find("Battery\nCharge: 0%\nCell voltage: 3.85 V (estimate)\n\n") != std::string::npos);
+    TEST_ASSERT_TRUE(report.find("Battery\nCharge: 0%\nCell voltage: 3.85 V (estimate)\n"
+                                 "Battery power: no value\n\n") != std::string::npos);
 
     f.device.battery_measured = true;
+    f.device.battery_power_measured = true;
     f.device.battery_cell_voltage = 4.171f;
     report = formatDiagnosticsReport(f);
     TEST_ASSERT_TRUE(report.find("Charge: 0%\nCell voltage: 4.17 V (measured)\n") != std::string::npos);
 
     // A line has no space at its end.
     TEST_ASSERT_FALSE(report.find(" \n") != std::string::npos);
+}
+
+// The monitor of the battery sits between the battery and the device. It gives the power and the
+// current of the battery, with the sign of the monitor. Without a value, the report says so.
+void test_the_report_shows_the_power_and_the_current_of_the_battery(void) {
+    TEST_ASSERT_TRUE(hasLine(formatDiagnosticsReport(completeFacts()),
+                             "Battery power: -947 mW, current -123 mA"));
+
+    // The numbers have no meaning when the monitor gave no value.
+    DiagnosticsFacts f = completeFacts();
+    f.device.battery_power_measured = false;
+    std::string report = formatDiagnosticsReport(f);
+    TEST_ASSERT_TRUE(report.find("Cell voltage: 3.85 V (measured)\nBattery power: no value\n\n") !=
+                     std::string::npos);
+
+    // From one watt and from one ampere, the text has the larger unit.
+    f.device.battery_power_measured = true;
+    f.device.battery_power_mw = 9501.8f;
+    f.device.battery_current_ma = 1234.0f;
+    TEST_ASSERT_TRUE(hasLine(formatDiagnosticsReport(f), "Battery power: 9.50 W, current 1.23 A"));
+    f.device.battery_power_mw = -0.4f;
+    f.device.battery_current_ma = 999.6f;
+    TEST_ASSERT_TRUE(hasLine(formatDiagnosticsReport(f), "Battery power: 0 mW, current 1000 mA"));
 }
 
 // The device has an address only during a connection, and a MAC address only after the first
@@ -348,6 +378,7 @@ int main() {
     RUN_TEST(test_the_report_shows_the_temperature_of_the_chip_or_no_value);
     RUN_TEST(test_the_report_shows_the_state_of_the_card);
     RUN_TEST(test_the_report_shows_the_charge_and_the_voltage_of_the_battery);
+    RUN_TEST(test_the_report_shows_the_power_and_the_current_of_the_battery);
     RUN_TEST(test_the_report_shows_the_network_and_the_addresses_that_the_device_has);
     RUN_TEST(test_the_report_shows_yes_and_no_for_each_switch);
     RUN_TEST(test_a_long_line_is_cut_at_255_characters);

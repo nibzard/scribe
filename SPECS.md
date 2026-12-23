@@ -164,6 +164,10 @@ The rows of the Settings screen, in order:
 - Keyboard layout: US (English) / UK (English) / German (QWERTZ) / French (AZERTY) / Croatian (QWERTZ). A new device has US. A key types the character of the selected layout, with Caps Lock, dead keys, and AltGr (right Alt). A held key repeats after 0.5 s, then every 35 ms. Ctrl, Cmd, or Alt (without AltGr) turns a key into a shortcut; the key types no character.
 - Auto-sleep: Off / 5 min / 15 min / 30 min
 - Brightness. Also Ctrl+Shift+↑ and Ctrl+Shift+↓.
+  Dim and Doze is not a setting. It comes with the option of an experiment
+  (`CONFIG_SCRIBE_DIM_DOZE`, off by default): after one minute without input, the backlight goes
+  to 30 percent of the level of the user, and after three minutes it is off. A key or a touch
+  gives the level of the user back. `DOCS.MD` section 3.13 has the facts.
 - Advanced (collapsed):
   - Wi‑Fi (on/off, scan, password)
   - Storage (status, format as FAT32)
@@ -565,9 +569,11 @@ The Diagnostics screen shows the facts of the device in a list. A row with a fac
 - `diagnostics.title` → **Diagnostics**
 - `diagnostics.instruction` → **Up/Down: Move  |  Enter: Select  |  Esc: Close**
 
-The screen has one row for each fact, then the row **Back**. The rows are the chip, the processor, the flash, the internal memory, PSRAM (or **PSRAM: not available**), the card, the battery, Wi-Fi, the clock in UTC, the time since the boot, the audio path, the sensor of movement, the temperature of the chip, the memory for direct memory access (DMA), the memory of LVGL, and the version of ESP-IDF.
+The screen has one row for each fact, then the row **Back**. The rows are the chip, the processor, the flash, the internal memory, PSRAM (or **PSRAM: not available**), the card, the battery, the power of the battery, Wi-Fi, the clock in UTC, the time since the boot, the audio path, the sensor of movement, the temperature of the chip, the memory for direct memory access (DMA), the memory of LVGL, and the version of ESP-IDF.
 
 The row of the battery shows the voltage only when the monitor of the battery measures it. Without a value from the monitor, the voltage is an estimate.
+
+The row of the battery power shows the power and the current of the battery, for example **Battery power: -947 mW, current -123 mA**. Without a value from the monitor, the row is **Battery power: no value**. The monitor sits between the battery and the device: on the battery, the power is that of the device. On USB, it is the power that goes to the battery or that comes from it. The sign is the sign of the monitor. The diagnostics report has the same line.
 
 The Up and Down keys (and Tab and Shift+Tab) move the selection through the rows. Enter selects the row: a row with a fact exports the report, and **Back** closes the screen. A touch on **Back** closes the screen. A touch on a row with a fact moves the selection there.
 
@@ -992,7 +998,7 @@ scribe/
   - reports the characters that it cannot send
 
 ### Unit tests (hosted)
-`make -C test run` builds and runs the 22 test programs below in about one minute. They need
+`make -C test run` builds and runs the 25 test programs below in about one minute. They need
 ESP-IDF for Unity and cJSON, and no device.
 
 - `test_piece_table`: insert and delete, snapshots, compaction, a small piece list while typing
@@ -1004,15 +1010,18 @@ ESP-IDF for Unity and cJSON, and no device.
 - `test_key_report_tracker`: the keys that a report of the keyboard pressed and released, and the repeat timing
 - `test_ble_hid`: the devices that the Bluetooth keyboard accepts
 - `test_key_pipeline`: reports of the keyboard to key events, the repeat of a held key (also with Shift and Ctrl), the reset
-- `test_keybinding`: the shortcuts of the keyboard, text input, the selection word by word, and the clipboard
+- `test_keybinding`: the shortcuts of the keyboard, text input, the selection word by word, the keys that follow the repeat of a held key, and the clipboard
+- `test_keyboard_host`: the tasks of the USB keyboard host on stand-ins of FreeRTOS and of the USB host: the start, the stop, a held key, an error of the driver, and a keyboard that connects or leaves
 - `test_send_text`: the loop of "Send to Computer" on a fake of a computer, and what the Export screen shows after a send
 - `test_fonts`: the generated fonts have each character that the keyboard layouts type, and each font has a Latin font
 - `test_wifi_policy`: the two modes of the Wi-Fi, the on-demand holders, the backoff, the grace period
+- `test_backlight_policy`: the level of the backlight after a time without input: the level of the user, Dim, and Doze, and the level of the user during a send, an export, or a format of the card (issue #38)
 - `test_backup_queue`: the rules of the cloud backup
 - `test_ai_context`: the text that goes into a request of the writing assistant
 - `test_ai_request`: the number of an AI request, the events of a cancelled request, and the time limit of two minutes
 - `test_save_coordinator`: the decisions of the save logic
-- `test_diagnostics_report`: the text of the diagnostics report: the sections, the state of the clock, the memory, the battery, the addresses of the device, the settings
+- `test_diagnostics_report`: the text of the diagnostics report: the sections, the state of the clock, the memory, the battery (the charge, the voltage, the power), the addresses of the device, the settings
+- `test_ina226`: the driver of the battery monitor on a fake I2C bus: the address of the board, the two identifiers of the die, the configuration and the calibration registers, the voltage, the current
 - `test_storage_request`: the types of the requests of the storage task, and the numbers in the events of its results
 - `test_file_utils`: the SD exporter, and the file helpers with a card that fails
 - `test_storage_recovery`: the save of a manuscript and the recovery after a power cut or a failed save
@@ -1030,7 +1039,7 @@ interface (each list comes from `Theme::createList()`, no list clips its childre
 corners, and no draw asks LVGL for a temporary buffer), the text rows (`Theme::createTextRow()`:
 the look, the memory, and the colors after a change of the theme), and the strings of the user
 interface (each key of the sources is in the file, no key of the file appears twice, and each key
-of the file has a reader). `test/test_ui_screens.cpp` has 52 tests.
+of the file has a reader). `test/test_ui_screens.cpp` has 53 tests.
 
 The target needs the LVGL of the component manager, which is in the tree after
 `idf.py reconfigure`. The CI (continuous integration) has a checkout of the tag `v9.4.0`:

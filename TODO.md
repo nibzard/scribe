@@ -5,7 +5,7 @@ The tracker on Forgejo is the source of the tasks: `https://git.aor.fyi/nibzard/
 that need the device, the measurements, and the questions for the owner. Write the date and
 the result next to a line when you do the check.
 
-The firmware is from `main` after 2026-12-22. Each check names the result that the device must
+The firmware is from `main` after 2026-12-23. Each check names the result that the device must
 show.
 
 ## Checks that need the device
@@ -59,8 +59,13 @@ cable to a computer changes the sleep: the device may not sleep.
 | Boot | From the reset to the editor, the mean of 30 s | | |
 | Editor without input | 1 min after the last key | | |
 | Editor without input | 5 min after the last key, Auto-sleep Off | | |
+| Editor in Dim | 2 min after the last key, the firmware of `sdkconfig.dim-doze` | | |
+| Editor in Doze | 4 min after the last key, Auto-sleep at 5 min, the firmware of `sdkconfig.dim-doze` | | |
+| Editor without input | The same as 1 min after the last key, the firmware of `sdkconfig.pm` (issue #37) | | |
 | Typing | A sentence each 2 s, the mean of 1 min | | |
 | Light sleep | 1 min after Menu → Sleep | | |
+| Light sleep | The same, with a USB keyboard in the USB-A port | | |
+| Light sleep | The same keyboard, the firmware of `sdkconfig.usb-off` | | |
 | Wake | From the power button to the editor | | |
 | Wi-Fi connected | 1 min with the Wi-Fi on and no transfer | | |
 | Backup upload | One upload of 100 KiB | | |
@@ -68,6 +73,137 @@ cable to a computer changes the sleep: the device may not sleep.
 | USB drive mode | 1 min with the cable in the computer | | |
 | Send to Computer | One send of 10,000 characters | | |
 | Power off | 1 min after Menu → Power off | | |
+
+The firmware of `sdkconfig.usb-off` stops the USB keyboard host and cuts the power of the USB-A
+port before the sleep (issue #36). Build it with
+`idf.py -B build-usb-off -D SDKCONFIG=build-usb-off/sdkconfig -D "SDKCONFIG_DEFAULTS=sdkconfig.defaults;sdkconfig.usb-off" build`,
+then flash it with `idf.py -B build-usb-off flash`. The default firmware comes back with
+`idf.py flash`. With the firmware of `sdkconfig.usb-off`, do these checks:
+
+- [ ] Put a USB keyboard in the port and use Menu → Sleep. The log says "Keyboard host
+  stopped". Write here whether the keyboard loses its power, for example its light:
+- [ ] Wake the device with the power button. The log says "Keyboard device opened" after the
+  wake. Write here the time between the wake and that line:
+- [ ] Type at once after the wake. Write here whether the first keys reach the editor or are
+  lost until the keyboard connects again:
+- [ ] The log has no line "The USB-A port keeps its power" and no line "The USB-A port has
+  no power".
+- [ ] Ten cycles of sleep and wake. The document, the keyboard, the touch, the display, the
+  card, and the Wi-Fi work after each wake (step 12 of the plan).
+
+### The monitor of the battery (issue #32)
+
+Since 2026-12-23, the firmware reads the monitor at the address 0x41. Before, it read 0x40 and
+the log said "INA226 not detected". No device was attached for a check. The voltage input of
+the monitor gave no value on the device before, thus its reading is not known. Do these checks
+before the measurements:
+
+- [ ] The log has no line "INA226 not detected". The line "Battery monitor initialized" ends
+  with "measured".
+- [ ] On the battery, Settings → Diagnostics: the row "Battery" shows a voltage near 3.7 V for
+  one cell and a percentage that changes slowly. A voltage near 0 V or a percentage that jumps
+  means that the input of the monitor does not read the pack. Write the values here and stop:
+  the code goes back to the estimate.
+- [ ] The row "Battery power" shows a power and a current, and the report has the same line.
+  The power changes with the brightness: close the screen, change the brightness, and open the
+  screen again.
+- [ ] With the cable in a charger, the current changes. Write here the sign of the current while
+  the battery charges, and the sign while it discharges:
+
+The monitor sits between the battery and the device. On USB, the power is the power that goes
+to the battery or that comes from it, not the power of the device. Each row of the table needs
+the device on the battery for this reason, and the USB-C power meter gives the power of the
+device on USB.
+
+### The USB keyboard (issues #29 and #36)
+
+The owner uses a Bluetooth keyboard. The USB keyboard on the USB-A port had no run on the
+device. Since 2026-12-23, the task of the USB keyboard does not end at a time-out, and `stop()`
+ends the task of the library. The host tests run the tasks on stand-ins. Do these checks with
+a USB keyboard on the USB-A port. Open the log with `idf.py monitor`:
+
+- [ ] Type a sentence: each key gives its character. Before the fix, the first key that was
+  down for more than 10 ms stopped each key until a restart.
+- [ ] Put the keyboard in the port and type at once. A keyboard with a boot interface (most
+  keyboards) gives no key for 5 s. The log has the line "Control Transfer Timeout", then
+  the two warnings "Failed to set boot protocol" and "Failed to set idle", then "Keyboard
+  device opened". After that, the keyboard must type (`DOCS.MD` 3.13, "The USB keyboard
+  host"). Write here the model of the keyboard, the line "Keyboard device opened", and
+  the time from the plug to the first character:
+- [ ] Hold Left, Shift+Right, Ctrl+Left, and Shift+Down. The caret or the selection moves
+  continuously: the first repeat comes 0.5 s after the press, then one repeat each 35 ms.
+- [ ] Read the row "Internal RAM" on Settings → Diagnostics. Use **Send to Computer**
+  five times and read the row again. The keyboard answers after each send. The free memory
+  does not go down by about 7 KiB for each send.
+- [ ] Use USB drive mode five times. The keyboard answers after each session. The log has one
+  line "Keyboard host stopped" and one line "Keyboard host started" for each session, in
+  that order.
+- [ ] Start USB drive mode with the USB keyboard in the port, then end the mode. Write here
+  whether the keyboard answers without a new plug:
+- [ ] After a session of USB drive mode, put a device in the USB-A port. Write here whether
+  the port works with a device:
+- [ ] Take the keyboard out of the port while you type, then put it back. The log says "HID
+  keyboard disconnected" and then "Keyboard device opened". The keyboard types without a
+  restart.
+- [ ] The log has no line "Keyboard host is not initialized" and no line "The HID driver
+  gave an error" at the boot.
+
+The option that stops the USB host in the light sleep has its own checks under the table of the
+power measurements (`sdkconfig.usb-off`).
+
+### Dim and Doze (issue #38)
+
+The firmware of `sdkconfig.dim-doze` lowers the backlight without input: after one minute,
+the backlight goes to 30 percent of the level of the user (5 percent at the least), and after
+three minutes it is off (Doze). The device stays awake. Dim and Doze are on when the automatic
+sleep is on. The times and the levels come from the design of 2026-12-20. Build the firmware
+with `idf.py -B build-dim-doze -D SDKCONFIG=build-dim-doze/sdkconfig -D "SDKCONFIG_DEFAULTS=sdkconfig.defaults;sdkconfig.dim-doze" build`,
+then flash it with `idf.py -B build-dim-doze flash`. The default firmware comes back with
+`idf.py flash`. With the firmware of `sdkconfig.dim-doze`, do these checks:
+
+- [ ] Wait one minute without input: the backlight goes down. Wait until the third
+  minute: the backlight goes off. Write here the time of each change:
+- [ ] Press a key in Doze. The backlight comes back at once, and the key goes into the
+  document. Write here the time from the key to the light:
+- [ ] Touch the screen in Doze. The backlight comes back, and the touch does nothing: a
+  button under the finger does not run, and a row of a list is not accepted.
+- [ ] Touch the screen in Dim. The touch is a normal touch.
+- [ ] Set Auto-sleep to Off and wait five minutes. The backlight does not change.
+- [ ] Start USB drive mode and wait five minutes. The backlight does not change.
+- [ ] Use Menu → Sleep, then wake the device. The backlight is at the level of the settings.
+- [ ] Set the brightness to 3. After one minute, the backlight stays at that level.
+- [ ] Start **Send to Computer** and leave the device. The backlight stays on during the send.
+- [ ] Open **Send to Computer** and stop at its instructions. Wait for Doze, then press
+  Enter. The backlight comes back at once, and the progress is on the screen.
+- [ ] Open **Format SD** with a spare card. Wait for Doze at the final check, then press
+  Enter. The backlight comes back at once, and the message of the format stays on the
+  screen.
+- [ ] Ten cycles of Dim, Doze, and a key. The document, the keyboard, the touch, the display,
+  the card, and the Wi-Fi work after each cycle (step 12 of the plan).
+- [ ] The two rows of the table above.
+
+### The power management of ESP-IDF (issue #37)
+
+The file `sdkconfig.pm` turns on `CONFIG_PM_ENABLE`, `CONFIG_PM_DFS_INIT_AUTO`, and
+`CONFIG_FREERTOS_USE_TICKLESS_IDLE`. The source of ESP-IDF v5.5.2 shows that these options
+change nothing on the M5Tab5 while the display is on (`DOCS.MD` 3.13). The measurement is
+there to confirm it with the meter. Build the firmware with
+`idf.py -B build-pm -D SDKCONFIG=build-pm/sdkconfig -D "SDKCONFIG_DEFAULTS=sdkconfig.defaults;sdkconfig.pm" build`,
+then flash it with `idf.py -B build-pm flash`. The default firmware comes back with `idf.py
+flash`. With the firmware of `sdkconfig.pm`, do these checks:
+
+- [ ] The log of the boot has a line "Frequency switching config". The line ends with "Light
+  sleep: DISABLED". Write here the line:
+- [ ] The row "Editor without input" of the table above: the current is the current of the
+  default firmware. A difference means that the display does not hold the lock. Write here the
+  two currents and stop:
+- [ ] Type a sentence and hold Left. Each key and each repeat answer as with the default
+  firmware. The first key after a minute without input is not slow.
+- [ ] Touch the screen after a minute without input. The touch answers at once.
+- [ ] Use Menu → Sleep, then wake the device with the power button and with a touch. The
+  document, the keyboard, the touch, the display, the card, and the Wi-Fi work after each wake
+  (step 12 of the plan).
+- [ ] Let the automatic sleep start. The document is on the card after the wake.
 
 ## Open work without an issue
 
@@ -94,6 +230,15 @@ Each line has the file or the document with the details.
 - **The save logic.** The decisions are in `main/save_coordinator.h` with tests. The glue on the
   UI task stays in `app_main.cpp`. `export_in_progress_` is shared by the export to the card and
   Send to Computer.
+- **The sleep during a send.** Only USB drive mode blocks the automatic sleep (`setSleepBlocked`).
+  A "Send to Computer" that lasts longer than the time of the automatic sleep does not block it.
+  The device can sleep during the send.
+- **The open of a USB keyboard.** A keyboard with a boot interface gives no key for 5 s
+  after it connects. The request for the boot protocol waits for a callback that runs on
+  the same task, and the request for the idle rate is refused at once. The task `kbd_host`
+  gives no key and no repeat in that time. The fix needs another task for the open and one
+  owner for the handle of the device, as in the example of ESP-IDF. The change needs a
+  device (`DOCS.MD` 3.13, "The USB keyboard host").
 - **The audio.** `AudioManager` has no caller.
 - **The reset reason.** No code of the firmware records `esp_reset_reason()`.
 - **The task watchdog.** `CONFIG_ESP_TASK_WDT_PANIC` is off.
@@ -146,6 +291,38 @@ Each line has the file or the document with the details.
   version of the action for Node.js 24?
 - **The release.** The changes under "Unreleased" in `CHANGELOG.md` wait for the checks on the
   device. `PROJECT_VER` is 0.2.0.
+- **Dim and Doze (issue #38).** The times (1 minute and 3 minutes) and the levels (30
+  percent with 5 percent at the least, then off) come from the design of 2026-12-20. No
+  measurement confirms them. Keep them, or change them after the table has the numbers?
+  Three questions follow.
+  - Must the first key in Doze only turn the screen on? The code puts the key into the
+    document, and a user who types without looking loses no text.
+  - Must Doze also put the panel of the display to sleep? On the Tab5, the driver changes
+    one GPIO only. The framebuffer may be lost, and the wake may be slow.
+  - Is Dim useful with the automatic sleep at 5 minutes? Doze then lasts 2 minutes.
+- **A screen that changes without input.** Dim and Doze count the input of the user only.
+  An answer of the AI that arrives after one minute makes the screen dim while the user
+  reads. Keep it, or must a change of the screen count as activity? At the end of a send
+  or of a format that lasts more than three minutes, the backlight goes off at once. Must
+  the end of that work count as an input?
+- **The power management of ESP-IDF (issue #37).** The display keeps the CPU at 360 MHz
+  and blocks the automatic light sleep while the device is on. `CONFIG_PM_ENABLE` and
+  the tickless idle save nothing. Close the issue, or open an issue for a design that
+  stops the display in Doze? In that design, Doze deletes the panel and the bus of the
+  display, and an input creates them again. The screen comes back after each Doze. The
+  design needs the device.
+- **The wake-ups without input (issue #33).** The three changes of the title of the
+  issue are in the code. The system tick (100 wake-ups in a second) and the `lvgl` task
+  (about 50) stay. The system tick stays as long as the display is on. The `lvgl` task
+  needs a change in esp_lvgl_port or in LVGL: a refresh of the display after a change,
+  not on a period. Close the issue after the measurement (#32), or open an issue for
+  the `lvgl` task?
+- **The power of the Wi-Fi chip (issue #34).** The chip has power from the boot because
+  the Bluetooth keyboard needs it. "Wi-Fi off" stops the Wi-Fi of the P4 only. A comment in
+  `powerOnModule()` says that the device aborts on the init of the transport after a power
+  cut. Three answers are possible: close the issue; a build without the Bluetooth keyboard
+  for a user with a USB keyboard; or an update of esp_hosted with a clean stop and restart.
+  The update needs the device.
 
 ## The old entries of this file
 

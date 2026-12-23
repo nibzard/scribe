@@ -138,11 +138,23 @@ else()
     target_include_directories(test_send_text PRIVATE "${SCRIBE_EXPORT_DIR}")
     add_scribe_test(test_ble_hid "${CMAKE_CURRENT_LIST_DIR}/test_ble_hid.cpp" ${INPUT_SRCS})
     add_scribe_test(test_key_pipeline "${CMAKE_CURRENT_LIST_DIR}/test_key_pipeline.cpp" ${INPUT_SRCS})
+    # test_keyboard_host runs the two tasks of the USB keyboard host step by step on a fake USB
+    # host library and a fake clock. The headers in host/ stand in for the FreeRTOS, timer, and
+    # USB headers of ESP-IDF.
+    add_scribe_test(test_keyboard_host "${CMAKE_CURRENT_LIST_DIR}/test_keyboard_host.cpp"
+                    "${SCRIBE_INPUT_DIR}/keyboard_host.cpp" ${INPUT_SRCS}
+                    "${SCRIBE_HOST_DIR}/host_stubs.cpp")
+    target_include_directories(test_keyboard_host PRIVATE "${SCRIBE_HOST_DIR}")
+    target_link_libraries(test_keyboard_host PRIVATE Threads::Threads)
     add_scribe_test(test_keybinding "${CMAKE_CURRENT_LIST_DIR}/test_keybinding.cpp"
                     "${SCRIBE_INPUT_DIR}/keybinding.cpp" "${SCRIBE_INPUT_DIR}/key_event.cpp")
     # test_wifi_policy builds the policy of the WiFi connection, which has no I/O.
     add_scribe_test(test_wifi_policy "${CMAKE_CURRENT_LIST_DIR}/test_wifi_policy.cpp"
                     "${SCRIBE_SERVICES_DIR}/wifi_policy.cpp")
+    # test_backlight_policy builds the levels of Dim and Doze: the backlight after a time
+    # without input. The policy has no I/O.
+    add_scribe_test(test_backlight_policy "${CMAKE_CURRENT_LIST_DIR}/test_backlight_policy.cpp"
+                    "${SCRIBE_SERVICES_DIR}/backlight_policy.cpp")
     # test_backup_queue builds the queue of the cloud backup, which has no I/O.
     add_scribe_test(test_backup_queue "${CMAKE_CURRENT_LIST_DIR}/test_backup_queue.cpp"
                     "${SCRIBE_SERVICES_DIR}/backup_queue.cpp")
@@ -160,6 +172,12 @@ else()
                     "${CMAKE_CURRENT_LIST_DIR}/../main/storage_request.cpp"
                     "${SCRIBE_EDITOR_DIR}/piece_table.cpp")
     target_include_directories(test_storage_request PRIVATE "${CMAKE_CURRENT_LIST_DIR}/../main")
+    # test_ina226 runs the driver of the battery monitor on a fake I2C bus. The headers in host/
+    # stand in for the I2C and GPIO headers of ESP-IDF.
+    set(SCRIBE_HW_DIR "${SCRIBE_COMPONENTS_DIR}/scribe_hw")
+    add_scribe_test(test_ina226 "${CMAKE_CURRENT_LIST_DIR}/test_ina226.cpp"
+                    "${SCRIBE_HW_DIR}/tab5_i2c.cpp" "${SCRIBE_HW_DIR}/tab5_ina226.cpp")
+    target_include_directories(test_ina226 PRIVATE "${SCRIBE_HW_DIR}" "${SCRIBE_HOST_DIR}")
     # test_fonts reads files of the repository: the sources of the keyboard layouts and the
     # generated fonts. Thus it is a test of the host only. SCRIBE_ROOT is the root of the
     # repository.

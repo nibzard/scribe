@@ -4,6 +4,7 @@ idf_component_register(SRCS
     "rtc_time.cpp"
     "wifi_manager.cpp"
     "wifi_policy.cpp"
+    "backlight_policy.cpp"
     "backup_queue.cpp"
     "github_backup.cpp"
     "ai_assist.cpp"
@@ -35,4 +36,6 @@ idf_component_register(SRCS
         sensor_bmi270
         esp_codec_dev
         scribe_storage
+    # The option SCRIBE_USB_OFF_IN_SLEEP stops the USB keyboard host before a sleep.
+    PRIV_REQUIRES scribe_input
 )

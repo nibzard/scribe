@@ -1,0 +1,3 @@
+# Measurement of the power without input: Dim and Doze (issue #38). Use with sdkconfig.defaults
+# in an isolated build. TODO.md has the procedure.
+CONFIG_SCRIBE_DIM_DOZE=y

@@ -654,6 +654,152 @@ Bluetooth keyboard needs a check on the device.
   the count of the page faults of the host. `DOCS.MD` section 3.1.1 has the numbers and the
   commands to count the faults and the instructions.
 
+### Fixed: the battery monitor of the M5Tab5 (issue #32)
+- The firmware did not detect the monitor of the battery. The log said "INA226 not detected"
+  on the device. The cause is the address: the firmware read 0x40, and the monitor is at 0x41
+  on the M5Tab5. 0x40 is the ES7210, the converter of the microphones. `tab5_ina226.h` and
+  `DEVICE-SPECS.md` have 0x41.
+- `Ina226::init()` accepts the two identifiers of the die in the data sheet (0x2260 and
+  0x2261). Before, it accepted 0x2260 only.
+- `Battery::init()` waits 50 ms after the configuration of the monitor. The monitor averages
+  16 pairs of one shunt conversion and one bus conversion, and the first complete value comes
+  after 35.2 ms. Before, the wait was 30 ms.
+- `Ina226::readCurrent()` reads the register of the shunt voltage and gives the current
+  through the shunt. `Battery` keeps the current and the power of the battery
+  (`getCurrent()`, `getPowerMw()`, `hasPowerValue()`).
+- The Diagnostics screen and the diagnostics report have the line "Battery power: <power>,
+  current <current>". Without a value from the monitor, the line is "Battery power: no
+  value". The Diagnostics screen has 18 rows.
+- `test_ina226` runs the driver of the monitor on a fake I2C bus (13 tests). The headers
+  `test/host/driver/i2c_master.h` and `test/host/driver/gpio.h` stand in for the headers of
+  ESP-IDF. `make -C test run` has 23 test programs with 536 tests.
+- **Check on the device:** the monitor was never detected on the device, thus the code of the
+  address has no run on it. The voltage and the percentage must be plausible, and the row
+  "Battery power" must show a value (`TODO.md`, "The monitor of the battery").
+
+### Fixed: the tasks of the USB keyboard host (issue #36)
+- The task `kbd_host` ended at the first time-out of its wait. The defect came with the repeat
+  of a held key (#29): a held key makes the wait 10 ms. On a USB keyboard, the first key that
+  was down for more than 10 ms stopped each key until a restart. The Bluetooth keyboard does
+  not use this task, and no device showed the defect.
+- The task `kbd_host` never ends now. An error of the driver makes it wait one tick, and the
+  log gets one warning for a series of errors.
+- `stop()` did not end the tasks. The task `usb_lib` never ended, and the task `kbd_host` ended
+  only when a report came. Each session of the device mode made two tasks more. `stop()` ends
+  the task `usb_lib` now and waits up to one second for it.
+- `start()` made two tasks when `init()` failed. `start()` gives `ESP_ERR_INVALID_STATE` now and
+  makes no task.
+- `stop()` closes the keyboard and sends the release of each key that is down. A mutex protects
+  the pipeline of the keys between the task of the keyboard and the task that calls `stop()`.
+- `test_keyboard_host` has 13 tests for the lifecycle: the start, the stop, a held key, an error
+  of the driver, and a keyboard that connects or leaves. The test runs the two tasks step by
+  step on stand-ins of FreeRTOS and of the USB host (`test/host/freertos/`, `test/host/usb/`,
+  and `test/host/esp_timer.h`). The tests failed first on the old code (9 of 13). `make -C
+  test run` has 24 test programs with 549 tests.
+- **A limit that stays:** a keyboard with a boot interface gives no key for 5 s after it
+  connects. The request for the boot protocol waits for a callback that runs on the task
+  `kbd_host` itself, and the request for the idle rate is refused at once. The two requests
+  came on 2026-01-28. The fix needs a device (`DOCS.MD` 3.13).
+- **Check on the device:** no USB keyboard was on the device. Type, hold the arrow keys, and
+  use the device mode five times (`TODO.md`, "The USB keyboard").
+
+### Added: the option to stop the USB host in the sleep (issue #36)
+- The option `CONFIG_SCRIBE_USB_OFF_IN_SLEEP` is off by default. The file `sdkconfig.usb-off`
+  turns it on for a build with its own folder. With the option, `prepareForSleep()` stops the
+  USB keyboard host and cuts the power of the USB-A port (`IOExpander::setUsb5VEnable(false)`).
+  `resumeFromSleep()` gives the power back and starts the host.
+- A USB keyboard that stays in the port connects again after the wake. Its keys are lost until
+  the connection.
+- A USB remote wakeup is not possible in ESP-IDF v5.5.2. `esp_sleep.h` has no USB wake source,
+  and each light sleep stops the clock of the USB PHY or powers its domain down. The wake
+  sources stay the power button and the touch panel.
+- The USB host library and TinyUSB use the same controller and the same interrupt source on
+  the ESP32-P4. The firmware stops the keyboard host before each session of the device mode.
+  `DOCS.MD` section 3.13 has the fact now.
+- Build the firmware of the measurement with
+  `idf.py -B build-usb-off -D SDKCONFIG=build-usb-off/sdkconfig -D "SDKCONFIG_DEFAULTS=sdkconfig.defaults;sdkconfig.usb-off" build`.
+  The build passes with 0 warnings. `scribe.bin` is 5,671,264 bytes.
+- **Check on the device:** the option is compiled and not measured. The host and the USB-A
+  port stay on in the sleep in the default firmware, thus the saving can come from the power
+  of the port with a device in it. `TODO.md` has the procedure and the two rows of the table.
+
+### Tests: the held keys that select and jump by word (issue #29)
+- `test_keybinding` has one test more. A held Shift+Left, Shift+Up, Shift+Down, Ctrl+Right,
+  Ctrl+Shift+Left, and Ctrl+Shift+Right follows the repeat. The tests before covered a held
+  Shift+Right and a held Ctrl+Left. The behavior was right: the test pins it.
+- `DOCS.MD` section 3.13 has a table that maps each line of the issue to its host tests. No
+  host test runs a screen with a held key.
+- `make -C test run` has 24 test programs with 550 tests.
+- **Check on the device:** hold the keys on a USB keyboard and on a Bluetooth keyboard
+  (`TODO.md`, "Keys and power" and "The USB keyboard").
+
+### Added: Dim and Doze, the backlight without input (issue #38)
+- The option `CONFIG_SCRIBE_DIM_DOZE` is off by default. The file `sdkconfig.dim-doze` turns
+  it on for a build with its own folder. After one minute without input, the backlight goes to
+  30 percent of the level of the user (5 percent at the least). After three minutes, the
+  backlight is off: Doze. The device stays awake.
+- A key gives the level of the user back, and the key acts normally. A touch in Doze only
+  turns the backlight on: the object under the finger does not get the press, and the touch
+  ends without a click.
+- Dim and Doze follow the automatic sleep. They are on when that sleep is on and is not
+  blocked.
+- `BacklightPolicy` (`components/scribe_services/backlight_policy.*`) has the rule. It has no
+  I/O. `test_backlight_policy` has 11 tests, and a test of the screens verifies the refusal of
+  a touch. `make -C test run` builds 25 test programs with 561 tests.
+- The default firmware does not contain the rule. Each write of the backlight in `ui_app.cpp`
+  goes through `UIApp::writeBacklight()`.
+- During a "Send to Computer", an export, or a format of the card, the backlight is at the level
+  of the user, and it comes back at once when a key starts that work in Doze. The rule is the
+  parameter `work_on_screen` of `BacklightPolicy::targetPercent()`. The first code of the
+  option only kept the level during a send: a send that started in Doze ran with the screen
+  off. A read of the diff before the merge found it. The test
+  `test_work_on_the_screen_keeps_the_level_of_the_user` failed first ("Expected 50 Was 15").
+- Build the firmware of the measurement with
+  `idf.py -B build-dim-doze -D SDKCONFIG=build-dim-doze/sdkconfig -D "SDKCONFIG_DEFAULTS=sdkconfig.defaults;sdkconfig.dim-doze" build`.
+  The build passes with 0 warnings. `scribe.bin` is 5,671,344 bytes. The default firmware is
+  5,670,768 bytes and has no symbol of `BacklightPolicy`.
+- **Check on the device:** the option is compiled and not measured. The times and the levels
+  come from the design of 2026-12-20. `TODO.md` has the procedure, the checks, the two rows of
+  the table, and the questions.
+
+### Changed: the facts of the power management of ESP-IDF (issue #37)
+- The issue asks for `CONFIG_PM_ENABLE`, the tickless idle, and the dynamic frequency
+  scaling. The source of ESP-IDF v5.5.2 shows that these options change nothing while the
+  display is on:
+  - `esp_lcd_new_panel_dpi()` holds a lock `ESP_PM_CPU_FREQ_MAX` for the life of the panel.
+    The CPU stays at 360 MHz.
+  - `esp_lcd_new_dsi_bus()` holds a lock `ESP_PM_NO_LIGHT_SLEEP` for the life of the bus. No
+    automatic light sleep is possible.
+  - The tickless idle is `vApplicationSleep()`. It steps the tick only after a light sleep.
+  - The scaling starts with a call of `esp_pm_configure()`. No code of the firmware calls it.
+- The file `sdkconfig.pm` turns the three options on for a measurement with the meter. The
+  firmware builds with 0 warnings and is 7,072 bytes larger than the default firmware.
+- `power_manager.cpp` loses its two `TODO` lines on the CPU frequency. The default firmware
+  does not change: `scribe.bin` is 5,670,768 bytes.
+- `DOCS.MD` 3.13 has the subsection "The power management of ESP-IDF". `TODO.md` has the
+  build command, the checks, the row of the table, and the questions for the owner. The
+  decisions on #33, #34, and #37 are there too.
+
+### Verified: the tree without a device (2026-12-23)
+- A read of the full diff of the branch before the merge found a defect in the glue of Dim and
+  Doze. A send that started in Doze ran with the screen off. The commit `3b41402` puts the rule
+  in the policy, and a host test failed first.
+- A second read found an older defect in the open of a USB keyboard with a boot interface:
+  the keyboard gives no key for 5 s after it connects. The code does not change: the fix
+  needs another task and a device. `DOCS.MD` 3.13 and `TODO.md` have the facts.
+- A clean clone of `3b41402` builds the two targets with 0 compiler warnings. `scribe.bin` is
+  5,670,768 bytes for the device and 5,554,912 bytes for the simulator. `DOCS.MD` section 3.14 has
+  the table of the clone.
+- The default firmware has no symbol of `BacklightPolicy`. The three builds for the measurement
+  pass with 0 compiler warnings: `build-dim-doze` is 5,671,344 bytes, `build-usb-off` is 5,671,280
+  bytes, and `build-pm` is 5,677,840 bytes.
+- `make -C test run` has 25 test programs with 561 tests. `make -C test ui` has 53 tests. The
+  tests of the tools in `tools/` are 102 tests. The host tests with CMake pass 26 of 26.
+- The steps of the workflow of the GitHub mirror pass in a clean clone of `3b41402`, without a
+  build of the firmware: 26 tests with CMake, the tests of the tools, and the check of the
+  managed components.
+- No device ran the firmware of this day. Each check that needs the device is in `TODO.md`.
+
 ## v0.2.0 - 2026-01-30
 ### Changed
 - Tightened the automation workflow to require PRs to link issues and close them after merge.

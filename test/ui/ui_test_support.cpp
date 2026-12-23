@@ -67,6 +67,9 @@ DeviceFacts defaultDeviceFacts() {
     d.battery_charging = true;
     d.battery_measured = true;
     d.battery_cell_voltage = 3.85f;
+    d.battery_power_measured = true;
+    d.battery_current_ma = -123.0f;
+    d.battery_power_mw = -947.1f;
     d.wifi_enabled = true;
     d.wifi_connected = true;
     d.ssid = "net";

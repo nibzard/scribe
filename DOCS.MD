@@ -194,11 +194,15 @@ Key files:
 - A touch on “Back” closes the screen. A touch on a row with a fact moves the selection there.
   A drag scrolls the list.
 - The rows are the chip, the processor, the flash, the internal memory, PSRAM (or “PSRAM: not
-  available”), the card, the battery, Wi-Fi, the clock in UTC, the time since the boot, the audio
-  path, the sensor of movement, the temperature of the chip, the memory for direct memory access
-  (DMA), the memory of LVGL, and the version of ESP-IDF.
+  available”), the card, the battery, the power of the battery, Wi-Fi, the clock in UTC, the time
+  since the boot, the audio path, the sensor of movement, the temperature of the chip, the memory
+  for direct memory access (DMA), the memory of LVGL, and the version of ESP-IDF.
 - The row of the battery shows the voltage only when the monitor of the battery measures it.
   Without a value from the monitor, the voltage is an estimate.
+- The row of the battery power shows the power and the current of the battery, for example
+  “Battery power: -947 mW, current -123 mA”, or “Battery power: no value”. The monitor sits
+  between the battery and the device: on the battery, the power is that of the device. On USB,
+  it is not. The report has the same line.
 - The diagnostics report has the same facts and more: the state of the clock (a time server set
   it in this session, or not), the largest free block of each memory, the addresses of the
   device in the network (when it has them), and the settings. The report has no token and no key.
@@ -256,7 +260,7 @@ idf.py -B build-wokwi -D SDKCONFIG=build-wokwi/sdkconfig -D SDKCONFIG_DEFAULTS="
 
 ### 3.1.1 Host Tests and Host Benchmark
 
-Host tests need no device. Twenty-two test programs with 522 tests run in about one minute.
+Host tests need no device. Twenty-five test programs with 561 tests run in about one minute.
 
 ```bash
 make -C test run
@@ -311,7 +315,7 @@ a glyph in each font at each scale), the memory that each screen
 needs, and the lists of the interface (no source makes a temporary layer, and no list clips its
 children at the corners), and the text rows (`Theme::createTextRow()`): the look of a row next to
 a row from `lv_list_add_button()`, the memory that each needs, and the colors after a change of
-the theme. `test/test_ui_screens.cpp` has 52 tests.
+the theme. `test/test_ui_screens.cpp` has 53 tests.
 
 `ui_test::pixel(x, y)` and `ui_test::pixels(area)` read the color of the pixels of the screen
 after a draw (`test/ui/ui_test_support.h`).
@@ -775,8 +779,12 @@ responsibilities and the core files to start with.
 - `components/scribe_input/key_event.*`: Normalized key event model + HID mapping.
 - `components/scribe_input/keymap.*`: Layout mapping (US, UK, DE, FR, HR) with UTF-8 characters.
 - `components/scribe_input/keybinding.*`: High-level shortcut mapping to app actions.
-- `components/scribe_input/keyboard_host.*`: USB host keyboard driver.
-- `components/scribe_input/keyboard_host_control.*`: USB host start/stop control.
+- `components/scribe_input/keyboard_host.*`: the USB host keyboard driver. The task `kbd_host`
+  comes with the first `start()` and never ends. The task `usb_lib` comes with `start()` and
+  ends with `stop()` (section 3.13). `test_keyboard_host` runs the two tasks on stand-ins of
+  FreeRTOS and of the USB host.
+- `components/scribe_input/keyboard_host_control.*`: the functions `keyboard_host_start()`,
+  `keyboard_host_stop()`, and `keyboard_host_is_running()` for the other components.
 - `components/scribe_input/space_hold_detector.*`: F1/HUD emulation via Space hold.
 - `components/scribe_input/key_repeater.*`: Auto-repeat of a held key.
 - `components/scribe_input/key_report_tracker.*`: Compares each USB key report with the report
@@ -795,6 +803,8 @@ responsibilities and the core files to start with.
   wait after a failure, "Sync now", conflicts). `BackupQueue` has no I/O. `GitHubBackup` owns
   one queue and calls it under its mutex.
 - `components/scribe_services/power_manager.*`: Sleep/awake, auto-sleep, battery callbacks.
+- `components/scribe_services/backlight_policy.*`: the level of the backlight after a time without
+  input: Dim and Doze (issue #38). The rule has no I/O. The power manager asks it.
 - `components/scribe_services/battery.*`: Battery percent/charging status via INA226.
 - `components/scribe_services/rtc_time.*`: the clock of the device: the time of the real-time
   clock at the boot, then the time of a time server (SNTP). `isTimeSynced()` is true after a
@@ -821,7 +831,10 @@ responsibilities and the core files to start with.
 #### 3.6.8 Hardware Abstractions
 - `components/scribe_hw/tab5_i2c.*`: Shared I2C bus + device helpers.
 - `components/scribe_hw/tab5_io_expander.*`: IO expander control for Tab5 peripherals.
-- `components/scribe_hw/tab5_ina226.*`: INA226 power monitor interface.
+- `components/scribe_hw/tab5_ina226.*`: the driver of the battery monitor (INA226). The monitor
+  is at the address 0x41 on the M5Tab5; 0x40 is the ES7210. `init()` accepts the two identifiers
+  of the die (0x2260 and 0x2261). `readCurrent()` gives the current through the shunt after
+  `configure()`. `test_ina226` runs the driver on a fake I2C bus.
 - `components/scribe_hw/tab5_rx8130.*`: RX8130 RTC access.
 - `components/sensor_bmi270/*`: Vendor BMI270 driver sources and headers.
 
@@ -863,6 +876,18 @@ responsibilities and the core files to start with.
   Bluetooth is off). The simulator build uses `build-wokwi/sdkconfig`.
 - `sdkconfig.ble-probe`: The hardware test of the Bluetooth keyboard (`CONFIG_SCRIBE_BLE_PROBE=y`).
   It has its own build folder and its own `sdkconfig` (section 3.6.5).
+- `sdkconfig.usb-off`: The measurement of the power in the light sleep with a USB keyboard
+  (`CONFIG_SCRIBE_USB_OFF_IN_SLEEP=y`). The firmware stops the USB keyboard host and cuts the
+  power of the USB-A port before the sleep. It has its own build folder and its own `sdkconfig`
+  (section 3.13).
+- `sdkconfig.dim-doze`: The measurement of the power without input: Dim and Doze
+  (`CONFIG_SCRIBE_DIM_DOZE=y`). After one minute without input, the backlight is lower. After
+  three minutes, it is off. It has its own build folder and its own `sdkconfig` (section 3.13).
+- `sdkconfig.pm`: The measurement of the power without input with the power management of
+  ESP-IDF (`CONFIG_PM_ENABLE`, `CONFIG_PM_DFS_INIT_AUTO`, `CONFIG_FREERTOS_USE_TICKLESS_IDLE`).
+  The display keeps the CPU at 360 MHz and blocks the automatic light sleep, thus the
+  firmware is for a confirmation with the meter. It has its own build folder and its own
+  `sdkconfig` (section 3.13).
 - `partitions.csv`: Partition layout for flash. The device and the simulator use the same file.
 - `wokwi.toml` + `diagram.json` + `sdkconfig.wokwi`: Wokwi simulation config.
 - `dependencies.lock`: Managed component lockfile. `tools/check_managed_components.py` compares
@@ -870,12 +895,13 @@ responsibilities and the core files to start with.
 
 #### 3.6.12 Tests + CI + Meta
 - Unit tests live in `test/` (CMake + Makefile included). Run them with `make -C test run`.
-  Twenty-two test programs cover the editor, the piece table, undo/redo, line layout, the
+  Twenty-five test programs cover the editor, the piece table, undo/redo, line layout, the
   editor against a plain-string reference, the keybindings, the key maps, the key report
-  tracker, the generated fonts, the Bluetooth keyboard, the key pipeline, the loop of "Send to
-  Computer", the Wi-Fi policy, the queue of the cloud backup, the AI context, the number and
-  the time limit of an AI request, the save logic of the app, the text of the diagnostics
-  report, the requests of the storage task, and the storage code on a host card.
+  tracker, the generated fonts, the Bluetooth keyboard, the key pipeline, the tasks of the
+  USB keyboard host, the loop of "Send to Computer", the Wi-Fi policy, the backlight of Dim
+  and Doze, the queue of the cloud backup, the AI context, the number and the time limit of an
+  AI request, the save logic of the app, the text of the diagnostics report, the requests of
+  the storage task, and the storage code on a host card.
 - Repo meta: `README.md`, `SPECS.md`, `DEVICE-SPECS.md`, `TODO.md`,
   `CONTRIBUTING.md`, `SECURITY.md`, `CODE_OF_CONDUCT.md`, `LICENSE`.
 - Logs and local build output: `build/`. The logs `idf_*.log` of a build are local artifacts.
@@ -1441,8 +1467,8 @@ They need LVGL and FreeRTOS, thus no host test builds them.
 |------|---------|----------|-------|------|
 | `ui_task` | `app_main.cpp` | 5 | 16 KiB | Owns LVGL and the editor. The only reader of `g_event_queue`. |
 | `storage_task` | `app_main.cpp` | 3 | 12 KiB | The work on the card. The only reader of `g_storage_queue`. |
-| `kbd_host` | `keyboard_host.cpp` | 5 | 4 KiB | Reads the USB keyboard. |
-| `usb_lib` | `keyboard_host.cpp` | 4 | 3 KiB | The USB host stack. |
+| `kbd_host` | `keyboard_host.cpp`, at the first `start()` | 5 | 4 KiB | Reads the USB keyboard. The task never ends. |
+| `usb_lib` | `keyboard_host.cpp`, at each `start()` | 4 | 3 KiB | Gives the events of the USB port to the library. `stop()` ends the task. |
 | `nimble_host` | `ble_keyboard.cpp` | The configuration of NimBLE | The configuration of NimBLE | The Bluetooth host. |
 | `wifi_mgr` | `wifi_manager.cpp` | 4 | 4 KiB | Scan, connect, and reconnect. |
 | `backup_sync` | `github_backup.cpp` | 2 | 12 KiB | The upload of the cloud backup. |
@@ -1644,13 +1670,15 @@ Processing Unit) in that state. The numbers come from the code. The device must 
 
 | Source | Wake-ups in a second | Cause |
 |--------|----------------------|-------|
-| System tick | 100 | `CONFIG_FREERTOS_HZ=100`. Tickless idle is off because `CONFIG_PM_ENABLE` is not set. |
+| System tick | 100 | `CONFIG_FREERTOS_HZ=100`. Tickless idle is off. With it on, the tick stops only in an automatic light sleep, and the display blocks that sleep (subsection "The power management of ESP-IDF"). |
 | Task `lvgl` | about 50 | The task of esp_lvgl_port waits for the time of the next LVGL timer, then delays one tick more. The refresh timer of the display has a period of 33 ms (`CONFIG_LV_DEF_REFR_PERIOD`), thus a cycle has 4 ticks and two wake-ups. |
+| Timer `LVGL tick` | 1/60 | The tick timer of esp_lvgl_port has a period of 60 s (`kPortTickPeriodMs`). LVGL reads the time through a callback, thus the timer has no work. |
 | Task `ui_task` | 4 | `ui_tick_timer` puts a tick in `g_event_queue` each 250 ms (`kUiTickMs`). The queue wakes the task: the task does not poll. |
 | Task `imu_task` | 4 | One read of the BMI270 each 250 ms. |
 | Power manager | 1/60 | A timer looks for the automatic sleep each minute. |
 | The main task | 0.1 | The battery each 10 s. |
-| Task `kbd_host` | 0 | The task blocks in `usb_host_lib_handle_events()`. It polls each 10 ms only while a key repeats. |
+| Task `kbd_host` | 0 | The task blocks in `hid_host_handle_events()`. It polls each 10 ms only while a key repeats. |
+| Task `usb_lib` | 0 | The task blocks in `usb_host_lib_handle_events()`. |
 | Task `storage_task`, task `wifi_mgr` | 0 | Each task blocks on its queue. |
 | Task `backup_sync` | 0 | The task blocks on its queue when the queue is empty. It polls only when work is in the queue. |
 
@@ -1659,10 +1687,13 @@ gets its time from `esp_timer`, thus there is no task for the tick. The simulato
 `lv_tick_inc(5)`. The CPU runs at 360 MHz (`CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ=360`), and the
 frequency never changes.
 
-The state of issue #33: the UI loop is event-driven. The UI task blocks on its queue. The
-system tick and the `lvgl` task cause most of the wake-ups. The `lvgl` task needs a change in
-esp_lvgl_port or in LVGL: the display must refresh after a change, not on a period. The system
-tick needs tickless idle with `CONFIG_PM_ENABLE` (issue #37).
+The state of issue #33: the UI loop is event-driven. The UI task blocks on its queue, and the
+task `kbd_host` blocks in `hid_host_handle_events()`. The tick timer of the LVGL port has a
+period of one minute. The system tick and the `lvgl` task cause most of the wake-ups. The
+`lvgl` task needs a change in esp_lvgl_port or in LVGL: the display must refresh after a
+change, not on a period. The system tick stays at 100 Hz while the device is on: the
+tickless idle of ESP-IDF stops the tick only in an automatic light sleep, and the display
+blocks that sleep (subsection "The power management of ESP-IDF", issue #37).
 
 #### Sleep and wake
 
@@ -1673,6 +1704,12 @@ tick needs tickless idle with `CONFIG_PM_ENABLE` (issue #37).
   suspends. `PowerManager::enterSleep()` sets the backlight to 0, puts the display to sleep,
   sets the wake sources, and calls `esp_light_sleep_start()`. After the wake, the Bluetooth
   keyboard resumes, and the storage task checks the card (`VerifyCard`).
+- **The USB keyboard host** stays on in the sleep in the default firmware. The option
+  `CONFIG_SCRIBE_USB_OFF_IN_SLEEP` stops the host and cuts the power of the USB-A port
+  (subsection "The USB keyboard host").
+- **Dim and Doze** need the option `CONFIG_SCRIBE_DIM_DOZE`. Without input, the backlight goes
+  down after one minute and off after three minutes (subsection "Dim and Doze"). The default
+  firmware keeps the level of the user until the sleep.
 - **The wake sources** are the power button (GPIO0) and the touch panel (GPIO23). A USB
   keyboard and a Bluetooth keyboard do not wake the device.
 - **The way out of the sleep** is `PowerManager::wake()`: the display wakes, and the backlight
@@ -1722,6 +1759,195 @@ extends the selection. A held Ctrl+Left jumps from word to word. A held Ctrl+Shi
 selects one word for each repeat (`EditorCore::moveCursorWordSelect()`). `SPECS.md` section 4.2
 has the text for the user.
 
+The table maps each line of "Done when" in the issue to the host tests that prove the line.
+
+| Line of the issue | Host tests |
+|-------------------|------------|
+| Left, Right, Up, and Down repeat after a delay | `test_repeater_starts_after_delay`, `test_repeater_stops_on_release`, `test_repeater_last_key_wins`, `test_repeater_ignores_keys_that_do_not_repeat` (`test_key_report_tracker`). `test_pipeline_repeats_a_held_key`, `test_pipeline_repeats_a_held_arrow_with_its_modifiers`, `test_pipeline_reset_forgets_the_keys_and_the_repeat` (`test_key_pipeline`). |
+| Shift and an arrow select by character and by line for each repeat | `test_held_key_repeats_only_text_and_movement`, `test_held_keys_select_and_jump_by_word` (`test_keybinding`). `test_modifier_changes_the_repeated_text` (`test_key_pipeline`). |
+| Ctrl+Left and Ctrl+Right jump by word | `test_move_cursor_word`, `test_utf8_word_motion`, `test_word_motion_with_typographic_punctuation` (`test_editor_core`). `test_held_key_repeats_only_text_and_movement`, `test_held_keys_select_and_jump_by_word` (`test_keybinding`). |
+| Ctrl+Shift+Left and Ctrl+Shift+Right select by word | `test_move_cursor_word_select`, `test_move_cursor_word_select_from_the_middle_of_a_word`, `test_utf8_word_select` (`test_editor_core`). `test_ctrl_shift_arrows_select_word_by_word`, `test_held_keys_select_and_jump_by_word` (`test_keybinding`). |
+| The other shortcuts do not change | `test_held_key_repeats_only_text_and_movement` (`test_keybinding`): a command gets no repeat. |
+| The task of the USB keyboard stays alive while a key repeats | `test_a_held_key_keeps_the_task_and_gets_its_repeats` (`test_keyboard_host`). |
+
+No host test runs a screen with a held key. `UIApp::handleKeyEvent()` is the one entry of each
+key event: it refuses the repeats that `KeyEvent::canRepeat()` refuses before it gives an event
+to a screen. Thus each screen gets the same repeats. `TODO.md` has the checks on the device.
+
+#### The USB keyboard host (issue #36)
+
+`KeyboardHost` in `components/scribe_input/keyboard_host.{h,cpp}` has two tasks. The task
+`kbd_host` asks the HID (Human Interface Device) driver for the reports and polls the repeat of
+the held keys. The task `usb_lib` gives the events of the USB port to the USB host library.
+`keyboard_host_control.*` has the C functions for the other components: `keyboard_host_start()`,
+`keyboard_host_stop()`, and `keyboard_host_is_running()`.
+
+- `init()` installs the USB host library and the HID driver one time. `start()` without
+  `init()` gives `ESP_ERR_INVALID_STATE` and makes no task.
+- `start()` makes the task `kbd_host` when that task is not there. The task never ends: the
+  driver gives no way to wake a task that waits for events without a time limit.
+- `start()` makes the task `usb_lib`, and `stop()` ends that task. `stop()` makes its wait
+  return and waits up to one second. After that time, `stop()` gives `ESP_ERR_TIMEOUT`.
+- `stop()` closes the keyboard. Each key that is down sends its release.
+- Between `stop()` and the next `start()`, the library gets no event. A keyboard that comes on
+  the port opens after the next `start()`. A report that the driver gives in that time gives
+  no key.
+
+The callers are `app_main.cpp` (`init()` and `start()` at the boot), the device mode
+(`send_to_computer.cpp` and `usb_msc_device.cpp` stop the host before the install of TinyUSB and
+start it at the end), and the option of the sleep in `power_manager.cpp`.
+
+Before 2026-12-23, the task `kbd_host` ended at the first time-out of its wait. The defect came
+with #29: a held key makes the wait 10 ms. Thus on a USB keyboard, one key that was down for
+more than 10 ms stopped each key until a restart. `stop()` did not end the two tasks: the task
+`usb_lib` never ended, and the task `kbd_host` ended only when a report came. Each `start()`
+made two tasks more. `start()` also made the tasks without `init()`. `test_keyboard_host` has
+13 tests for the lifecycle of the host. The tests failed first on the old code (9 of 13). No
+USB keyboard was on the device: `TODO.md` has the checks.
+
+**A limit that stays: a keyboard with a boot interface gives no key for 5 s after it
+connects.** Most keyboards declare a boot interface. For that keyboard,
+`openKeyboardDevice()` calls two class requests of the HID driver:
+`hid_class_request_set_protocol()` and `hid_class_request_set_idle()`. The callback of
+the driver calls the function (`hidDriverCallback()`), and that callback runs on the
+task `kbd_host` inside `hid_host_handle_events()`. The first request waits up to 5 s for
+the end of its control transfer (`DEFAULT_TIMEOUT_MS` in `hid_host.c`). The callback
+that ends the wait is `ctrl_xfer_done()`. The USB host library calls that callback in
+`usb_host_client_handle_events()` (`usb_host.c:948`), and that is the function that the
+task is in. Thus the first request ends at its time-out. The log has the line "Control
+Transfer Timeout" and the warning "Failed to set boot protocol". The second request is
+refused at once: the first control transfer is still in flight for the library
+(`usb_host_inflight` in `usb_host.c`). The log has the warning "Failed to set idle". In
+these 5 s, the task `kbd_host` gives no key and no repeat. Then `hid_host_device_start()`
+runs. A read of the code gives these facts. No device ran a USB keyboard.
+
+The code sends the first request before it waits, but the firmware does not know whether
+the keyboard accepted it. The check on the device says whether the keyboard types. Keep
+the two requests. `KeyReportTracker::process()` reads the format of the boot protocol only
+(at least 8 bytes, and byte 0 has the modifiers), and without the first request the
+firmware does not ask for the boot protocol.
+
+The example of ESP-IDF has the same sequence of calls in another place.
+`hid_host_device_callback()` puts the handle in a queue, and the task of `app_main` opens
+the keyboard (`examples/peripherals/usb/host/hid/main/hid_host_example.c`). The firmware
+needs that structure: the open on a task that is not the client task of the USB host, and
+one owner for the handle of the device. The two requests and the call from the callback
+came on 2026-01-28 (`389f2d8`). The change needs a device (`TODO.md`, "Open work without
+an issue").
+
+**The option of the sleep.** `CONFIG_SCRIBE_USB_OFF_IN_SLEEP` is off by default. The file
+`sdkconfig.usb-off` turns it on. With the option, `PowerManager::prepareForSleep()` stops the USB
+keyboard host and cuts the power of the USB-A port (`IOExpander::setUsb5VEnable(false)`, the bit
+`USB5V_EN` of the expander at 0x44). `resumeFromSleep()` gives the power back and starts the host.
+A keyboard that stays in the port connects again after the wake. Its keys are lost until the log
+says "Keyboard device opened". Build the firmware of the measurement with
+`idf.py -B build-usb-off -D SDKCONFIG=build-usb-off/sdkconfig -D "SDKCONFIG_DEFAULTS=sdkconfig.defaults;sdkconfig.usb-off" build`.
+The option is compiled and not measured: `TODO.md` has the procedure.
+
+Three facts of ESP-IDF v5.5.2 limit the issue:
+
+- A USB remote wakeup is not possible. `esp_sleep.h` has no USB wake source. Each light
+  sleep stops the clock of the USB PHY (Physical Layer) or powers its domain down
+  (`sleep_modes.c`, `sleep_usb.c`). The wake sources stay the power button and the touch
+  panel.
+- The USB host library and TinyUSB use the same controller and the same interrupt source on the
+  ESP32-P4. TinyUSB takes the high-speed port (`TINYUSB_CONFIG_HIGH_SPEED`), and the host
+  library takes controller 0. Thus the firmware stops the keyboard host before each session of
+  the device mode.
+- In the default firmware, the host and the USB-A port stay on in the light sleep. The stop of
+  the host alone may save little: the CPUs are stopped, and each light sleep stops the USB PHY
+  (the first fact). The saving is expected from the power of the port with a device in it. The
+  measurement (#32) gives the numbers.
+
+#### Dim and Doze (issue #38)
+
+Dim and Doze are two levels of the backlight between the editor with input and the sleep. The
+device stays awake. The times and the levels come from the design of the power of 2026-12-20,
+and no measurement confirms them. The body of the issue on Forgejo has the text of another
+issue (`ISSUES.md`).
+
+| Level | Starts after | The backlight | It ends after |
+|-------|--------------|---------------|---------------|
+| Active | An input | The level of the user | 1 minute without input |
+| Dim | 1 minute without input | 30 percent of the level of the user, 5 percent at the least | 3 minutes without input, or an input |
+| Doze | 3 minutes without input | Off | An input |
+
+- **The rule** is `BacklightPolicy::targetPercent()` (`backlight_policy.*`). The class has no
+  I/O. Dim is never above the level of the user: a level of 3 stays 3, and a level of 0 stays 0.
+  `test_backlight_policy` has 11 tests for the rule.
+- **The option.** `CONFIG_SCRIBE_DIM_DOZE` is off by default. The file `sdkconfig.dim-doze`
+  turns it on. The default firmware does one thing more than before: each write of the
+  backlight in `ui_app.cpp` goes through `UIApp::writeBacklight()`. `nm` finds no symbol of
+  `BacklightPolicy` in the default firmware.
+- **The glue is under the option.** `PowerManager::backlightPercentAfterIdle()` reads the time
+  without input and asks the rule. The periodic work of the UI task calls
+  `UIApp::applyIdleBacklight()` after each event, and the callback of a touch calls it through
+  `runOnUi`. The function writes the backlight when the level changes. Each key press
+  resets the time of the activity before a handler takes the key (`handleKeyEvent()` in
+  `app_main.cpp`): the detector of the held Space gives no key to the UI.
+- **Dim and Doze follow the automatic sleep.** They are on when that sleep is on and is not
+  blocked. With Auto-sleep Off, in USB drive mode, and in the sleep, the backlight stays at the
+  level of the user.
+- **An input gives the level of the user back.** A key acts normally: the first key in Doze
+  goes into the document. A touch in Doze only turns the backlight on: the object under the
+  finger does not get the press, and the touch ends without a click.
+- **The refusal of a touch** is in the callback of the input device. It calls
+  `lv_indev_stop_processing()` and `lv_indev_wait_release()` with `lv_indev_active()`. In that
+  callback, `lv_event_get_indev()` gives the object under the finger.
+- **Work on the screen keeps the level of the user.** During a "Send to Computer", an export,
+  or a format of the card, the screen shows the progress. The backlight is at the level of the
+  user then, and it comes back at once when a key starts that work in Dim or in Doze. The rule
+  is the parameter `work_on_screen` of `BacklightPolicy::targetPercent()`.
+- **Doze is the backlight off.** On the Tab5, `MIPIDSI::sleep()` changes one GPIO and puts no
+  panel to sleep. A panel in sleep can save more power. That needs a test on the device.
+- **Limits.** A screen that changes without input (an answer of the AI) can dim while the user
+  reads. At the end of a send or of a format that lasts more than three minutes, the backlight
+  goes off at once: the time without input does not start again at the end of that work
+  (`TODO.md` has the question). The automatic sleep is not blocked during a "Send to
+  Computer".
+
+#### The power management of ESP-IDF (issue #37)
+
+The issue asks for `CONFIG_PM_ENABLE`, the tickless idle, and the dynamic frequency scaling
+(DFS). These options change nothing on the M5Tab5 while the display is on. The facts come from
+the source of ESP-IDF v5.5.2 (2026-12-23). No device made a measurement.
+
+- **The frequency follows the locks.** With the power management on, the CPU has its maximum
+  frequency when a lock of the type `ESP_PM_CPU_FREQ_MAX` is held. `esp_pm_impl_init()`
+  (`components/esp_pm/pm_impl.c`) creates one lock of that type for each core, "rtos0" and
+  "rtos1". The idle hook releases the lock of a core, and the hook of the interrupts takes it
+  again. Thus the CPU is at 360 MHz when a task runs, and the firmware needs no policy.
+- **The display holds the lock.** `esp_lcd_new_panel_dpi()` creates a lock of that type, named
+  `dsi_dpi`, and acquires it (`components/esp_lcd/dsi/esp_lcd_panel_dpi.c`). Only the function
+  that deletes the panel releases it. The firmware creates the panel at the boot, and no code
+  deletes it. The CPU stays at 360 MHz.
+- **The display blocks the automatic light sleep.** `esp_lcd_new_dsi_bus()` acquires a lock of
+  the type `ESP_PM_NO_LIGHT_SLEEP`, named `dsi_phy` (`esp_lcd_mipi_dsi_bus.c`). Only
+  `esp_lcd_del_dsi_bus()` releases it.
+- **The tickless idle does nothing without a sleep.** `portSUPPRESS_TICKS_AND_SLEEP()` is
+  `vApplicationSleep()` in `pm_impl.c`. The function returns at once when the mode is not the
+  light sleep. It steps the tick only after `esp_light_sleep_start()`. The system tick stays at
+  100 Hz. The Kconfig help of ESP-IDF calls the feature "automatic light sleep".
+- **The firmware does not ask for the automatic light sleep.** The sleep of the device is
+  `PowerManager::enterSleep()`: the UI task saves the document before it, and the storage task
+  checks the card after it.
+- **`CONFIG_PM_ENABLE` alone changes nothing too.** The scaling starts when code calls
+  `esp_pm_configure()`. No code of the firmware or of a component calls it.
+  `CONFIG_PM_DFS_INIT_AUTO` makes ESP-IDF call it at the boot.
+- **The cost.** The Kconfig help of `CONFIG_PM_ENABLE` says: "This option has run-time overhead
+  (increased interrupt latency, longer time to enter idle state), and it also reduces accuracy
+  of RTOS ticks and timers used for timekeeping."
+
+The disassembly of the firmware proves the two locks. In the build with `CONFIG_PM_ENABLE`,
+`esp_lcd_new_panel_dpi()` and `esp_lcd_new_dsi_bus()` each call `esp_pm_lock_create()` and
+`esp_pm_lock_acquire()`. In the default build, they call neither.
+
+The file `sdkconfig.pm` turns the three options on for a measurement with the meter. The
+firmware builds with 0 warnings and is 7,072 bytes larger than the default firmware. It differs
+from the default firmware in seven symbols of the configuration. `TODO.md` has the build
+command and the checks. A design that saves power must stop the display: delete the panel and
+the bus in Doze, and create them again at an input. That design needs the device.
+
 #### The open changes of the power use
 
 Each change needs the measurement before it and after it, at the same brightness and in the same
@@ -1729,27 +1955,44 @@ radio conditions.
 
 | Issue | What the code has today | What the change needs |
 |-------|-------------------------|-----------------------|
-| #33 Event-driven UI loop | The UI task blocks on its queue. | A refresh of the display after a change. The end of the wake-ups of the `lvgl` task without input. |
-| #34 Power to the Wi-Fi chip | Off, Auto, and "Sync now". The chip has power from the boot. | A way to cut and to restore the power of the C6 without a stop of the transport. |
-| #36 USB host and sleep | The Bluetooth keyboard suspends and resumes. `keyboard_host_control.*` has `start()` and `stop()`, but no caller. | The stop of the USB host before the sleep, the start after the wake, and a decision on the remote wakeup. |
-| #37 Tickless idle and frequency | `CONFIG_PM_ENABLE` is off. The CPU stays at 360 MHz. | Tickless idle, then a lower frequency without input. |
-| #38 Dim and doze | The backlight has a level from 0 to 100. There is no automatic dim. | A lower backlight and a doze level after a time without input. |
+| #33 Event-driven UI loop | The UI task blocks on its queue, and the task `kbd_host` blocks in `hid_host_handle_events()`. The tick timer of the LVGL port has a period of one minute. | A refresh of the display after a change. The end of the wake-ups of the `lvgl` task without input. The system tick stays while the display is on (#37). |
+| #34 Power to the Wi-Fi chip | Off, Auto, and "Sync now". The chip has power from the boot. | A way to cut and to restore the power of the C6 without a stop of the transport, or a decision to close the issue. The decision is in `TODO.md`. |
+| #36 USB host and sleep | The Bluetooth keyboard suspends and resumes. The option `CONFIG_SCRIBE_USB_OFF_IN_SLEEP` (`sdkconfig.usb-off`) stops the USB keyboard host and cuts the power of the USB-A port before the sleep. The option is off by default. | The measurement of the light sleep with a USB keyboard, with and without the option. A USB remote wakeup is not possible in ESP-IDF v5.5.2. |
+| #37 Tickless idle and frequency | `CONFIG_PM_ENABLE` is off. The CPU stays at 360 MHz. With the power management on, the display keeps that frequency and blocks the automatic light sleep (`sdkconfig.pm`). | A decision: close the issue, or a design that stops the display in Doze. |
+| #38 Dim and Doze | The option `CONFIG_SCRIBE_DIM_DOZE` (`sdkconfig.dim-doze`) lowers the backlight after one minute without input and turns it off after three minutes. The option is off by default. | The measurement of the three levels. The test of the panel in sleep for Doze. |
 
-`power_manager.cpp` has five lines with `TODO`: the stop of the USB host, the reduction of the
-CPU frequency, the restart of the USB host, the restore of the CPU frequency, and the turn-off
-of the peripherals.
+`power_manager.cpp` has one line with `TODO`: the turn-off of the peripherals. The file has no
+`TODO` on the CPU frequency: the light sleep stops the clock of the CPU, and the display keeps
+the frequency at 360 MHz when the device is on (issue #37).
 
 #### What the host tests verify and what the device must measure
 
 The host tests verify the decisions: the repeat of a held key with its modifiers
-(`test_key_pipeline`, `test_keybinding`), the selection word by word (`test_editor_core`), and
-the rules of the Wi-Fi policy (`test_wifi_policy`). They do not run FreeRTOS, the USB host, the
-Bluetooth keyboard, or the sleep.
+(`test_key_pipeline`, `test_keybinding`), the selection word by word (`test_editor_core`), the
+rules of the Wi-Fi policy (`test_wifi_policy`), and the lifecycle of the tasks of the USB
+keyboard host (`test_keyboard_host`). The last test runs the two tasks step by step on stand-ins
+of FreeRTOS and of the USB host. No test runs the real FreeRTOS, the USB host, the Bluetooth
+keyboard, or the sleep. `test_backlight_policy` verifies the levels of Dim and Doze, and the
+level of the user during work on the screen.
+
+The tests of the screens verify the two functions of LVGL that the refusal of a touch in Doze
+uses (`test_settings_a_refused_touch_does_not_click`). No host test compiles the glue of the
+option: the tests of the screens do not compile `ui_app.cpp`, and the host build does not set
+`CONFIG_SCRIBE_DIM_DOZE`. The firmware of `sdkconfig.dim-doze` builds with 0 warnings and has
+the rule.
+
+Issue #37 adds no test and no function: the options change nothing on the M5Tab5 with the
+display on
+(subsection "The power management of ESP-IDF"). The firmware of `sdkconfig.pm` builds with 0
+warnings.
 
 The Diagnostics screen shows the temperature of the SoC (System on a Chip), the battery in
-percent, the state of the charge, and the voltage of the cell. It shows no current. The table in
-`TODO.md` lists the measurements with their conditions. Fill the table before a change of one
-of the five issues.
+percent, the state of the charge, the voltage of the cell, and the power and the current of the
+battery. Before 2026-12-23, the firmware did not detect the monitor of the battery: it read the
+address 0x40, and the monitor is at 0x41 on the M5Tab5 (`DEVICE-SPECS.md`). The code reads 0x41
+now. No device was attached for a check, thus `TODO.md` has the checks of the monitor before
+the table. The table in `TODO.md` lists the measurements with their conditions. Fill the table
+before a change of one of the five issues.
 
 ### 3.14 Step 13: Repository, Patches, and the Configuration Check
 
@@ -1928,8 +2171,8 @@ editor has its Latin font at the nearest size. The firmware has 92 generated fon
 in three families. The sizes 12 and 26 are the built-in fonts of LVGL (Montserrat), and they have
 only the Latin file.
 
-`riscv32-esp-elf-size -A` on the 92 objects of the build of 2026-12-22 gives the next table. The
-fonts cost 3,197,332 bytes (3.05 MiB) of the 5,668,624 bytes of the application of the device:
+`riscv32-esp-elf-size -A` on the 92 objects of the build of 2026-12-23 gives the next table. The
+fonts cost 3,197,332 bytes (3.05 MiB) of the 5,670,768 bytes of the application of the device:
 56 percent. The three sizes 56, 64, and 72 cost 1,361,347 bytes together: 24 percent of the
 application.
 
@@ -1981,20 +2224,25 @@ stop of the configuration.
 #### A clean clone
 
 A clone has no `sdkconfig` and no build folder, like the checkout of a new machine. The table has
-the results of the clone of `7f6ad91`, the last commit of the branch with a change of the code
-(2026-12-22). The build of each target took under two minutes on the host.
+the results of the clone of `3b41402`, the last commit with a change of the code (2026-12-23). The
+build of the device took 2 min 7 s on the host, and the build of the simulator took 1 min 41 s.
 
 | The step | The result |
 |---------|-----------|
-| `idf.py build` | Exit 0, 0 warnings. The build makes `sdkconfig` from the defaults. `scribe.bin` is 5,668,624 bytes. |
-| The command of the simulator (`CLAUDE.md`) | Exit 0, 0 warnings. `scribe.bin` is 5,552,784 bytes. |
+| `idf.py build` | Exit 0, 0 warnings. The build makes `sdkconfig` from the defaults. `scribe.bin` is 5,670,768 bytes. |
+| The command of the simulator (`CLAUDE.md`) | Exit 0, 0 warnings. `scribe.bin` is 5,554,912 bytes. |
 | `python3 tools/check_managed_components.py` | Exit 0: 34 components, and 4 files with the local patch. |
 | The tests of the tools | 102 tests pass before the builds and after them. One test is skipped before the first build, because it needs `sdkconfig`. |
-| The host tests with CMake (`ctest`) | 23 of 23 pass. |
-| The build and the run of `test_ui_screens` (the target `ui`) | 52 tests, 0 failures. |
+| The host tests with CMake (`ctest`) | 26 of 26 pass. |
+| `make -C test run` | 25 test programs with 561 tests, 0 failures. |
+| The build and the run of `test_ui_screens` (the target `ui`) | 53 tests, 0 failures. |
 | `git status` at the end | The build changes no tracked file. |
 
-The host suites pass: 22 programs with 522 tests, the 52 tests of the screens, and the 102 tests of
+At the first configure of a clone, CMake prints two warnings of ESP-IDF: one with no text, and
+"Missing kconfig option. Re-run the build process." They come from `build.cmake` and
+`project.cmake` of ESP-IDF, not from a file of this project. The compilers print no warning.
+
+The host suites pass: 25 programs with 561 tests, the 53 tests of the screens, and the 102 tests of
 the tools. The checks do not run on Windows. A checkout with CRLF line ends has no test.
 
 The device has two checks. The fonts must show each letter of the five keyboard layouts on the

@@ -7,7 +7,9 @@ namespace tab5 {
 
 class Ina226 {
 public:
-    static constexpr uint8_t kAddress = 0x40;
+    // The monitor of the M5Tab5 is at 0x41. The INA226 has the address 0x40 when both address
+    // pins are at ground; on this board 0x40 is the converter of the microphones.
+    static constexpr uint8_t kAddress = 0x41;
 
     enum class Sampling : uint8_t {
         Rate1 = 0b000,
@@ -62,12 +64,20 @@ public:
     // not answer. A read that failed gives no value: 0 V is a valid reading of the monitor.
     esp_err_t readBusVoltage(float& out);
 
+    // Read the current through the shunt of the board in amperes. The value has the sign of the
+    // shunt voltage register of the monitor: positive when the pin IN+ is above the pin IN-. The
+    // function returns an error when `configure` did not give the shunt to the driver or when
+    // the monitor does not answer.
+    esp_err_t readCurrent(float& out);
+
 private:
     uint16_t readRegister16(uint8_t reg);
     esp_err_t writeRegister16(uint8_t reg, uint16_t value);
 
     I2CDevice dev_{};
     bool initialized_{false};
+    // The shunt of the last configuration, in ohms. 0 before `configure`.
+    float shunt_res_ = 0.0f;
 };
 
 } // namespace tab5
