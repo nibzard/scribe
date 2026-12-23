@@ -699,6 +699,26 @@ Bluetooth keyboard needs a check on the device.
 - **Check on the device:** no USB keyboard was on the device. Type, hold the arrow keys, and
   use the device mode five times (`TODO.md`, "The USB keyboard").
 
+### Added: the option to stop the USB host in the sleep (issue #36)
+- The option `CONFIG_SCRIBE_USB_OFF_IN_SLEEP` is off by default. The file `sdkconfig.usb-off`
+  turns it on for a build with its own folder. With the option, `prepareForSleep()` stops the
+  USB keyboard host and cuts the power of the USB-A port (`IOExpander::setUsb5VEnable(false)`).
+  `resumeFromSleep()` gives the power back and starts the host.
+- A USB keyboard that stays in the port connects again after the wake. Its keys are lost until
+  the connection.
+- A USB remote wakeup is not possible in ESP-IDF v5.5.2. `esp_sleep.h` has no USB wake source,
+  and each light sleep stops the clock of the USB PHY or powers its domain down. The wake
+  sources stay the power button and the touch panel.
+- The USB host library and TinyUSB use the same controller and the same interrupt source on
+  the ESP32-P4. The firmware stops the keyboard host before each session of the device mode.
+  `DOCS.MD` section 3.13 has the fact now.
+- Build the firmware of the measurement with
+  `idf.py -B build-usb-off -D SDKCONFIG=build-usb-off/sdkconfig -D "SDKCONFIG_DEFAULTS=sdkconfig.defaults;sdkconfig.usb-off" build`.
+  The build passes with 0 warnings. `scribe.bin` is 5,671,264 bytes.
+- **Check on the device:** the option is compiled and not measured. The host and the USB-A
+  port stay on in the sleep in the default firmware, thus the saving can come from the power
+  of the port with a device in it. `TODO.md` has the procedure and the two rows of the table.
+
 ## v0.2.0 - 2026-01-30
 ### Changed
 - Tightened the automation workflow to require PRs to link issues and close them after merge.

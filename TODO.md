@@ -61,6 +61,8 @@ cable to a computer changes the sleep: the device may not sleep.
 | Editor without input | 5 min after the last key, Auto-sleep Off | | |
 | Typing | A sentence each 2 s, the mean of 1 min | | |
 | Light sleep | 1 min after Menu → Sleep | | |
+| Light sleep | The same, with a USB keyboard in the USB-A port | | |
+| Light sleep | The same keyboard, the firmware of `sdkconfig.usb-off` | | |
 | Wake | From the power button to the editor | | |
 | Wi-Fi connected | 1 min with the Wi-Fi on and no transfer | | |
 | Backup upload | One upload of 100 KiB | | |
@@ -68,6 +70,23 @@ cable to a computer changes the sleep: the device may not sleep.
 | USB drive mode | 1 min with the cable in the computer | | |
 | Send to Computer | One send of 10,000 characters | | |
 | Power off | 1 min after Menu → Power off | | |
+
+The firmware of `sdkconfig.usb-off` stops the USB keyboard host and cuts the power of the USB-A
+port before the sleep (issue #36). Build it with
+`idf.py -B build-usb-off -D SDKCONFIG=build-usb-off/sdkconfig -D "SDKCONFIG_DEFAULTS=sdkconfig.defaults;sdkconfig.usb-off" build`,
+then flash it with `idf.py -B build-usb-off flash`. The default firmware comes back with
+`idf.py flash`. With the firmware of `sdkconfig.usb-off`, do these checks:
+
+- [ ] Put a USB keyboard in the port and use Menu → Sleep. The log says "Keyboard host
+  stopped". Write here whether the keyboard loses its power, for example its light:
+- [ ] Wake the device with the power button. The log says "Keyboard device opened" after the
+  wake. Write here the time between the wake and that line:
+- [ ] Type at once after the wake. Write here whether the first keys reach the editor or are
+  lost until the keyboard connects again:
+- [ ] The log has no line "The USB-A port keeps its power" and no line "The USB-A port has
+  no power".
+- [ ] Ten cycles of sleep and wake. The document, the keyboard, the touch, the display, the
+  card, and the Wi-Fi work after each wake (step 12 of the plan).
 
 ### The monitor of the battery (issue #32)
 
@@ -119,6 +138,9 @@ a USB keyboard on the USB-A port. Open the log with `idf.py monitor`:
   restart.
 - [ ] The log has no line "Keyboard host is not initialized" and no line "The HID driver
   gave an error" at the boot.
+
+The option that stops the USB host in the light sleep has its own checks under the table of the
+power measurements (`sdkconfig.usb-off`).
 
 ## Open work without an issue
 

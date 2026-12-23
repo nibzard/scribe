@@ -1,7 +1,7 @@
 # Issues
 
 The tracker on Forgejo is the source of truth: `https://git.aor.fyi/nibzard/scribe/issues`.
-This file is an index. The states are of 2026-12-22. The format of a line is
+This file is an index. The states are of 2026-12-23. The format of a line is
 `#<number> - <title> - <address on Forgejo> - <state>`.
 
 ## Open
@@ -10,7 +10,7 @@ This file is an index. The states are of 2026-12-22. The format of a line is
 - #32 - CHORE - Power measurement baseline with a USB-C power meter - https://git.aor.fyi/nibzard/scribe/issues/32 - The table of the measurements is in `TODO.md`. The Diagnostics screen shows the power and the current of the battery since 2026-12-23: the firmware read the monitor at 0x40, and it is at 0x41. The monitor needs a check on the device (`TODO.md`). The baseline needs the meter.
 - #33 - FEAT - Event-driven UI loop: remove the 5 ms polling in ui_task, the LVGL tick, and kbd_host - https://git.aor.fyi/nibzard/scribe/issues/33 - The UI loop is event-driven: the UI task blocks on its queue and gets a tick each 250 ms. The system tick and the `lvgl` task cause about 150 wake-ups in a second without input (`DOCS.MD` 3.13). Measure first (#32).
 - #34 - FEAT - Power the Wi-Fi chip (C6) only when needed: Off/Auto modes and Sync now - https://git.aor.fyi/nibzard/scribe/issues/34 - Off, Auto, and "Sync now" are in the firmware (`DOCS.MD` 3.12). The chip has power from the boot because the Bluetooth keyboard needs it, and the firmware does not cut the power. The transport of esp_hosted stays up: the device aborts on its init after a power cut (`DOCS.MD` 3.13).
-- #36 - FEAT - Stop the USB host before sleep and restart it on wake; test USB remote wakeup - https://git.aor.fyi/nibzard/scribe/issues/36 - `keyboard_host_control.*` has `start()` and `stop()`, but no caller. `power_manager.cpp` has two `TODO` lines for them. The Bluetooth keyboard suspends and resumes around the sleep. A USB keyboard is not a wake source. Measure first (#32).
+- #36 - FEAT - Stop the USB host before sleep and restart it on wake; test USB remote wakeup - https://git.aor.fyi/nibzard/scribe/issues/36 - The code is complete behind the option `CONFIG_SCRIBE_USB_OFF_IN_SLEEP` (`sdkconfig.usb-off`, off by default): before a light sleep, the firmware stops the USB keyboard host and cuts the power of the USB-A port; at the wake, it gives the power back and starts the host. A USB remote wakeup is not possible in ESP-IDF v5.5.2: `esp_sleep.h` has no USB wake source. The firmware of the default build also fixes three defects of the tasks of the USB keyboard (`test_keyboard_host`, 13 tests). The option is compiled and not measured. The checks with a USB keyboard and the measurement are in `TODO.md`. The issue stays open until they pass on the device (`DOCS.MD` 3.13).
 - #37 - FEAT - Enable CONFIG_PM_ENABLE with tickless idle and dynamic frequency scaling - https://git.aor.fyi/nibzard/scribe/issues/37 - `CONFIG_PM_ENABLE` is off. `power_manager.cpp` has two `TODO` lines for the CPU frequency. Measure first (#32).
 - #38 - FEAT - Dim and Doze power levels - https://git.aor.fyi/nibzard/scribe/issues/38 - No code. The backlight has a level from 0 to 100. Measure first (#32).
 

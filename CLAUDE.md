@@ -184,6 +184,7 @@ When the display is blank in Wokwi: check that `build-wokwi/sdkconfig` has `CONF
 - `sdkconfig.defaults`: The complete configuration of the device: 16 MB flash, `partitions.csv` (12 MB for the application, 3 MB for data), LVGL with compressed fonts (`CONFIG_LV_USE_FONT_COMPRESSED`), PSRAM, Wi-Fi through ESP-Hosted, TinyUSB, FatFS, the TLS certificate bundle.
 - `sdkconfig.hardware`: No override today. The file keeps the command `idf.py -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.hardware" build` in use.
 - `sdkconfig.wokwi`: The override of the simulator: `CONFIG_SCRIBE_WOKWI_SIM=y`.
+- `sdkconfig.usb-off`: The experiment for the power in the light sleep (`CONFIG_SCRIBE_USB_OFF_IN_SLEEP=y`): before the sleep, the firmware stops the USB keyboard host and cuts the power of the USB-A port. The option is off by default. `TODO.md` has the procedure.
 - `partitions.csv`: Partition table of the device and of the simulator. The firmware does not use the `storage` partition today.
 - `dependencies.lock`: Component manager locks (do NOT hand-edit).
 

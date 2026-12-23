@@ -77,6 +77,7 @@ Notes:
 ## Configuration
 
 - `sdkconfig.defaults` holds the complete configuration of the device. `sdkconfig.hardware` has no override today.
+- `sdkconfig.usb-off` is the build of an experiment for the power. Before a light sleep, the firmware stops the USB keyboard host and cuts the power of the USB-A port (`CONFIG_SCRIBE_USB_OFF_IN_SLEEP=y`). The option is off by default. `TODO.md` has the procedure.
 - An existing `sdkconfig` file wins over every file in `SDKCONFIG_DEFAULTS`. Delete `sdkconfig` when you change a value in `sdkconfig.defaults`.
 - After `git pull`, the build stops when `sdkconfig` has a value that differs from the defaults. It lists the values. Delete `sdkconfig` and build again. `tools/check_sdkconfig.py` makes the comparison.
 - `managed_components/` is in the repository. Four files have a local patch (`docs/patches/managed-components.patch`). The build compares each file with its manifest. `DOCS.MD` section 3.14 has the details.

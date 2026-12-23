@@ -1,4 +1,5 @@
 #include "power_manager.h"
+#include "sdkconfig.h"
 #include <esp_log.h>
 #include <esp_sleep.h>
 #include <driver/gpio.h>
@@ -6,6 +7,9 @@
 #include "battery.h"
 #include "../scribe_hw/tab5_io_expander.h"
 #include "../scribe_ui/mipi_dsi_display.h"
+#if CONFIG_SCRIBE_USB_OFF_IN_SLEEP
+#include "../scribe_input/keyboard_host_control.h"
+#endif
 
 static const char* TAG = "SCRIBE_POWER";
 
@@ -68,7 +72,21 @@ esp_err_t PowerManager::prepareForSleep() {
     MIPIDSI::setBacklight(0);
     MIPIDSI::sleep(true);
 
-    // TODO: Stop USB host (save power)
+#if CONFIG_SCRIBE_USB_OFF_IN_SLEEP
+    // The keyboard on the USB-A port closes, and each key that is down sends its release.
+    // The port gives no power in the sleep: a device that stays plugged in draws nothing.
+    usb_host_was_running_ = keyboard_host_is_running();
+    if (usb_host_was_running_) {
+        esp_err_t ret = keyboard_host_stop();
+        if (ret != ESP_OK) {
+            ESP_LOGW(TAG, "The USB keyboard host did not stop: %s", esp_err_to_name(ret));
+        }
+    }
+    esp_err_t ret = tab5::IOExpander::getInstance().setUsb5VEnable(false);
+    if (ret != ESP_OK) {
+        ESP_LOGW(TAG, "The USB-A port keeps its power: %s", esp_err_to_name(ret));
+    }
+#endif
     // TODO: Reduce CPU frequency
 
     // Configure wake sources
@@ -87,7 +105,21 @@ esp_err_t PowerManager::resumeFromSleep() {
     MIPIDSI::sleep(false);
     MIPIDSI::setBacklight(50);  // Default brightness on wake
 
-    // TODO: Restart USB host
+#if CONFIG_SCRIBE_USB_OFF_IN_SLEEP
+    // The port gives its power back, then the host starts. A keyboard that stays plugged in
+    // connects again by itself.
+    esp_err_t ret = tab5::IOExpander::getInstance().setUsb5VEnable(true);
+    if (ret != ESP_OK) {
+        ESP_LOGW(TAG, "The USB-A port has no power: %s", esp_err_to_name(ret));
+    }
+    if (usb_host_was_running_) {
+        usb_host_was_running_ = false;
+        ret = keyboard_host_start();
+        if (ret != ESP_OK) {
+            ESP_LOGW(TAG, "The USB keyboard host did not start: %s", esp_err_to_name(ret));
+        }
+    }
+#endif
     // TODO: Restore CPU frequency
 
     return ESP_OK;

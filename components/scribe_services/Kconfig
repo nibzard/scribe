@@ -1,0 +1,16 @@
+# ABOUTME: The build options of the services: power, Wi-Fi, backup, and the devices of the board.
+# ABOUTME: An option here is an experiment that is off by default. TODO.md has its procedure.
+
+menu "Scribe power"
+
+config SCRIBE_USB_OFF_IN_SLEEP
+    bool "Stop the USB keyboard host in light sleep"
+    default n
+    help
+        Experiment for the measurement of the power. Before a light sleep, the firmware
+        stops the USB keyboard host and cuts the power of the USB-A port. At the wake, it
+        gives the power back and starts the host. A USB keyboard that stays plugged in
+        connects again after the wake: its keys are lost until that connection. TODO.md has
+        the procedure of the measurement.
+
+endmenu

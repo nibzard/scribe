@@ -874,6 +874,10 @@ responsibilities and the core files to start with.
   Bluetooth is off). The simulator build uses `build-wokwi/sdkconfig`.
 - `sdkconfig.ble-probe`: The hardware test of the Bluetooth keyboard (`CONFIG_SCRIBE_BLE_PROBE=y`).
   It has its own build folder and its own `sdkconfig` (section 3.6.5).
+- `sdkconfig.usb-off`: The measurement of the power in the light sleep with a USB keyboard
+  (`CONFIG_SCRIBE_USB_OFF_IN_SLEEP=y`). The firmware stops the USB keyboard host and cuts the
+  power of the USB-A port before the sleep. It has its own build folder and its own `sdkconfig`
+  (section 3.13).
 - `partitions.csv`: Partition layout for flash. The device and the simulator use the same file.
 - `wokwi.toml` + `diagram.json` + `sdkconfig.wokwi`: Wokwi simulation config.
 - `dependencies.lock`: Managed component lockfile. `tools/check_managed_components.py` compares
@@ -1686,6 +1690,9 @@ tick needs tickless idle with `CONFIG_PM_ENABLE` (issue #37).
   suspends. `PowerManager::enterSleep()` sets the backlight to 0, puts the display to sleep,
   sets the wake sources, and calls `esp_light_sleep_start()`. After the wake, the Bluetooth
   keyboard resumes, and the storage task checks the card (`VerifyCard`).
+- **The USB keyboard host** stays on in the sleep in the default firmware. The option
+  `CONFIG_SCRIBE_USB_OFF_IN_SLEEP` stops the host and cuts the power of the USB-A port
+  (subsection "The USB keyboard host").
 - **The wake sources** are the power button (GPIO0) and the touch panel (GPIO23). A USB
   keyboard and a Bluetooth keyboard do not wake the device.
 - **The way out of the sleep** is `PowerManager::wake()`: the display wakes, and the backlight
@@ -1754,9 +1761,9 @@ the held keys. The task `usb_lib` gives the events of the USB port to the USB ho
   the port opens after the next `start()`. A report that the driver gives in that time gives
   no key.
 
-The callers are `app_main.cpp` (`init()` and `start()` at the boot) and the device mode:
-`send_to_computer.cpp` and `usb_msc_device.cpp` stop the host before the install of TinyUSB and
-start it at the end.
+The callers are `app_main.cpp` (`init()` and `start()` at the boot), the device mode
+(`send_to_computer.cpp` and `usb_msc_device.cpp` stop the host before the install of TinyUSB and
+start it at the end), and the option of the sleep in `power_manager.cpp`.
 
 Before 2026-12-23, the task `kbd_host` ended at the first time-out of its wait. The defect came
 with #29: a held key makes the wait 10 ms. Thus on a USB keyboard, one key that was down for
@@ -1765,6 +1772,30 @@ more than 10 ms stopped each key until a restart. `stop()` did not end the two t
 made two tasks more. `start()` also made the tasks without `init()`. `test_keyboard_host` has
 13 tests for the lifecycle of the host. The tests failed first on the old code (9 of 13). No
 USB keyboard was on the device: `TODO.md` has the checks.
+
+**The option of the sleep.** `CONFIG_SCRIBE_USB_OFF_IN_SLEEP` is off by default. The file
+`sdkconfig.usb-off` turns it on. With the option, `PowerManager::prepareForSleep()` stops the USB
+keyboard host and cuts the power of the USB-A port (`IOExpander::setUsb5VEnable(false)`, the bit
+`USB5V_EN` of the expander at 0x44). `resumeFromSleep()` gives the power back and starts the host.
+A keyboard that stays in the port connects again after the wake. Its keys are lost until the log
+says "Keyboard device opened". Build the firmware of the measurement with
+`idf.py -B build-usb-off -D SDKCONFIG=build-usb-off/sdkconfig -D "SDKCONFIG_DEFAULTS=sdkconfig.defaults;sdkconfig.usb-off" build`.
+The option is compiled and not measured: `TODO.md` has the procedure.
+
+Three facts of ESP-IDF v5.5.2 limit the issue:
+
+- A USB remote wakeup is not possible. `esp_sleep.h` has no USB wake source. Each light
+  sleep stops the clock of the USB PHY (Physical Layer) or powers its domain down
+  (`sleep_modes.c`, `sleep_usb.c`). The wake sources stay the power button and the touch
+  panel.
+- The USB host library and TinyUSB use the same controller and the same interrupt source on the
+  ESP32-P4. TinyUSB takes the high-speed port (`TINYUSB_CONFIG_HIGH_SPEED`), and the host
+  library takes controller 0. Thus the firmware stops the keyboard host before each session of
+  the device mode.
+- In the default firmware, the host and the USB-A port stay on in the light sleep. The stop of
+  the host alone may save little: the CPUs are stopped, and each light sleep stops the USB PHY
+  (the first fact). The saving is expected from the power of the port with a device in it. The
+  measurement (#32) gives the numbers.
 
 #### The open changes of the power use
 
@@ -1775,13 +1806,12 @@ radio conditions.
 |-------|-------------------------|-----------------------|
 | #33 Event-driven UI loop | The UI task blocks on its queue. | A refresh of the display after a change. The end of the wake-ups of the `lvgl` task without input. |
 | #34 Power to the Wi-Fi chip | Off, Auto, and "Sync now". The chip has power from the boot. | A way to cut and to restore the power of the C6 without a stop of the transport. |
-| #36 USB host and sleep | The Bluetooth keyboard suspends and resumes. `keyboard_host_control.*` has `start()` and `stop()`, but no caller. | The stop of the USB host before the sleep, the start after the wake, and a decision on the remote wakeup. |
+| #36 USB host and sleep | The Bluetooth keyboard suspends and resumes. The option `CONFIG_SCRIBE_USB_OFF_IN_SLEEP` (`sdkconfig.usb-off`) stops the USB keyboard host and cuts the power of the USB-A port before the sleep. The option is off by default. | The measurement of the light sleep with a USB keyboard, with and without the option. A USB remote wakeup is not possible in ESP-IDF v5.5.2. |
 | #37 Tickless idle and frequency | `CONFIG_PM_ENABLE` is off. The CPU stays at 360 MHz. | Tickless idle, then a lower frequency without input. |
 | #38 Dim and doze | The backlight has a level from 0 to 100. There is no automatic dim. | A lower backlight and a doze level after a time without input. |
 
-`power_manager.cpp` has five lines with `TODO`: the stop of the USB host, the reduction of the
-CPU frequency, the restart of the USB host, the restore of the CPU frequency, and the turn-off
-of the peripherals.
+`power_manager.cpp` has three lines with `TODO`: the reduction of the CPU frequency, the restore
+of the CPU frequency (issue #37), and the turn-off of the peripherals.
 
 #### What the host tests verify and what the device must measure
 

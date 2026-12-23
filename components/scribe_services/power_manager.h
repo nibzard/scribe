@@ -118,6 +118,10 @@ private:
 
     bool touch_wake_enabled_ = false;
 
+    // True when the device stopped the USB keyboard host before the sleep, thus the host
+    // starts again at the wake. The option SCRIBE_USB_OFF_IN_SLEEP turns this on.
+    bool usb_host_was_running_ = false;
+
     // Configure wake sources: the power button and a touch on the screen
     esp_err_t configureWakeSources();
 
