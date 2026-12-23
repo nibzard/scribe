@@ -138,6 +138,14 @@ else()
     target_include_directories(test_send_text PRIVATE "${SCRIBE_EXPORT_DIR}")
     add_scribe_test(test_ble_hid "${CMAKE_CURRENT_LIST_DIR}/test_ble_hid.cpp" ${INPUT_SRCS})
     add_scribe_test(test_key_pipeline "${CMAKE_CURRENT_LIST_DIR}/test_key_pipeline.cpp" ${INPUT_SRCS})
+    # test_keyboard_host runs the two tasks of the USB keyboard host step by step on a fake USB
+    # host library and a fake clock. The headers in host/ stand in for the FreeRTOS, timer, and
+    # USB headers of ESP-IDF.
+    add_scribe_test(test_keyboard_host "${CMAKE_CURRENT_LIST_DIR}/test_keyboard_host.cpp"
+                    "${SCRIBE_INPUT_DIR}/keyboard_host.cpp" ${INPUT_SRCS}
+                    "${SCRIBE_HOST_DIR}/host_stubs.cpp")
+    target_include_directories(test_keyboard_host PRIVATE "${SCRIBE_HOST_DIR}")
+    target_link_libraries(test_keyboard_host PRIVATE Threads::Threads)
     add_scribe_test(test_keybinding "${CMAKE_CURRENT_LIST_DIR}/test_keybinding.cpp"
                     "${SCRIBE_INPUT_DIR}/keybinding.cpp" "${SCRIBE_INPUT_DIR}/key_event.cpp")
     # test_wifi_policy builds the policy of the WiFi connection, which has no I/O.

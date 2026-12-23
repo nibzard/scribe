@@ -5,7 +5,7 @@ The tracker on Forgejo is the source of the tasks: `https://git.aor.fyi/nibzard/
 that need the device, the measurements, and the questions for the owner. Write the date and
 the result next to a line when you do the check.
 
-The firmware is from `main` after 2026-12-22. Each check names the result that the device must
+The firmware is from `main` after 2026-12-23. Each check names the result that the device must
 show.
 
 ## Checks that need the device
@@ -92,6 +92,33 @@ The monitor sits between the battery and the device. On USB, the power is the po
 to the battery or that comes from it, not the power of the device. Each row of the table needs
 the device on the battery for this reason, and the USB-C power meter gives the power of the
 device on USB.
+
+### The USB keyboard (issues #29 and #36)
+
+The owner uses a Bluetooth keyboard. The USB keyboard on the USB-A port had no run on the
+device. Since 2026-12-23, the task of the USB keyboard does not end at a time-out, and `stop()`
+ends the task of the library. The host tests run the tasks on stand-ins. Do these checks with
+a USB keyboard on the USB-A port. Open the log with `idf.py monitor`:
+
+- [ ] Type a sentence: each key gives its character. Before the fix, the first key that was
+  down for more than 10 ms stopped each key until a restart.
+- [ ] Hold Left, Shift+Right, Ctrl+Left, and Shift+Down. The caret or the selection moves
+  continuously: the first repeat comes 0.5 s after the press, then one repeat each 35 ms.
+- [ ] Read the row "Internal RAM" on Settings → Diagnostics. Use **Send to Computer**
+  five times and read the row again. The keyboard answers after each send. The free memory
+  does not go down by about 7 KiB for each send.
+- [ ] Use USB drive mode five times. The keyboard answers after each session. The log has one
+  line "Keyboard host stopped" and one line "Keyboard host started" for each session, in
+  that order.
+- [ ] Start USB drive mode with the USB keyboard in the port, then end the mode. Write here
+  whether the keyboard answers without a new plug:
+- [ ] After a session of USB drive mode, put a device in the USB-A port. Write here whether
+  the port works with a device:
+- [ ] Take the keyboard out of the port while you type, then put it back. The log says "HID
+  keyboard disconnected" and then "Keyboard device opened". The keyboard types without a
+  restart.
+- [ ] The log has no line "Keyboard host is not initialized" and no line "The HID driver
+  gave an error" at the boot.
 
 ## Open work without an issue
 

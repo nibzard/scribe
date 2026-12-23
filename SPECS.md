@@ -994,7 +994,7 @@ scribe/
   - reports the characters that it cannot send
 
 ### Unit tests (hosted)
-`make -C test run` builds and runs the 23 test programs below in about one minute. They need
+`make -C test run` builds and runs the 24 test programs below in about one minute. They need
 ESP-IDF for Unity and cJSON, and no device.
 
 - `test_piece_table`: insert and delete, snapshots, compaction, a small piece list while typing
@@ -1007,6 +1007,7 @@ ESP-IDF for Unity and cJSON, and no device.
 - `test_ble_hid`: the devices that the Bluetooth keyboard accepts
 - `test_key_pipeline`: reports of the keyboard to key events, the repeat of a held key (also with Shift and Ctrl), the reset
 - `test_keybinding`: the shortcuts of the keyboard, text input, the selection word by word, and the clipboard
+- `test_keyboard_host`: the tasks of the USB keyboard host on stand-ins of FreeRTOS and of the USB host: the start, the stop, a held key, an error of the driver, and a keyboard that connects or leaves
 - `test_send_text`: the loop of "Send to Computer" on a fake of a computer, and what the Export screen shows after a send
 - `test_fonts`: the generated fonts have each character that the keyboard layouts type, and each font has a Latin font
 - `test_wifi_policy`: the two modes of the Wi-Fi, the on-demand holders, the backoff, the grace period

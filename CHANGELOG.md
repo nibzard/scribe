@@ -677,6 +677,28 @@ Bluetooth keyboard needs a check on the device.
   address has no run on it. The voltage and the percentage must be plausible, and the row
   "Battery power" must show a value (`TODO.md`, "The monitor of the battery").
 
+### Fixed: the tasks of the USB keyboard host (issue #36)
+- The task `kbd_host` ended at the first time-out of its wait. The defect came with the repeat
+  of a held key (#29): a held key makes the wait 10 ms. On a USB keyboard, the first key that
+  was down for more than 10 ms stopped each key until a restart. The Bluetooth keyboard does
+  not use this task, and no device showed the defect.
+- The task `kbd_host` never ends now. An error of the driver makes it wait one tick, and the
+  log gets one warning for a series of errors.
+- `stop()` did not end the tasks. The task `usb_lib` never ended, and the task `kbd_host` ended
+  only when a report came. Each session of the device mode made two tasks more. `stop()` ends
+  the task `usb_lib` now and waits up to one second for it.
+- `start()` made two tasks when `init()` failed. `start()` gives `ESP_ERR_INVALID_STATE` now and
+  makes no task.
+- `stop()` closes the keyboard and sends the release of each key that is down. A mutex protects
+  the pipeline of the keys between the task of the keyboard and the task that calls `stop()`.
+- `test_keyboard_host` has 13 tests for the lifecycle: the start, the stop, a held key, an error
+  of the driver, and a keyboard that connects or leaves. The test runs the two tasks step by
+  step on stand-ins of FreeRTOS and of the USB host (`test/host/freertos/`, `test/host/usb/`,
+  and `test/host/esp_timer.h`). The tests failed first on the old code (9 of 13). `make -C
+  test run` has 24 test programs with 549 tests.
+- **Check on the device:** no USB keyboard was on the device. Type, hold the arrow keys, and
+  use the device mode five times (`TODO.md`, "The USB keyboard").
+
 ## v0.2.0 - 2026-01-30
 ### Changed
 - Tightened the automation workflow to require PRs to link issues and close them after merge.

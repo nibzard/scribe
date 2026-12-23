@@ -260,7 +260,7 @@ idf.py -B build-wokwi -D SDKCONFIG=build-wokwi/sdkconfig -D SDKCONFIG_DEFAULTS="
 
 ### 3.1.1 Host Tests and Host Benchmark
 
-Host tests need no device. Twenty-two test programs with 522 tests run in about one minute.
+Host tests need no device. Twenty-four test programs with 549 tests run in about one minute.
 
 ```bash
 make -C test run
@@ -779,8 +779,12 @@ responsibilities and the core files to start with.
 - `components/scribe_input/key_event.*`: Normalized key event model + HID mapping.
 - `components/scribe_input/keymap.*`: Layout mapping (US, UK, DE, FR, HR) with UTF-8 characters.
 - `components/scribe_input/keybinding.*`: High-level shortcut mapping to app actions.
-- `components/scribe_input/keyboard_host.*`: USB host keyboard driver.
-- `components/scribe_input/keyboard_host_control.*`: USB host start/stop control.
+- `components/scribe_input/keyboard_host.*`: the USB host keyboard driver. The task `kbd_host`
+  comes with the first `start()` and never ends. The task `usb_lib` comes with `start()` and
+  ends with `stop()` (section 3.13). `test_keyboard_host` runs the two tasks on stand-ins of
+  FreeRTOS and of the USB host.
+- `components/scribe_input/keyboard_host_control.*`: the functions `keyboard_host_start()`,
+  `keyboard_host_stop()`, and `keyboard_host_is_running()` for the other components.
 - `components/scribe_input/space_hold_detector.*`: F1/HUD emulation via Space hold.
 - `components/scribe_input/key_repeater.*`: Auto-repeat of a held key.
 - `components/scribe_input/key_report_tracker.*`: Compares each USB key report with the report
@@ -877,12 +881,13 @@ responsibilities and the core files to start with.
 
 #### 3.6.12 Tests + CI + Meta
 - Unit tests live in `test/` (CMake + Makefile included). Run them with `make -C test run`.
-  Twenty-two test programs cover the editor, the piece table, undo/redo, line layout, the
+  Twenty-four test programs cover the editor, the piece table, undo/redo, line layout, the
   editor against a plain-string reference, the keybindings, the key maps, the key report
-  tracker, the generated fonts, the Bluetooth keyboard, the key pipeline, the loop of "Send to
-  Computer", the Wi-Fi policy, the queue of the cloud backup, the AI context, the number and
-  the time limit of an AI request, the save logic of the app, the text of the diagnostics
-  report, the requests of the storage task, and the storage code on a host card.
+  tracker, the generated fonts, the Bluetooth keyboard, the key pipeline, the tasks of the
+  USB keyboard host, the loop of "Send to Computer", the Wi-Fi policy, the queue of the cloud
+  backup, the AI context, the number and the time limit of an AI request, the save logic of the
+  app, the text of the diagnostics report, the requests of the storage task, and the storage
+  code on a host card.
 - Repo meta: `README.md`, `SPECS.md`, `DEVICE-SPECS.md`, `TODO.md`,
   `CONTRIBUTING.md`, `SECURITY.md`, `CODE_OF_CONDUCT.md`, `LICENSE`.
 - Logs and local build output: `build/`. The logs `idf_*.log` of a build are local artifacts.
@@ -1448,8 +1453,8 @@ They need LVGL and FreeRTOS, thus no host test builds them.
 |------|---------|----------|-------|------|
 | `ui_task` | `app_main.cpp` | 5 | 16 KiB | Owns LVGL and the editor. The only reader of `g_event_queue`. |
 | `storage_task` | `app_main.cpp` | 3 | 12 KiB | The work on the card. The only reader of `g_storage_queue`. |
-| `kbd_host` | `keyboard_host.cpp` | 5 | 4 KiB | Reads the USB keyboard. |
-| `usb_lib` | `keyboard_host.cpp` | 4 | 3 KiB | The USB host stack. |
+| `kbd_host` | `keyboard_host.cpp`, at the first `start()` | 5 | 4 KiB | Reads the USB keyboard. The task never ends. |
+| `usb_lib` | `keyboard_host.cpp`, at each `start()` | 4 | 3 KiB | Gives the events of the USB port to the library. `stop()` ends the task. |
 | `nimble_host` | `ble_keyboard.cpp` | The configuration of NimBLE | The configuration of NimBLE | The Bluetooth host. |
 | `wifi_mgr` | `wifi_manager.cpp` | 4 | 4 KiB | Scan, connect, and reconnect. |
 | `backup_sync` | `github_backup.cpp` | 2 | 12 KiB | The upload of the cloud backup. |
@@ -1657,7 +1662,8 @@ Processing Unit) in that state. The numbers come from the code. The device must 
 | Task `imu_task` | 4 | One read of the BMI270 each 250 ms. |
 | Power manager | 1/60 | A timer looks for the automatic sleep each minute. |
 | The main task | 0.1 | The battery each 10 s. |
-| Task `kbd_host` | 0 | The task blocks in `usb_host_lib_handle_events()`. It polls each 10 ms only while a key repeats. |
+| Task `kbd_host` | 0 | The task blocks in `hid_host_handle_events()`. It polls each 10 ms only while a key repeats. |
+| Task `usb_lib` | 0 | The task blocks in `usb_host_lib_handle_events()`. |
 | Task `storage_task`, task `wifi_mgr` | 0 | Each task blocks on its queue. |
 | Task `backup_sync` | 0 | The task blocks on its queue when the queue is empty. It polls only when work is in the queue. |
 
@@ -1729,6 +1735,37 @@ extends the selection. A held Ctrl+Left jumps from word to word. A held Ctrl+Shi
 selects one word for each repeat (`EditorCore::moveCursorWordSelect()`). `SPECS.md` section 4.2
 has the text for the user.
 
+#### The USB keyboard host (issue #36)
+
+`KeyboardHost` in `components/scribe_input/keyboard_host.{h,cpp}` has two tasks. The task
+`kbd_host` asks the HID (Human Interface Device) driver for the reports and polls the repeat of
+the held keys. The task `usb_lib` gives the events of the USB port to the USB host library.
+`keyboard_host_control.*` has the C functions for the other components: `keyboard_host_start()`,
+`keyboard_host_stop()`, and `keyboard_host_is_running()`.
+
+- `init()` installs the USB host library and the HID driver one time. `start()` without
+  `init()` gives `ESP_ERR_INVALID_STATE` and makes no task.
+- `start()` makes the task `kbd_host` when that task is not there. The task never ends: the
+  driver gives no way to wake a task that waits for events without a time limit.
+- `start()` makes the task `usb_lib`, and `stop()` ends that task. `stop()` makes its wait
+  return and waits up to one second. After that time, `stop()` gives `ESP_ERR_TIMEOUT`.
+- `stop()` closes the keyboard. Each key that is down sends its release.
+- Between `stop()` and the next `start()`, the library gets no event. A keyboard that comes on
+  the port opens after the next `start()`. A report that the driver gives in that time gives
+  no key.
+
+The callers are `app_main.cpp` (`init()` and `start()` at the boot) and the device mode:
+`send_to_computer.cpp` and `usb_msc_device.cpp` stop the host before the install of TinyUSB and
+start it at the end.
+
+Before 2026-12-23, the task `kbd_host` ended at the first time-out of its wait. The defect came
+with #29: a held key makes the wait 10 ms. Thus on a USB keyboard, one key that was down for
+more than 10 ms stopped each key until a restart. `stop()` did not end the two tasks: the task
+`usb_lib` never ended, and the task `kbd_host` ended only when a report came. Each `start()`
+made two tasks more. `start()` also made the tasks without `init()`. `test_keyboard_host` has
+13 tests for the lifecycle of the host. The tests failed first on the old code (9 of 13). No
+USB keyboard was on the device: `TODO.md` has the checks.
+
 #### The open changes of the power use
 
 Each change needs the measurement before it and after it, at the same brightness and in the same
@@ -1749,9 +1786,11 @@ of the peripherals.
 #### What the host tests verify and what the device must measure
 
 The host tests verify the decisions: the repeat of a held key with its modifiers
-(`test_key_pipeline`, `test_keybinding`), the selection word by word (`test_editor_core`), and
-the rules of the Wi-Fi policy (`test_wifi_policy`). They do not run FreeRTOS, the USB host, the
-Bluetooth keyboard, or the sleep.
+(`test_key_pipeline`, `test_keybinding`), the selection word by word (`test_editor_core`), the
+rules of the Wi-Fi policy (`test_wifi_policy`), and the lifecycle of the tasks of the USB
+keyboard host (`test_keyboard_host`). The last test runs the two tasks step by step on stand-ins
+of FreeRTOS and of the USB host. No test runs the real FreeRTOS, the USB host, the Bluetooth
+keyboard, or the sleep.
 
 The Diagnostics screen shows the temperature of the SoC (System on a Chip), the battery in
 percent, the state of the charge, the voltage of the cell, and the power and the current of the

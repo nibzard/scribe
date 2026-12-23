@@ -743,3 +743,18 @@ Notes of step 11 (the responsibilities of the tasks):
   gives two identifiers of the die (0x2260 and 0x2261), and the code accepted one. It gives the
   time of the first result with averaging: 16 pairs of conversions take 35.2 ms, and the code
   waited 30 ms. A comment in the driver of a vendor can be wrong too: read the data sheet.
+- **Read each return value of a function of a vendor before a loop that ends on an error.**
+  The task of the USB keyboard ended when `hid_host_handle_events()` gave a result other
+  than `ESP_OK`. The function also gives `ESP_ERR_TIMEOUT` when no report comes in the time
+  of the wait. The defect came with the repeat of a held key (#29), which made the wait short.
+  No device showed it: the owner uses a Bluetooth keyboard. A loop on a function of a vendor
+  needs a test with a stand-in that gives each result of the source.
+- **A fake of a test keeps its state from the start of the test.** The first fake of
+  FreeRTOS set the counter of the deleted tasks to zero at each `xTaskCreate`, and two
+  tests read the counter from the start of the test. The tests failed with a correct
+  firmware. Count what the tests compare, and use a flag for the state of one task.
+- **The two USB stacks of the firmware use one controller.** On the ESP32-P4, TinyUSB takes
+  the high-speed port and the USB host library takes controller 0: the same registers and
+  the same interrupt source. The firmware stops the keyboard host before each session of
+  the device mode. Read the configuration of each stack before you say that two stacks can
+  run together.
