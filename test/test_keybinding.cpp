@@ -370,6 +370,28 @@ void test_held_key_repeats_only_text_and_movement(void) {
     TEST_ASSERT_EQUAL_STRING("", r.inserted.c_str());
 }
 
+// The tests above cover a held Shift+Right. The other arrows follow the repeat in the same
+// way: Shift and an arrow select by character and by line, Ctrl and Left or Right jumps by
+// word, and Ctrl, Shift and an arrow selects by word.
+void test_held_keys_select_and_jump_by_word(void) {
+    Recorder r;
+    auto repeated = [](KeyEvent event) {
+        event.repeat = true;
+        return event;
+    };
+
+    TEST_ASSERT_TRUE(r.dispatcher.processEvent(repeated(Recorder::press(K::LEFT, false, true))));
+    TEST_ASSERT_TRUE(r.dispatcher.processEvent(repeated(Recorder::press(K::UP, false, true))));
+    TEST_ASSERT_TRUE(r.dispatcher.processEvent(repeated(Recorder::press(K::DOWN, false, true))));
+    TEST_ASSERT_TRUE(r.dispatcher.processEvent(repeated(Recorder::press(K::RIGHT, true))));
+    TEST_ASSERT_TRUE(r.dispatcher.processEvent(repeated(Recorder::press(K::LEFT, true, true))));
+    TEST_ASSERT_TRUE(r.dispatcher.processEvent(repeated(Recorder::press(K::RIGHT, true, true))));
+    TEST_ASSERT_EQUAL_STRING(
+        "select_left select_up select_down word_right select_word_left select_word_right",
+        r.sequence().c_str());
+    TEST_ASSERT_EQUAL_STRING("", r.inserted.c_str());
+}
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_text_input);
@@ -389,5 +411,6 @@ int main(void) {
     RUN_TEST(test_altgr_is_never_a_shortcut);
     RUN_TEST(test_shortcut_without_callback);
     RUN_TEST(test_held_key_repeats_only_text_and_movement);
+    RUN_TEST(test_held_keys_select_and_jump_by_word);
     return UNITY_END();
 }

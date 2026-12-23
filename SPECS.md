@@ -1006,7 +1006,7 @@ ESP-IDF for Unity and cJSON, and no device.
 - `test_key_report_tracker`: the keys that a report of the keyboard pressed and released, and the repeat timing
 - `test_ble_hid`: the devices that the Bluetooth keyboard accepts
 - `test_key_pipeline`: reports of the keyboard to key events, the repeat of a held key (also with Shift and Ctrl), the reset
-- `test_keybinding`: the shortcuts of the keyboard, text input, the selection word by word, and the clipboard
+- `test_keybinding`: the shortcuts of the keyboard, text input, the selection word by word, the keys that follow the repeat of a held key, and the clipboard
 - `test_keyboard_host`: the tasks of the USB keyboard host on stand-ins of FreeRTOS and of the USB host: the start, the stop, a held key, an error of the driver, and a keyboard that connects or leaves
 - `test_send_text`: the loop of "Send to Computer" on a fake of a computer, and what the Export screen shows after a send
 - `test_fonts`: the generated fonts have each character that the keyboard layouts type, and each font has a Latin font

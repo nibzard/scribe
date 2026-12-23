@@ -260,7 +260,7 @@ idf.py -B build-wokwi -D SDKCONFIG=build-wokwi/sdkconfig -D SDKCONFIG_DEFAULTS="
 
 ### 3.1.1 Host Tests and Host Benchmark
 
-Host tests need no device. Twenty-four test programs with 549 tests run in about one minute.
+Host tests need no device. Twenty-four test programs with 550 tests run in about one minute.
 
 ```bash
 make -C test run
@@ -1741,6 +1741,21 @@ The repeat event has the modifiers of the last report of the keyboard. A held Sh
 extends the selection. A held Ctrl+Left jumps from word to word. A held Ctrl+Shift+Right
 selects one word for each repeat (`EditorCore::moveCursorWordSelect()`). `SPECS.md` section 4.2
 has the text for the user.
+
+The table maps each line of "Done when" in the issue to the host tests that prove the line.
+
+| Line of the issue | Host tests |
+|-------------------|------------|
+| Left, Right, Up, and Down repeat after a delay | `test_repeater_starts_after_delay`, `test_repeater_stops_on_release`, `test_repeater_last_key_wins`, `test_repeater_ignores_keys_that_do_not_repeat` (`test_key_report_tracker`). `test_pipeline_repeats_a_held_key`, `test_pipeline_repeats_a_held_arrow_with_its_modifiers`, `test_pipeline_reset_forgets_the_keys_and_the_repeat` (`test_key_pipeline`). |
+| Shift and an arrow select by character and by line for each repeat | `test_held_key_repeats_only_text_and_movement`, `test_held_keys_select_and_jump_by_word` (`test_keybinding`). `test_modifier_changes_the_repeated_text` (`test_key_pipeline`). |
+| Ctrl+Left and Ctrl+Right jump by word | `test_move_cursor_word`, `test_utf8_word_motion`, `test_word_motion_with_typographic_punctuation` (`test_editor_core`). `test_held_key_repeats_only_text_and_movement`, `test_held_keys_select_and_jump_by_word` (`test_keybinding`). |
+| Ctrl+Shift+Left and Ctrl+Shift+Right select by word | `test_move_cursor_word_select`, `test_move_cursor_word_select_from_the_middle_of_a_word`, `test_utf8_word_select` (`test_editor_core`). `test_ctrl_shift_arrows_select_word_by_word`, `test_held_keys_select_and_jump_by_word` (`test_keybinding`). |
+| The other shortcuts do not change | `test_held_key_repeats_only_text_and_movement` (`test_keybinding`): a command gets no repeat. |
+| The task of the USB keyboard stays alive while a key repeats | `test_a_held_key_keeps_the_task_and_gets_its_repeats` (`test_keyboard_host`). |
+
+No host test runs a screen with a held key. `UIApp::handleKeyEvent()` is the one entry of each
+key event: it refuses the repeats that `KeyEvent::canRepeat()` refuses before it gives an event
+to a screen. Thus each screen gets the same repeats. `TODO.md` has the checks on the device.
 
 #### The USB keyboard host (issue #36)
 

@@ -719,6 +719,16 @@ Bluetooth keyboard needs a check on the device.
   port stay on in the sleep in the default firmware, thus the saving can come from the power
   of the port with a device in it. `TODO.md` has the procedure and the two rows of the table.
 
+### Tests: the held keys that select and jump by word (issue #29)
+- `test_keybinding` has one test more. A held Shift+Left, Shift+Up, Shift+Down, Ctrl+Right,
+  Ctrl+Shift+Left, and Ctrl+Shift+Right follows the repeat. The tests before covered a held
+  Shift+Right and a held Ctrl+Left. The behavior was right: the test pins it.
+- `DOCS.MD` section 3.13 has a table that maps each line of the issue to its host tests. No
+  host test runs a screen with a held key.
+- `make -C test run` has 24 test programs with 550 tests.
+- **Check on the device:** hold the keys on a USB keyboard and on a Bluetooth keyboard
+  (`TODO.md`, "Keys and power" and "The USB keyboard").
+
 ## v0.2.0 - 2026-01-30
 ### Changed
 - Tightened the automation workflow to require PRs to link issues and close them after merge.
