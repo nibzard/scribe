@@ -1,6 +1,7 @@
 #pragma once
 
 #include <esp_err.h>
+#include "sdkconfig.h"
 #include <functional>
 #include <atomic>
 #include <freertos/FreeRTOS.h>
@@ -91,6 +92,14 @@ public:
 
     // Stop activity monitoring
     esp_err_t stopActivityMonitoring();
+
+#if CONFIG_SCRIBE_DIM_DOZE
+    // The level of the backlight after the time without input: the level of the user, the
+    // level of Dim, or 0 in Doze (`BacklightPolicy`). Dim and Doze follow the automatic
+    // sleep: they are on when that sleep is on and is not blocked. The UI task calls the
+    // function after each event.
+    int backlightPercentAfterIdle(int user_percent) const;
+#endif
 
 private:
     PowerManager()

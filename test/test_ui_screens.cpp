@@ -759,6 +759,68 @@ void test_settings_a_drag_in_the_list_accepts_the_option_in_the_middle(void) {
     TEST_ASSERT_FALSE(probe.screen.pickerActive());
 }
 
+// In Doze, the screen is dark (issue #38). The app refuses a touch in Doze in its callback on
+// the input device: the touch turns the backlight on, and it does not click the object under
+// the finger. The test pins the rules of LVGL that the app relies on:
+//
+// - An event of the input device goes to the callbacks of the device first, then to the object.
+//   In a callback of the device, `lv_indev_active()` is the device, and `lv_event_get_indev()`
+//   is the object under the finger. A call of `lv_indev_wait_release()` with that value writes
+//   into the object.
+// - `lv_indev_stop_processing()` keeps the press from the object, and
+//   `lv_indev_wait_release()` ends the touch without a click. Without these calls, the same
+//   touch accepts the option (the two tests before).
+void test_settings_a_refused_touch_does_not_click(void) {
+    SettingsProbe probe;
+    probe.screen.openPicker("keyboard_layout");
+    lv_obj_t* roller = probe.screen.pickerRoller();
+    int x = 0;
+    int y = 0;
+    ui_test::center(roller, x, y);
+    struct Rule {
+        int presses = 0;  // The events LV_EVENT_PRESSED of the input device
+        int presses_on_object = 0;  // The events LV_EVENT_PRESSED of the roller
+        const void* param = nullptr;  // The param of the first event of the input device
+    } rule;
+    lv_indev_add_event_cb(
+        ui_test::touchPointer(),
+        [](lv_event_t* event) {
+            auto* rule = static_cast<Rule*>(lv_event_get_user_data(event));
+            ++rule->presses;
+            rule->param = lv_event_get_param(event);
+            // The app refuses a touch only in Doze: the first touch here.
+            if (rule->presses == 1) {
+                lv_indev_stop_processing(lv_indev_active());
+                lv_indev_wait_release(lv_indev_active());
+            }
+        },
+        LV_EVENT_PRESSED, &rule);
+    lv_obj_add_event_cb(
+        roller,
+        [](lv_event_t* event) {
+            ++static_cast<Rule*>(lv_event_get_user_data(event))->presses_on_object;
+        },
+        LV_EVENT_PRESSED, &rule);
+    const int third = y + 2 * rowPitch(roller);
+    // The point is the third option, as in the test before.
+    ui_test::tap(x, third);
+    ui_test::runFor(200);
+    // The param of the event of the input device is the object under the finger.
+    TEST_ASSERT_EQUAL_PTR(roller, rule.param);
+    // The input device got one press. The roller got none, and no option is accepted.
+    TEST_ASSERT_EQUAL_INT(1, rule.presses);
+    TEST_ASSERT_EQUAL_INT(0, rule.presses_on_object);
+    TEST_ASSERT_EQUAL_INT(0, static_cast<int>(probe.changes.size()));
+    TEST_ASSERT_TRUE(probe.screen.pickerActive());
+    // The touch that follows is a normal touch: the refusal is for one touch.
+    ui_test::tap(x, third);
+    ui_test::runFor(100);
+    TEST_ASSERT_EQUAL_INT(2, rule.presses);
+    TEST_ASSERT_EQUAL_INT(1, rule.presses_on_object);
+    TEST_ASSERT_EQUAL_INT(1, static_cast<int>(probe.changes.size()));
+    TEST_ASSERT_FALSE(probe.screen.pickerActive());
+}
+
 // ============================================================================
 // The menu
 // ============================================================================
@@ -2656,6 +2718,7 @@ int main(void) {
     RUN_TEST(test_the_font_size_steps_through_the_sizes_of_the_fonts);
     RUN_TEST(test_settings_a_touch_on_an_option_accepts_it);
     RUN_TEST(test_settings_a_drag_in_the_list_accepts_the_option_in_the_middle);
+    RUN_TEST(test_settings_a_refused_touch_does_not_click);
     RUN_TEST(test_menu_starts_at_the_first_item_and_runs_it);
     RUN_TEST(test_menu_selection_wraps);
     RUN_TEST(test_menu_has_keyboard_layout_next_to_settings);

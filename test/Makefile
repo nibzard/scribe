@@ -51,7 +51,8 @@ STORAGE_FLAGS = -I$(STORAGE_DIR) -I$(HOST_DIR) -I$(IDF_PATH)/components/json/cJS
 TESTS = test_piece_table test_undo_stack test_editor_core test_line_layout test_editor_agreement \
         test_keymap test_key_report_tracker test_ble_hid test_key_pipeline test_keyboard_host \
         test_keybinding \
-        test_send_text test_fonts test_wifi_policy test_backup_queue test_ai_context \
+        test_send_text test_fonts test_wifi_policy test_backlight_policy test_backup_queue \
+        test_ai_context \
         test_ai_request test_save_coordinator test_diagnostics_report \
         test_storage_request test_ina226 \
         test_file_utils test_storage_recovery test_storage_metadata
@@ -120,6 +121,11 @@ test_fonts: test_fonts.cpp
 
 # test_wifi_policy builds the policy of the WiFi connection, which has no I/O.
 test_wifi_policy: test_wifi_policy.cpp $(SERVICES_DIR)/wifi_policy.cpp
+	$(CXX) $(CXXFLAGS) -o $@ $^ $(UNITY_OBJ)
+
+# test_backlight_policy builds the levels of Dim and Doze: the backlight after a time without
+# input. The policy has no I/O.
+test_backlight_policy: test_backlight_policy.cpp $(SERVICES_DIR)/backlight_policy.cpp
 	$(CXX) $(CXXFLAGS) -o $@ $^ $(UNITY_OBJ)
 
 # test_backup_queue builds the queue of the cloud backup, which has no I/O. The tests play the

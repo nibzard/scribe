@@ -151,6 +151,10 @@ else()
     # test_wifi_policy builds the policy of the WiFi connection, which has no I/O.
     add_scribe_test(test_wifi_policy "${CMAKE_CURRENT_LIST_DIR}/test_wifi_policy.cpp"
                     "${SCRIBE_SERVICES_DIR}/wifi_policy.cpp")
+    # test_backlight_policy builds the levels of Dim and Doze: the backlight after a time
+    # without input. The policy has no I/O.
+    add_scribe_test(test_backlight_policy "${CMAKE_CURRENT_LIST_DIR}/test_backlight_policy.cpp"
+                    "${SCRIBE_SERVICES_DIR}/backlight_policy.cpp")
     # test_backup_queue builds the queue of the cloud backup, which has no I/O.
     add_scribe_test(test_backup_queue "${CMAKE_CURRENT_LIST_DIR}/test_backup_queue.cpp"
                     "${SCRIBE_SERVICES_DIR}/backup_queue.cpp")

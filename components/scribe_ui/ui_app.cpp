@@ -301,7 +301,7 @@ esp_err_t UIApp::init() {
         if (lvgl_port_enabled_) {
             lvgl_ready_ = true;
         }
-        MIPIDSI::setBacklight(50);
+        writeBacklight(50);
 
 #if !defined(CONFIG_SCRIBE_WOKWI_SIM) || !CONFIG_SCRIBE_WOKWI_SIM
         auto attach_touch = [&](lv_indev_read_cb_t read_cb) {
@@ -332,9 +332,26 @@ esp_err_t UIApp::init() {
                 indev,
                 [](lv_event_t* e) {
                     UIApp* app = static_cast<UIApp*>(lv_event_get_user_data(e));
-                    if (app) {
-                        app->noteUserInput();
+                    if (!app) {
+                        return;
                     }
+#if CONFIG_SCRIBE_DIM_DOZE
+                    // In Doze the screen is dark. The touch turns the backlight on, and it
+                    // does not click the object under the finger: the object does not get the
+                    // press, and the touch ends without a click. This is an event of the input
+                    // device. There `lv_indev_active()` is the input device, and
+                    // `lv_event_get_indev()` is the object under the finger: a call of
+                    // `lv_indev_wait_release()` with that value writes into the object.
+                    if (app->isInDoze()) {
+                        lv_indev_stop_processing(lv_indev_active());
+                        lv_indev_wait_release(lv_indev_active());
+                    }
+#endif
+                    app->noteUserInput();
+#if CONFIG_SCRIBE_DIM_DOZE
+                    // The backlight returns to the level of the user now, not at the next tick.
+                    app->runOnUi([app]() { app->applyIdleBacklight(); });
+#endif
                 },
                 LV_EVENT_PRESSED, this);
         };
@@ -403,7 +420,7 @@ esp_err_t UIApp::init() {
     // diagnostics say that size.
     settings_.font_size = Theme::nearestEditorFontSize(settings_.font_size);
     PowerManager::getInstance().setWakeCallback([this]() {
-        MIPIDSI::setBacklight(settings_.brightness);
+        writeBacklight(settings_.brightness);
     });
 
     bool lvgl_locked = false;
@@ -1748,6 +1765,31 @@ void UIApp::noteUserInput() {
     PowerManager::getInstance().resetActivityTimer();
     ++input_generation_;
 }
+
+void UIApp::writeBacklight(int percent) {
+    MIPIDSI::setBacklight(percent);
+#if CONFIG_SCRIBE_DIM_DOZE
+    backlight_level_ = percent;
+#endif
+}
+
+#if CONFIG_SCRIBE_DIM_DOZE
+void UIApp::applyIdleBacklight() {
+    // "Send to Computer" shows its progress on the screen: the user must see it.
+    if (export_in_progress_) {
+        return;
+    }
+    // The function runs on the UI task after each event. It writes only a change of the level.
+    const int target = PowerManager::getInstance().backlightPercentAfterIdle(settings_.brightness);
+    if (target != backlight_level_) {
+        writeBacklight(target);
+    }
+}
+
+bool UIApp::isInDoze() const {
+    return backlight_level_ == 0 && settings_.brightness > 0;
+}
+#endif
 
 void UIApp::enqueueAIEvent(uint32_t request_id, AIEvent* event) {
     if (!event) {
@@ -3168,7 +3210,7 @@ void UIApp::applySettings() {
         editor_screen_->setEditorMargin(Theme::scalePx(base_margin));
         editor_screen_->setTypewriterMode(settings_.typewriter_mode);
     }
-    MIPIDSI::setBacklight(settings_.brightness);
+    writeBacklight(settings_.brightness);
     setKeyboardLayout(intToLayout(settings_.keyboard_layout));
     // The policy of the WiFi decides when the WiFi is on. The next tick acts on the mode.
     wifi_policy_.setMode(settings_.wifi_mode == WifiMode::Auto ? WiFiPolicy::Mode::Auto
@@ -3215,7 +3257,7 @@ void UIApp::adjustBrightness(int delta) {
     }
     settings_.brightness = next;
     markSettingsDirty();
-    MIPIDSI::setBacklight(settings_.brightness);
+    writeBacklight(settings_.brightness);
     if (settings_screen_) {
         settings_screen_->setSettings(settings_);
     }

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <esp_err.h>
+#include "sdkconfig.h"
 #include <freertos/FreeRTOS.h>
 #include <freertos/queue.h>
 #include <freertos/task.h>
@@ -288,6 +289,13 @@ public:
     // Applies the policy of the WiFi: starts or stops the WiFi for a request, the schedule,
     // or the end of the work. The periodic work of the UI task calls it.
     void tickWiFiPolicy();
+#if CONFIG_SCRIBE_DIM_DOZE
+    // Dim and Doze: the backlight follows the time without input. The periodic work of the
+    // UI task calls the function, and a touch calls it through `runOnUi`.
+    void applyIdleBacklight();
+    // True in Doze: the backlight is off while the level of the user is not 0.
+    bool isInDoze() const;
+#endif
     void setRecoveredContent(const std::string& project_id, std::string content, bool valid);
     // True while a complete text of a save that did not end waits for the decision of the
     // user. A save does not start then.
@@ -561,6 +569,13 @@ private:
     void updateFindMatches();
     void jumpToFindMatch(int direction);
     void adjustBrightness(int delta);
+    // Write the level of the backlight. Each write of the backlight of this class goes
+    // through this function.
+    void writeBacklight(int percent);
+#if CONFIG_SCRIBE_DIM_DOZE
+    // The last level that `writeBacklight` wrote
+    int backlight_level_ = 50;
+#endif
     void showToastInternal(const char* message, uint32_t duration_ms);
     // A screen changed one setting: the new value goes in the settings, then the settings are
     // dirty and they apply.

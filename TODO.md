@@ -59,6 +59,8 @@ cable to a computer changes the sleep: the device may not sleep.
 | Boot | From the reset to the editor, the mean of 30 s | | |
 | Editor without input | 1 min after the last key | | |
 | Editor without input | 5 min after the last key, Auto-sleep Off | | |
+| Editor in Dim | 2 min after the last key, the firmware of `sdkconfig.dim-doze` | | |
+| Editor in Doze | 4 min after the last key, Auto-sleep at 5 min, the firmware of `sdkconfig.dim-doze` | | |
 | Typing | A sentence each 2 s, the mean of 1 min | | |
 | Light sleep | 1 min after Menu → Sleep | | |
 | Light sleep | The same, with a USB keyboard in the USB-A port | | |
@@ -142,6 +144,32 @@ a USB keyboard on the USB-A port. Open the log with `idf.py monitor`:
 The option that stops the USB host in the light sleep has its own checks under the table of the
 power measurements (`sdkconfig.usb-off`).
 
+### Dim and Doze (issue #38)
+
+The firmware of `sdkconfig.dim-doze` lowers the backlight without input: after one minute,
+the backlight goes to 30 percent of the level of the user (5 percent at the least), and after
+three minutes it is off (Doze). The device stays awake. Dim and Doze are on when the automatic
+sleep is on. The times and the levels come from the design of 2026-12-20. Build the firmware
+with `idf.py -B build-dim-doze -D SDKCONFIG=build-dim-doze/sdkconfig -D "SDKCONFIG_DEFAULTS=sdkconfig.defaults;sdkconfig.dim-doze" build`,
+then flash it with `idf.py -B build-dim-doze flash`. The default firmware comes back with
+`idf.py flash`. With the firmware of `sdkconfig.dim-doze`, do these checks:
+
+- [ ] Wait one minute without input: the backlight goes down. Wait until the third
+  minute: the backlight goes off. Write here the time of each change:
+- [ ] Press a key in Doze. The backlight comes back at once, and the key goes into the
+  document. Write here the time from the key to the light:
+- [ ] Touch the screen in Doze. The backlight comes back, and the touch does nothing: a
+  button under the finger does not run, and a row of a list is not accepted.
+- [ ] Touch the screen in Dim. The touch is a normal touch.
+- [ ] Set Auto-sleep to Off and wait five minutes. The backlight does not change.
+- [ ] Start USB drive mode and wait five minutes. The backlight does not change.
+- [ ] Use Menu → Sleep, then wake the device. The backlight is at the level of the settings.
+- [ ] Set the brightness to 3. After one minute, the backlight stays at that level.
+- [ ] Start **Send to Computer** and leave the device. The backlight stays on during the send.
+- [ ] Ten cycles of Dim, Doze, and a key. The document, the keyboard, the touch, the display,
+  the card, and the Wi-Fi work after each cycle (step 12 of the plan).
+- [ ] The two rows of the table above.
+
 ## Open work without an issue
 
 Each line has the file or the document with the details.
@@ -167,6 +195,9 @@ Each line has the file or the document with the details.
 - **The save logic.** The decisions are in `main/save_coordinator.h` with tests. The glue on the
   UI task stays in `app_main.cpp`. `export_in_progress_` is shared by the export to the card and
   Send to Computer.
+- **The sleep during a send.** Only USB drive mode blocks the automatic sleep (`setSleepBlocked`).
+  A "Send to Computer" that lasts longer than the time of the automatic sleep does not block it.
+  The device can sleep during the send.
 - **The audio.** `AudioManager` has no caller.
 - **The reset reason.** No code of the firmware records `esp_reset_reason()`.
 - **The task watchdog.** `CONFIG_ESP_TASK_WDT_PANIC` is off.
@@ -219,6 +250,18 @@ Each line has the file or the document with the details.
   version of the action for Node.js 24?
 - **The release.** The changes under "Unreleased" in `CHANGELOG.md` wait for the checks on the
   device. `PROJECT_VER` is 0.2.0.
+- **Dim and Doze (issue #38).** The times (1 minute and 3 minutes) and the levels (30
+  percent with 5 percent at the least, then off) come from the design of 2026-12-20. No
+  measurement confirms them. Keep them, or change them after the table has the numbers?
+  Three questions follow.
+  - Must the first key in Doze only turn the screen on? The code puts the key into the
+    document, and a user who types without looking loses no text.
+  - Must Doze also put the panel of the display to sleep? On the Tab5, the driver changes
+    one GPIO only. The framebuffer may be lost, and the wake may be slow.
+  - Is Dim useful with the automatic sleep at 5 minutes? Doze then lasts 2 minutes.
+- **A screen that changes without input.** Dim and Doze count the input of the user only.
+  An answer of the AI that arrives after one minute makes the screen dim while the user
+  reads. Keep it, or must a change of the screen count as activity?
 
 ## The old entries of this file
 

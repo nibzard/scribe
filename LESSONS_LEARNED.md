@@ -758,3 +758,15 @@ Notes of step 11 (the responsibilities of the tasks):
   the same interrupt source. The firmware stops the keyboard host before each session of
   the device mode. Read the configuration of each stack before you say that two stacks can
   run together.
+- **In a callback of the input device, `lv_event_get_indev()` is not the device.** The
+  callback of a touch for Dim and Doze called `lv_indev_wait_release(lv_event_get_indev(e))`.
+  For an event of the input device, that function gives the object under the finger,
+  because the object is the param of the event. The call set one bit in the roller of the
+  Settings screen, and the test of the screens stopped with a segmentation fault. The code
+  for the device had the same line, and no device ran it. Use `lv_indev_active()` in that
+  callback. A test that mirrors a callback of the app with its own callback proves a rule
+  of the library only when it uses the same functions as the app.
+- **A hardware watchpoint of GDB does not stop on this host.** GDB accepts `watch`, and
+  the program changes the byte without a stop. A program of ten lines showed it. When a
+  byte of the memory changes without a reason, step the source lines in a loop (`while`
+  with `next`) and read the byte after each step.

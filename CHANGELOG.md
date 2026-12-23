@@ -729,6 +729,29 @@ Bluetooth keyboard needs a check on the device.
 - **Check on the device:** hold the keys on a USB keyboard and on a Bluetooth keyboard
   (`TODO.md`, "Keys and power" and "The USB keyboard").
 
+### Added: Dim and Doze, the backlight without input (issue #38)
+- The option `CONFIG_SCRIBE_DIM_DOZE` is off by default. The file `sdkconfig.dim-doze` turns
+  it on for a build with its own folder. After one minute without input, the backlight goes to
+  30 percent of the level of the user (5 percent at the least). After three minutes, the
+  backlight is off: Doze. The device stays awake.
+- A key gives the level of the user back, and the key acts normally. A touch in Doze only
+  turns the backlight on: the object under the finger does not get the press, and the touch
+  ends without a click.
+- Dim and Doze follow the automatic sleep. They are on when that sleep is on and is not
+  blocked.
+- `BacklightPolicy` (`components/scribe_services/backlight_policy.*`) has the rule. It has no
+  I/O. `test_backlight_policy` has 10 tests, and a test of the screens verifies the refusal of
+  a touch. `make -C test run` builds 25 test programs with 560 tests.
+- The default firmware does not contain the rule. Each write of the backlight in `ui_app.cpp`
+  goes through `UIApp::writeBacklight()`.
+- Build the firmware of the measurement with
+  `idf.py -B build-dim-doze -D SDKCONFIG=build-dim-doze/sdkconfig -D "SDKCONFIG_DEFAULTS=sdkconfig.defaults;sdkconfig.dim-doze" build`.
+  The build passes with 0 warnings. `scribe.bin` is 5,671,312 bytes. The default firmware is
+  5,670,768 bytes and has no symbol of `BacklightPolicy`.
+- **Check on the device:** the option is compiled and not measured. The times and the levels
+  come from the design of 2026-12-20. `TODO.md` has the procedure, the checks, the two rows of
+  the table, and the questions.
+
 ## v0.2.0 - 2026-01-30
 ### Changed
 - Tightened the automation workflow to require PRs to link issues and close them after merge.

@@ -164,6 +164,10 @@ The rows of the Settings screen, in order:
 - Keyboard layout: US (English) / UK (English) / German (QWERTZ) / French (AZERTY) / Croatian (QWERTZ). A new device has US. A key types the character of the selected layout, with Caps Lock, dead keys, and AltGr (right Alt). A held key repeats after 0.5 s, then every 35 ms. Ctrl, Cmd, or Alt (without AltGr) turns a key into a shortcut; the key types no character.
 - Auto-sleep: Off / 5 min / 15 min / 30 min
 - Brightness. Also Ctrl+Shift+↑ and Ctrl+Shift+↓.
+  Dim and Doze is not a setting. It comes with the option of an experiment
+  (`CONFIG_SCRIBE_DIM_DOZE`, off by default): after one minute without input, the backlight goes
+  to 30 percent of the level of the user, and after three minutes it is off. A key or a touch
+  gives the level of the user back. `DOCS.MD` section 3.13 has the facts.
 - Advanced (collapsed):
   - Wi‑Fi (on/off, scan, password)
   - Storage (status, format as FAT32)
@@ -994,7 +998,7 @@ scribe/
   - reports the characters that it cannot send
 
 ### Unit tests (hosted)
-`make -C test run` builds and runs the 24 test programs below in about one minute. They need
+`make -C test run` builds and runs the 25 test programs below in about one minute. They need
 ESP-IDF for Unity and cJSON, and no device.
 
 - `test_piece_table`: insert and delete, snapshots, compaction, a small piece list while typing
@@ -1011,6 +1015,7 @@ ESP-IDF for Unity and cJSON, and no device.
 - `test_send_text`: the loop of "Send to Computer" on a fake of a computer, and what the Export screen shows after a send
 - `test_fonts`: the generated fonts have each character that the keyboard layouts type, and each font has a Latin font
 - `test_wifi_policy`: the two modes of the Wi-Fi, the on-demand holders, the backoff, the grace period
+- `test_backlight_policy`: the level of the backlight after a time without input: the level of the user, Dim, and Doze (issue #38)
 - `test_backup_queue`: the rules of the cloud backup
 - `test_ai_context`: the text that goes into a request of the writing assistant
 - `test_ai_request`: the number of an AI request, the events of a cancelled request, and the time limit of two minutes
@@ -1034,7 +1039,7 @@ interface (each list comes from `Theme::createList()`, no list clips its childre
 corners, and no draw asks LVGL for a temporary buffer), the text rows (`Theme::createTextRow()`:
 the look, the memory, and the colors after a change of the theme), and the strings of the user
 interface (each key of the sources is in the file, no key of the file appears twice, and each key
-of the file has a reader). `test/test_ui_screens.cpp` has 52 tests.
+of the file has a reader). `test/test_ui_screens.cpp` has 53 tests.
 
 The target needs the LVGL of the component manager, which is in the tree after
 `idf.py reconfigure`. The CI (continuous integration) has a checkout of the tag `v9.4.0`:

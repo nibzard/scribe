@@ -10,6 +10,9 @@
 #if CONFIG_SCRIBE_USB_OFF_IN_SLEEP
 #include "../scribe_input/keyboard_host_control.h"
 #endif
+#if CONFIG_SCRIBE_DIM_DOZE
+#include "backlight_policy.h"
+#endif
 
 static const char* TAG = "SCRIBE_POWER";
 
@@ -287,3 +290,16 @@ esp_err_t PowerManager::stopActivityMonitoring() {
     ESP_LOGI(TAG, "Activity monitoring stopped");
     return ESP_OK;
 }
+
+#if CONFIG_SCRIBE_DIM_DOZE
+int PowerManager::backlightPercentAfterIdle(int user_percent) const {
+    // Dim and Doze follow the automatic sleep. They are on when that sleep is on and is not
+    // blocked, for example while a computer reads the SD card.
+    const bool enabled = activity_monitoring_.load() &&
+                         auto_sleep_timeout_.load() != AutoSleepTimeout::OFF &&
+                         !sleep_blocked_.load() && state_.load() == PowerState::ACTIVE;
+    const int64_t idle_ms = static_cast<int64_t>(xTaskGetTickCount() - last_activity_time_.load()) *
+                            portTICK_PERIOD_MS;
+    return BacklightPolicy::targetPercent(user_percent, idle_ms, enabled);
+}
+#endif

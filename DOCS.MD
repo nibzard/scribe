@@ -260,7 +260,7 @@ idf.py -B build-wokwi -D SDKCONFIG=build-wokwi/sdkconfig -D SDKCONFIG_DEFAULTS="
 
 ### 3.1.1 Host Tests and Host Benchmark
 
-Host tests need no device. Twenty-four test programs with 550 tests run in about one minute.
+Host tests need no device. Twenty-five test programs with 560 tests run in about one minute.
 
 ```bash
 make -C test run
@@ -803,6 +803,8 @@ responsibilities and the core files to start with.
   wait after a failure, "Sync now", conflicts). `BackupQueue` has no I/O. `GitHubBackup` owns
   one queue and calls it under its mutex.
 - `components/scribe_services/power_manager.*`: Sleep/awake, auto-sleep, battery callbacks.
+- `components/scribe_services/backlight_policy.*`: the level of the backlight after a time without
+  input: Dim and Doze (issue #38). The rule has no I/O. The power manager asks it.
 - `components/scribe_services/battery.*`: Battery percent/charging status via INA226.
 - `components/scribe_services/rtc_time.*`: the clock of the device: the time of the real-time
   clock at the boot, then the time of a time server (SNTP). `isTimeSynced()` is true after a
@@ -878,6 +880,9 @@ responsibilities and the core files to start with.
   (`CONFIG_SCRIBE_USB_OFF_IN_SLEEP=y`). The firmware stops the USB keyboard host and cuts the
   power of the USB-A port before the sleep. It has its own build folder and its own `sdkconfig`
   (section 3.13).
+- `sdkconfig.dim-doze`: The measurement of the power without input: Dim and Doze
+  (`CONFIG_SCRIBE_DIM_DOZE=y`). After one minute without input, the backlight is lower. After
+  three minutes, it is off. It has its own build folder and its own `sdkconfig` (section 3.13).
 - `partitions.csv`: Partition layout for flash. The device and the simulator use the same file.
 - `wokwi.toml` + `diagram.json` + `sdkconfig.wokwi`: Wokwi simulation config.
 - `dependencies.lock`: Managed component lockfile. `tools/check_managed_components.py` compares
@@ -885,13 +890,13 @@ responsibilities and the core files to start with.
 
 #### 3.6.12 Tests + CI + Meta
 - Unit tests live in `test/` (CMake + Makefile included). Run them with `make -C test run`.
-  Twenty-four test programs cover the editor, the piece table, undo/redo, line layout, the
+  Twenty-five test programs cover the editor, the piece table, undo/redo, line layout, the
   editor against a plain-string reference, the keybindings, the key maps, the key report
   tracker, the generated fonts, the Bluetooth keyboard, the key pipeline, the tasks of the
-  USB keyboard host, the loop of "Send to Computer", the Wi-Fi policy, the queue of the cloud
-  backup, the AI context, the number and the time limit of an AI request, the save logic of the
-  app, the text of the diagnostics report, the requests of the storage task, and the storage
-  code on a host card.
+  USB keyboard host, the loop of "Send to Computer", the Wi-Fi policy, the backlight of Dim
+  and Doze, the queue of the cloud backup, the AI context, the number and the time limit of an
+  AI request, the save logic of the app, the text of the diagnostics report, the requests of
+  the storage task, and the storage code on a host card.
 - Repo meta: `README.md`, `SPECS.md`, `DEVICE-SPECS.md`, `TODO.md`,
   `CONTRIBUTING.md`, `SECURITY.md`, `CODE_OF_CONDUCT.md`, `LICENSE`.
 - Logs and local build output: `build/`. The logs `idf_*.log` of a build are local artifacts.
@@ -1693,6 +1698,9 @@ tick needs tickless idle with `CONFIG_PM_ENABLE` (issue #37).
 - **The USB keyboard host** stays on in the sleep in the default firmware. The option
   `CONFIG_SCRIBE_USB_OFF_IN_SLEEP` stops the host and cuts the power of the USB-A port
   (subsection "The USB keyboard host").
+- **Dim and Doze** need the option `CONFIG_SCRIBE_DIM_DOZE`. Without input, the backlight goes
+  down after one minute and off after three minutes (subsection "Dim and Doze"). The default
+  firmware keeps the level of the user until the sleep.
 - **The wake sources** are the power button (GPIO0) and the touch panel (GPIO23). A USB
   keyboard and a Bluetooth keyboard do not wake the device.
 - **The way out of the sleep** is `PowerManager::wake()`: the display wakes, and the backlight
@@ -1812,6 +1820,47 @@ Three facts of ESP-IDF v5.5.2 limit the issue:
   (the first fact). The saving is expected from the power of the port with a device in it. The
   measurement (#32) gives the numbers.
 
+#### Dim and Doze (issue #38)
+
+Dim and Doze are two levels of the backlight between the editor with input and the sleep. The
+device stays awake. The times and the levels come from the design of the power of 2026-12-20.
+and no measurement confirms them. The body of the issue on Forgejo has the text of another
+issue (`ISSUES.md`).
+
+| Level | Starts after | The backlight | It ends after |
+|-------|--------------|---------------|---------------|
+| Active | An input | The level of the user | 1 minute without input |
+| Dim | 1 minute without input | 30 percent of the level of the user, 5 percent at the least | 3 minutes without input, or an input |
+| Doze | 3 minutes without input | Off | An input |
+
+- **The rule** is `BacklightPolicy::targetPercent()` (`backlight_policy.*`). The class has no
+  I/O. Dim is never above the level of the user: a level of 3 stays 3, and a level of 0 stays 0.
+  `test_backlight_policy` has 10 tests for the rule.
+- **The option.** `CONFIG_SCRIBE_DIM_DOZE` is off by default. The file `sdkconfig.dim-doze`
+  turns it on. The default firmware does one thing more than before: each write of the
+  backlight in `ui_app.cpp` goes through `UIApp::writeBacklight()`. `nm` finds no symbol of
+  `BacklightPolicy` in the default firmware.
+- **The glue is under the option.** `PowerManager::backlightPercentAfterIdle()` reads the time
+  without input and asks the rule. The periodic work of the UI task calls
+  `UIApp::applyIdleBacklight()` after each event, and the callback of a touch calls it through
+  `runOnUi`. The function writes the backlight when the level changes. Each key press
+  resets the time of the activity before a handler takes the key (`handleKeyEvent()` in
+  `app_main.cpp`): the detector of the held Space gives no key to the UI.
+- **Dim and Doze follow the automatic sleep.** They are on when that sleep is on and is not
+  blocked. With Auto-sleep Off, in USB drive mode, and in the sleep, the backlight stays at the
+  level of the user.
+- **An input gives the level of the user back.** A key acts normally: the first key in Doze
+  goes into the document. A touch in Doze only turns the backlight on: the object under the
+  finger does not get the press, and the touch ends without a click.
+- **The refusal of a touch** is in the callback of the input device. It calls
+  `lv_indev_stop_processing()` and `lv_indev_wait_release()` with `lv_indev_active()`. In that
+  callback, `lv_event_get_indev()` gives the object under the finger.
+- **"Send to Computer" keeps the backlight.** Its progress is on the screen.
+- **Doze is the backlight off.** On the Tab5, `MIPIDSI::sleep()` changes one GPIO and puts no
+  panel to sleep. A panel in sleep can save more power. That needs a test on the device.
+- **Limits.** A screen that changes without input (an answer of the AI) can dim while the user
+  reads. The automatic sleep is not blocked during a "Send to Computer".
+
 #### The open changes of the power use
 
 Each change needs the measurement before it and after it, at the same brightness and in the same
@@ -1823,7 +1872,7 @@ radio conditions.
 | #34 Power to the Wi-Fi chip | Off, Auto, and "Sync now". The chip has power from the boot. | A way to cut and to restore the power of the C6 without a stop of the transport. |
 | #36 USB host and sleep | The Bluetooth keyboard suspends and resumes. The option `CONFIG_SCRIBE_USB_OFF_IN_SLEEP` (`sdkconfig.usb-off`) stops the USB keyboard host and cuts the power of the USB-A port before the sleep. The option is off by default. | The measurement of the light sleep with a USB keyboard, with and without the option. A USB remote wakeup is not possible in ESP-IDF v5.5.2. |
 | #37 Tickless idle and frequency | `CONFIG_PM_ENABLE` is off. The CPU stays at 360 MHz. | Tickless idle, then a lower frequency without input. |
-| #38 Dim and doze | The backlight has a level from 0 to 100. There is no automatic dim. | A lower backlight and a doze level after a time without input. |
+| #38 Dim and Doze | The option `CONFIG_SCRIBE_DIM_DOZE` (`sdkconfig.dim-doze`) lowers the backlight after one minute without input and turns it off after three minutes. The option is off by default. | The measurement of the three levels. The test of the panel in sleep for Doze. |
 
 `power_manager.cpp` has three lines with `TODO`: the reduction of the CPU frequency, the restore
 of the CPU frequency (issue #37), and the turn-off of the peripherals.
@@ -1835,7 +1884,13 @@ The host tests verify the decisions: the repeat of a held key with its modifiers
 rules of the Wi-Fi policy (`test_wifi_policy`), and the lifecycle of the tasks of the USB
 keyboard host (`test_keyboard_host`). The last test runs the two tasks step by step on stand-ins
 of FreeRTOS and of the USB host. No test runs the real FreeRTOS, the USB host, the Bluetooth
-keyboard, or the sleep.
+keyboard, or the sleep. `test_backlight_policy` verifies the levels of Dim and Doze.
+
+The tests of the screens verify the two functions of LVGL that the refusal of a touch in Doze
+uses (`test_settings_a_refused_touch_does_not_click`). No host test compiles the glue of the
+option: the tests of the screens do not compile `ui_app.cpp`, and the host build does not set
+`CONFIG_SCRIBE_DIM_DOZE`. The firmware of `sdkconfig.dim-doze` builds with 0 warnings and has
+the rule.
 
 The Diagnostics screen shows the temperature of the SoC (System on a Chip), the battery in
 percent, the state of the charge, the voltage of the cell, and the power and the current of the
