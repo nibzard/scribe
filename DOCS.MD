@@ -315,7 +315,7 @@ a glyph in each font at each scale), the memory that each screen
 needs, and the lists of the interface (no source makes a temporary layer, and no list clips its
 children at the corners), and the text rows (`Theme::createTextRow()`): the look of a row next to
 a row from `lv_list_add_button()`, the memory that each needs, and the colors after a change of
-the theme. `test/test_ui_screens.cpp` has 52 tests.
+the theme. `test/test_ui_screens.cpp` has 53 tests.
 
 `ui_test::pixel(x, y)` and `ui_test::pixels(area)` read the color of the pixels of the screen
 after a draw (`test/ui/ui_test_support.h`).
@@ -1805,6 +1805,36 @@ made two tasks more. `start()` also made the tasks without `init()`. `test_keybo
 13 tests for the lifecycle of the host. The tests failed first on the old code (9 of 13). No
 USB keyboard was on the device: `TODO.md` has the checks.
 
+**A limit that stays: a keyboard with a boot interface gives no key for 5 s after it
+connects.** Most keyboards declare a boot interface. For that keyboard,
+`openKeyboardDevice()` calls two class requests of the HID driver:
+`hid_class_request_set_protocol()` and `hid_class_request_set_idle()`. The callback of
+the driver calls the function (`hidDriverCallback()`), and that callback runs on the
+task `kbd_host` inside `hid_host_handle_events()`. The first request waits up to 5 s for
+the end of its control transfer (`DEFAULT_TIMEOUT_MS` in `hid_host.c`). The callback
+that ends the wait is `ctrl_xfer_done()`. The USB host library calls that callback in
+`usb_host_client_handle_events()` (`usb_host.c:948`), and that is the function that the
+task is in. Thus the first request ends at its time-out. The log has the line "Control
+Transfer Timeout" and the warning "Failed to set boot protocol". The second request is
+refused at once: the first control transfer is still in flight for the library
+(`usb_host_inflight` in `usb_host.c`). The log has the warning "Failed to set idle". In
+these 5 s, the task `kbd_host` gives no key and no repeat. Then `hid_host_device_start()`
+runs. A read of the code gives these facts. No device ran a USB keyboard.
+
+The code sends the first request before it waits, but the firmware does not know whether
+the keyboard accepted it. The check on the device says whether the keyboard types. Keep
+the two requests. `KeyReportTracker::process()` reads the format of the boot protocol only
+(at least 8 bytes, and byte 0 has the modifiers), and without the first request the
+firmware does not ask for the boot protocol.
+
+The example of ESP-IDF has the same sequence of calls in another place.
+`hid_host_device_callback()` puts the handle in a queue, and the task of `app_main` opens
+the keyboard (`examples/peripherals/usb/host/hid/main/hid_host_example.c`). The firmware
+needs that structure: the open on a task that is not the client task of the USB host, and
+one owner for the handle of the device. The two requests and the call from the callback
+came on 2026-01-28 (`389f2d8`). The change needs a device (`TODO.md`, "Open work without
+an issue").
+
 **The option of the sleep.** `CONFIG_SCRIBE_USB_OFF_IN_SLEEP` is off by default. The file
 `sdkconfig.usb-off` turns it on. With the option, `PowerManager::prepareForSleep()` stops the USB
 keyboard host and cuts the power of the USB-A port (`IOExpander::setUsb5VEnable(false)`, the bit
@@ -2141,8 +2171,8 @@ editor has its Latin font at the nearest size. The firmware has 92 generated fon
 in three families. The sizes 12 and 26 are the built-in fonts of LVGL (Montserrat), and they have
 only the Latin file.
 
-`riscv32-esp-elf-size -A` on the 92 objects of the build of 2026-12-22 gives the next table. The
-fonts cost 3,197,332 bytes (3.05 MiB) of the 5,668,624 bytes of the application of the device:
+`riscv32-esp-elf-size -A` on the 92 objects of the build of 2026-12-23 gives the next table. The
+fonts cost 3,197,332 bytes (3.05 MiB) of the 5,670,768 bytes of the application of the device:
 56 percent. The three sizes 56, 64, and 72 cost 1,361,347 bytes together: 24 percent of the
 application.
 
@@ -2194,20 +2224,25 @@ stop of the configuration.
 #### A clean clone
 
 A clone has no `sdkconfig` and no build folder, like the checkout of a new machine. The table has
-the results of the clone of `7f6ad91`, the last commit of the branch with a change of the code
-(2026-12-22). The build of each target took under two minutes on the host.
+the results of the clone of `3b41402`, the last commit with a change of the code (2026-12-23). The
+build of the device took 2 min 7 s on the host, and the build of the simulator took 1 min 41 s.
 
 | The step | The result |
 |---------|-----------|
-| `idf.py build` | Exit 0, 0 warnings. The build makes `sdkconfig` from the defaults. `scribe.bin` is 5,668,624 bytes. |
-| The command of the simulator (`CLAUDE.md`) | Exit 0, 0 warnings. `scribe.bin` is 5,552,784 bytes. |
+| `idf.py build` | Exit 0, 0 warnings. The build makes `sdkconfig` from the defaults. `scribe.bin` is 5,670,768 bytes. |
+| The command of the simulator (`CLAUDE.md`) | Exit 0, 0 warnings. `scribe.bin` is 5,554,912 bytes. |
 | `python3 tools/check_managed_components.py` | Exit 0: 34 components, and 4 files with the local patch. |
 | The tests of the tools | 102 tests pass before the builds and after them. One test is skipped before the first build, because it needs `sdkconfig`. |
-| The host tests with CMake (`ctest`) | 23 of 23 pass. |
-| The build and the run of `test_ui_screens` (the target `ui`) | 52 tests, 0 failures. |
+| The host tests with CMake (`ctest`) | 26 of 26 pass. |
+| `make -C test run` | 25 test programs with 561 tests, 0 failures. |
+| The build and the run of `test_ui_screens` (the target `ui`) | 53 tests, 0 failures. |
 | `git status` at the end | The build changes no tracked file. |
 
-The host suites pass: 22 programs with 522 tests, the 52 tests of the screens, and the 102 tests of
+At the first configure of a clone, CMake prints two warnings of ESP-IDF: one with no text, and
+"Missing kconfig option. Re-run the build process." They come from `build.cmake` and
+`project.cmake` of ESP-IDF, not from a file of this project. The compilers print no warning.
+
+The host suites pass: 25 programs with 561 tests, the 53 tests of the screens, and the 102 tests of
 the tools. The checks do not run on Windows. A checkout with CRLF line ends has no test.
 
 The device has two checks. The fonts must show each letter of the five keyboard layouts on the

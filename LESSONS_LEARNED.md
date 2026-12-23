@@ -793,3 +793,18 @@ Notes of step 11 (the responsibilities of the tasks):
   type can be different from the guess (`esp_err_t`, not `bool`). An entry of a Kconfig
   file can be indented. Search for the name of the function, then read the lines around
   the hit.
+- **A request that waits for a control transfer cannot run on the client task.** The open
+  of a USB keyboard sends two class requests from the callback of the HID driver. That
+  callback runs in `usb_host_client_handle_events()`, and the same function calls the
+  callback that ends each control transfer. The first request ends at its time-out of
+  5 s. The sequence of the calls is the sequence of the example of ESP-IDF, but the
+  example runs it on the task of `app_main`. When code takes a sequence from an example,
+  read where the example runs it. Then read the contract of each function that waits:
+  `usb_host.h` says where the callback runs. The author read the same lines in the work
+  on #36 without a remark. An independent review found the defect.
+- **Read the error path before you state its time.** The first description of that defect
+  said "two time-outs of 5 s". The second request is refused at once, because the first
+  control transfer is still in flight for the library. And the reset of EP0 after the
+  time-out is refused too: the users of the library cannot address EP0. A read of each
+  return value of the path gave the true time: 5 s. No device confirmed it: the check is
+  in `TODO.md`.

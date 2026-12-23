@@ -124,6 +124,12 @@ a USB keyboard on the USB-A port. Open the log with `idf.py monitor`:
 
 - [ ] Type a sentence: each key gives its character. Before the fix, the first key that was
   down for more than 10 ms stopped each key until a restart.
+- [ ] Put the keyboard in the port and type at once. A keyboard with a boot interface (most
+  keyboards) gives no key for 5 s. The log has the line "Control Transfer Timeout", then
+  the two warnings "Failed to set boot protocol" and "Failed to set idle", then "Keyboard
+  device opened". After that, the keyboard must type (`DOCS.MD` 3.13, "The USB keyboard
+  host"). Write here the model of the keyboard, the line "Keyboard device opened", and
+  the time from the plug to the first character:
 - [ ] Hold Left, Shift+Right, Ctrl+Left, and Shift+Down. The caret or the selection moves
   continuously: the first repeat comes 0.5 s after the press, then one repeat each 35 ms.
 - [ ] Read the row "Internal RAM" on Settings → Diagnostics. Use **Send to Computer**
@@ -227,6 +233,12 @@ Each line has the file or the document with the details.
 - **The sleep during a send.** Only USB drive mode blocks the automatic sleep (`setSleepBlocked`).
   A "Send to Computer" that lasts longer than the time of the automatic sleep does not block it.
   The device can sleep during the send.
+- **The open of a USB keyboard.** A keyboard with a boot interface gives no key for 5 s
+  after it connects. The request for the boot protocol waits for a callback that runs on
+  the same task, and the request for the idle rate is refused at once. The task `kbd_host`
+  gives no key and no repeat in that time. The fix needs another task for the open and one
+  owner for the handle of the device, as in the example of ESP-IDF. The change needs a
+  device (`DOCS.MD` 3.13, "The USB keyboard host").
 - **The audio.** `AudioManager` has no caller.
 - **The reset reason.** No code of the firmware records `esp_reset_reason()`.
 - **The task watchdog.** `CONFIG_ESP_TASK_WDT_PANIC` is off.

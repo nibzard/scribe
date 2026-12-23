@@ -696,6 +696,10 @@ Bluetooth keyboard needs a check on the device.
   step on stand-ins of FreeRTOS and of the USB host (`test/host/freertos/`, `test/host/usb/`,
   and `test/host/esp_timer.h`). The tests failed first on the old code (9 of 13). `make -C
   test run` has 24 test programs with 549 tests.
+- **A limit that stays:** a keyboard with a boot interface gives no key for 5 s after it
+  connects. The request for the boot protocol waits for a callback that runs on the task
+  `kbd_host` itself, and the request for the idle rate is refused at once. The two requests
+  came on 2026-01-28. The fix needs a device (`DOCS.MD` 3.13).
 - **Check on the device:** no USB keyboard was on the device. Type, hold the arrow keys, and
   use the device mode five times (`TODO.md`, "The USB keyboard").
 
@@ -775,6 +779,26 @@ Bluetooth keyboard needs a check on the device.
 - `DOCS.MD` 3.13 has the subsection "The power management of ESP-IDF". `TODO.md` has the
   build command, the checks, the row of the table, and the questions for the owner. The
   decisions on #33, #34, and #37 are there too.
+
+### Verified: the tree without a device (2026-12-23)
+- A read of the full diff of the branch before the merge found a defect in the glue of Dim and
+  Doze. A send that started in Doze ran with the screen off. The commit `3b41402` puts the rule
+  in the policy, and a host test failed first.
+- A second read found an older defect in the open of a USB keyboard with a boot interface:
+  the keyboard gives no key for 5 s after it connects. The code does not change: the fix
+  needs another task and a device. `DOCS.MD` 3.13 and `TODO.md` have the facts.
+- A clean clone of `3b41402` builds the two targets with 0 compiler warnings. `scribe.bin` is
+  5,670,768 bytes for the device and 5,554,912 bytes for the simulator. `DOCS.MD` section 3.14 has
+  the table of the clone.
+- The default firmware has no symbol of `BacklightPolicy`. The three builds for the measurement
+  pass with 0 compiler warnings: `build-dim-doze` is 5,671,344 bytes, `build-usb-off` is 5,671,280
+  bytes, and `build-pm` is 5,677,840 bytes.
+- `make -C test run` has 25 test programs with 561 tests. `make -C test ui` has 53 tests. The
+  tests of the tools in `tools/` are 102 tests. The host tests with CMake pass 26 of 26.
+- The steps of the workflow of the GitHub mirror pass in a clean clone of `3b41402`, without a
+  build of the firmware: 26 tests with CMake, the tests of the tools, and the check of the
+  managed components.
+- No device ran the firmware of this day. Each check that needs the device is in `TODO.md`.
 
 ## v0.2.0 - 2026-01-30
 ### Changed
