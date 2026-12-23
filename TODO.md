@@ -61,6 +61,7 @@ cable to a computer changes the sleep: the device may not sleep.
 | Editor without input | 5 min after the last key, Auto-sleep Off | | |
 | Editor in Dim | 2 min after the last key, the firmware of `sdkconfig.dim-doze` | | |
 | Editor in Doze | 4 min after the last key, Auto-sleep at 5 min, the firmware of `sdkconfig.dim-doze` | | |
+| Editor without input | The same as 1 min after the last key, the firmware of `sdkconfig.pm` (issue #37) | | |
 | Typing | A sentence each 2 s, the mean of 1 min | | |
 | Light sleep | 1 min after Menu → Sleep | | |
 | Light sleep | The same, with a USB keyboard in the USB-A port | | |
@@ -170,6 +171,29 @@ then flash it with `idf.py -B build-dim-doze flash`. The default firmware comes 
   the card, and the Wi-Fi work after each cycle (step 12 of the plan).
 - [ ] The two rows of the table above.
 
+### The power management of ESP-IDF (issue #37)
+
+The file `sdkconfig.pm` turns on `CONFIG_PM_ENABLE`, `CONFIG_PM_DFS_INIT_AUTO`, and
+`CONFIG_FREERTOS_USE_TICKLESS_IDLE`. The source of ESP-IDF v5.5.2 shows that these options
+change nothing on the M5Tab5 while the display is on (`DOCS.MD` 3.13). The measurement is
+there to confirm it with the meter. Build the firmware with
+`idf.py -B build-pm -D SDKCONFIG=build-pm/sdkconfig -D "SDKCONFIG_DEFAULTS=sdkconfig.defaults;sdkconfig.pm" build`,
+then flash it with `idf.py -B build-pm flash`. The default firmware comes back with `idf.py
+flash`. With the firmware of `sdkconfig.pm`, do these checks:
+
+- [ ] The log of the boot has a line "Frequency switching config". The line ends with "Light
+  sleep: DISABLED". Write here the line:
+- [ ] The row "Editor without input" of the table above: the current is the current of the
+  default firmware. A difference means that the display does not hold the lock. Write here the
+  two currents and stop:
+- [ ] Type a sentence and hold Left. Each key and each repeat answer as with the default
+  firmware. The first key after a minute without input is not slow.
+- [ ] Touch the screen after a minute without input. The touch answers at once.
+- [ ] Use Menu → Sleep, then wake the device with the power button and with a touch. The
+  document, the keyboard, the touch, the display, the card, and the Wi-Fi work after each wake
+  (step 12 of the plan).
+- [ ] Let the automatic sleep start. The document is on the card after the wake.
+
 ## Open work without an issue
 
 Each line has the file or the document with the details.
@@ -262,6 +286,24 @@ Each line has the file or the document with the details.
 - **A screen that changes without input.** Dim and Doze count the input of the user only.
   An answer of the AI that arrives after one minute makes the screen dim while the user
   reads. Keep it, or must a change of the screen count as activity?
+- **The power management of ESP-IDF (issue #37).** The display keeps the CPU at 360 MHz
+  and blocks the automatic light sleep while the device is on. `CONFIG_PM_ENABLE` and
+  the tickless idle save nothing. Close the issue, or open an issue for a design that
+  stops the display in Doze? In that design, Doze deletes the panel and the bus of the
+  display, and an input creates them again. The screen comes back after each Doze. The
+  design needs the device.
+- **The wake-ups without input (issue #33).** The three changes of the title of the
+  issue are in the code. The system tick (100 wake-ups in a second) and the `lvgl` task
+  (about 50) stay. The system tick stays as long as the display is on. The `lvgl` task
+  needs a change in esp_lvgl_port or in LVGL: a refresh of the display after a change,
+  not on a period. Close the issue after the measurement (#32), or open an issue for
+  the `lvgl` task?
+- **The power of the Wi-Fi chip (issue #34).** The chip has power from the boot because
+  the Bluetooth keyboard needs it. "Wi-Fi off" stops the Wi-Fi of the P4 only. A comment in
+  `powerOnModule()` says that the device aborts on the init of the transport after a power
+  cut. Three answers are possible: close the issue; a build without the Bluetooth keyboard
+  for a user with a USB keyboard; or an update of esp_hosted with a clean stop and restart.
+  The update needs the device.
 
 ## The old entries of this file
 

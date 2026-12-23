@@ -770,3 +770,20 @@ Notes of step 11 (the responsibilities of the tasks):
   the program changes the byte without a stop. A program of ten lines showed it. When a
   byte of the memory changes without a reason, step the source lines in a loop (`while`
   with `next`) and read the byte after each step.
+- **Read the locks of the drivers before a design for the frequency of the CPU.** The
+  first design for issue #37 had an option, a policy, and a lock in the firmware. The
+  driver of the display holds a lock `ESP_PM_CPU_FREQ_MAX` for the life of the panel,
+  and a lock `ESP_PM_NO_LIGHT_SLEEP` for the life of the bus. Thus the power management
+  of ESP-IDF cannot act on the M5Tab5 while the display is on. Three reads gave the
+  proof: the function that picks the mode (`get_lowest_allowed_mode()` in
+  `pm_impl.c`), the names of the locks (`rg` on `"dsi_dpi"`), and the disassembly of
+  the firmware (`objdump -d -C` shows the calls of `esp_pm_lock_acquire()`).
+- **The tickless idle of ESP-IDF does nothing without a sleep.**
+  `portSUPPRESS_TICKS_AND_SLEEP` is `vApplicationSleep()`. The function steps the tick
+  only after `esp_light_sleep_start()`. Without the automatic light sleep, the system
+  tick stays at 100 Hz.
+- **A pattern with the return type of a function finds nothing.** In the source of
+  ESP-IDF, a definition can have an attribute before its name (`IRAM_ATTR`). The return
+  type can be different from the guess (`esp_err_t`, not `bool`). An entry of a Kconfig
+  file can be indented. Search for the name of the function, then read the lines around
+  the hit.

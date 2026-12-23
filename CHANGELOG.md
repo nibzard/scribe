@@ -752,6 +752,24 @@ Bluetooth keyboard needs a check on the device.
   come from the design of 2026-12-20. `TODO.md` has the procedure, the checks, the two rows of
   the table, and the questions.
 
+### Changed: the facts of the power management of ESP-IDF (issue #37)
+- The issue asks for `CONFIG_PM_ENABLE`, the tickless idle, and the dynamic frequency
+  scaling. The source of ESP-IDF v5.5.2 shows that these options change nothing while the
+  display is on:
+  - `esp_lcd_new_panel_dpi()` holds a lock `ESP_PM_CPU_FREQ_MAX` for the life of the panel.
+    The CPU stays at 360 MHz.
+  - `esp_lcd_new_dsi_bus()` holds a lock `ESP_PM_NO_LIGHT_SLEEP` for the life of the bus. No
+    automatic light sleep is possible.
+  - The tickless idle is `vApplicationSleep()`. It steps the tick only after a light sleep.
+  - The scaling starts with a call of `esp_pm_configure()`. No code of the firmware calls it.
+- The file `sdkconfig.pm` turns the three options on for a measurement with the meter. The
+  firmware builds with 0 warnings and is 7,072 bytes larger than the default firmware.
+- `power_manager.cpp` loses its two `TODO` lines on the CPU frequency. The default firmware
+  does not change: `scribe.bin` is 5,670,768 bytes.
+- `DOCS.MD` 3.13 has the subsection "The power management of ESP-IDF". `TODO.md` has the
+  build command, the checks, the row of the table, and the questions for the owner. The
+  decisions on #33, #34, and #37 are there too.
+
 ## v0.2.0 - 2026-01-30
 ### Changed
 - Tightened the automation workflow to require PRs to link issues and close them after merge.

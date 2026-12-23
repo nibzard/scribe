@@ -883,6 +883,11 @@ responsibilities and the core files to start with.
 - `sdkconfig.dim-doze`: The measurement of the power without input: Dim and Doze
   (`CONFIG_SCRIBE_DIM_DOZE=y`). After one minute without input, the backlight is lower. After
   three minutes, it is off. It has its own build folder and its own `sdkconfig` (section 3.13).
+- `sdkconfig.pm`: The measurement of the power without input with the power management of
+  ESP-IDF (`CONFIG_PM_ENABLE`, `CONFIG_PM_DFS_INIT_AUTO`, `CONFIG_FREERTOS_USE_TICKLESS_IDLE`).
+  The display keeps the CPU at 360 MHz and blocks the automatic light sleep, thus the
+  firmware is for a confirmation with the meter. It has its own build folder and its own
+  `sdkconfig` (section 3.13).
 - `partitions.csv`: Partition layout for flash. The device and the simulator use the same file.
 - `wokwi.toml` + `diagram.json` + `sdkconfig.wokwi`: Wokwi simulation config.
 - `dependencies.lock`: Managed component lockfile. `tools/check_managed_components.py` compares
@@ -1665,8 +1670,9 @@ Processing Unit) in that state. The numbers come from the code. The device must 
 
 | Source | Wake-ups in a second | Cause |
 |--------|----------------------|-------|
-| System tick | 100 | `CONFIG_FREERTOS_HZ=100`. Tickless idle is off because `CONFIG_PM_ENABLE` is not set. |
+| System tick | 100 | `CONFIG_FREERTOS_HZ=100`. Tickless idle is off. With it on, the tick stops only in an automatic light sleep, and the display blocks that sleep (subsection "The power management of ESP-IDF"). |
 | Task `lvgl` | about 50 | The task of esp_lvgl_port waits for the time of the next LVGL timer, then delays one tick more. The refresh timer of the display has a period of 33 ms (`CONFIG_LV_DEF_REFR_PERIOD`), thus a cycle has 4 ticks and two wake-ups. |
+| Timer `LVGL tick` | 1/60 | The tick timer of esp_lvgl_port has a period of 60 s (`kPortTickPeriodMs`). LVGL reads the time through a callback, thus the timer has no work. |
 | Task `ui_task` | 4 | `ui_tick_timer` puts a tick in `g_event_queue` each 250 ms (`kUiTickMs`). The queue wakes the task: the task does not poll. |
 | Task `imu_task` | 4 | One read of the BMI270 each 250 ms. |
 | Power manager | 1/60 | A timer looks for the automatic sleep each minute. |
@@ -1681,10 +1687,13 @@ gets its time from `esp_timer`, thus there is no task for the tick. The simulato
 `lv_tick_inc(5)`. The CPU runs at 360 MHz (`CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ=360`), and the
 frequency never changes.
 
-The state of issue #33: the UI loop is event-driven. The UI task blocks on its queue. The
-system tick and the `lvgl` task cause most of the wake-ups. The `lvgl` task needs a change in
-esp_lvgl_port or in LVGL: the display must refresh after a change, not on a period. The system
-tick needs tickless idle with `CONFIG_PM_ENABLE` (issue #37).
+The state of issue #33: the UI loop is event-driven. The UI task blocks on its queue, and the
+task `kbd_host` blocks in `hid_host_handle_events()`. The tick timer of the LVGL port has a
+period of one minute. The system tick and the `lvgl` task cause most of the wake-ups. The
+`lvgl` task needs a change in esp_lvgl_port or in LVGL: the display must refresh after a
+change, not on a period. The system tick stays at 100 Hz while the device is on: the
+tickless idle of ESP-IDF stops the tick only in an automatic light sleep, and the display
+blocks that sleep (subsection "The power management of ESP-IDF", issue #37).
 
 #### Sleep and wake
 
@@ -1823,7 +1832,7 @@ Three facts of ESP-IDF v5.5.2 limit the issue:
 #### Dim and Doze (issue #38)
 
 Dim and Doze are two levels of the backlight between the editor with input and the sleep. The
-device stays awake. The times and the levels come from the design of the power of 2026-12-20.
+device stays awake. The times and the levels come from the design of the power of 2026-12-20,
 and no measurement confirms them. The body of the issue on Forgejo has the text of another
 issue (`ISSUES.md`).
 
@@ -1861,6 +1870,48 @@ issue (`ISSUES.md`).
 - **Limits.** A screen that changes without input (an answer of the AI) can dim while the user
   reads. The automatic sleep is not blocked during a "Send to Computer".
 
+#### The power management of ESP-IDF (issue #37)
+
+The issue asks for `CONFIG_PM_ENABLE`, the tickless idle, and the dynamic frequency scaling
+(DFS). These options change nothing on the M5Tab5 while the display is on. The facts come from
+the source of ESP-IDF v5.5.2 (2026-12-23). No device made a measurement.
+
+- **The frequency follows the locks.** With the power management on, the CPU has its maximum
+  frequency when a lock of the type `ESP_PM_CPU_FREQ_MAX` is held. `esp_pm_impl_init()`
+  (`components/esp_pm/pm_impl.c`) creates one lock of that type for each core, "rtos0" and
+  "rtos1". The idle hook releases the lock of a core, and the hook of the interrupts takes it
+  again. Thus the CPU is at 360 MHz when a task runs, and the firmware needs no policy.
+- **The display holds the lock.** `esp_lcd_new_panel_dpi()` creates a lock of that type, named
+  `dsi_dpi`, and acquires it (`components/esp_lcd/dsi/esp_lcd_panel_dpi.c`). Only the function
+  that deletes the panel releases it. The firmware creates the panel at the boot, and no code
+  deletes it. The CPU stays at 360 MHz.
+- **The display blocks the automatic light sleep.** `esp_lcd_new_dsi_bus()` acquires a lock of
+  the type `ESP_PM_NO_LIGHT_SLEEP`, named `dsi_phy` (`esp_lcd_mipi_dsi_bus.c`). Only
+  `esp_lcd_del_dsi_bus()` releases it.
+- **The tickless idle does nothing without a sleep.** `portSUPPRESS_TICKS_AND_SLEEP()` is
+  `vApplicationSleep()` in `pm_impl.c`. The function returns at once when the mode is not the
+  light sleep. It steps the tick only after `esp_light_sleep_start()`. The system tick stays at
+  100 Hz. The Kconfig help of ESP-IDF calls the feature "automatic light sleep".
+- **The firmware does not ask for the automatic light sleep.** The sleep of the device is
+  `PowerManager::enterSleep()`: the UI task saves the document before it, and the storage task
+  checks the card after it.
+- **`CONFIG_PM_ENABLE` alone changes nothing too.** The scaling starts when code calls
+  `esp_pm_configure()`. No code of the firmware or of a component calls it.
+  `CONFIG_PM_DFS_INIT_AUTO` makes ESP-IDF call it at the boot.
+- **The cost.** The Kconfig help of `CONFIG_PM_ENABLE` says: "This option has run-time overhead
+  (increased interrupt latency, longer time to enter idle state), and it also reduces accuracy
+  of RTOS ticks and timers used for timekeeping."
+
+The disassembly of the firmware proves the two locks. In the build with `CONFIG_PM_ENABLE`,
+`esp_lcd_new_panel_dpi()` and `esp_lcd_new_dsi_bus()` each call `esp_pm_lock_create()` and
+`esp_pm_lock_acquire()`. In the default build, they call neither.
+
+The file `sdkconfig.pm` turns the three options on for a measurement with the meter. The
+firmware builds with 0 warnings and is 7,072 bytes larger than the default firmware. It differs
+from the default firmware in seven symbols of the configuration. `TODO.md` has the build
+command and the checks. A design that saves power must stop the display: delete the panel and
+the bus in Doze, and create them again at an input. That design needs the device.
+
 #### The open changes of the power use
 
 Each change needs the measurement before it and after it, at the same brightness and in the same
@@ -1868,14 +1919,15 @@ radio conditions.
 
 | Issue | What the code has today | What the change needs |
 |-------|-------------------------|-----------------------|
-| #33 Event-driven UI loop | The UI task blocks on its queue. | A refresh of the display after a change. The end of the wake-ups of the `lvgl` task without input. |
-| #34 Power to the Wi-Fi chip | Off, Auto, and "Sync now". The chip has power from the boot. | A way to cut and to restore the power of the C6 without a stop of the transport. |
+| #33 Event-driven UI loop | The UI task blocks on its queue, and the task `kbd_host` blocks in `hid_host_handle_events()`. The tick timer of the LVGL port has a period of one minute. | A refresh of the display after a change. The end of the wake-ups of the `lvgl` task without input. The system tick stays while the display is on (#37). |
+| #34 Power to the Wi-Fi chip | Off, Auto, and "Sync now". The chip has power from the boot. | A way to cut and to restore the power of the C6 without a stop of the transport, or a decision to close the issue. The decision is in `TODO.md`. |
 | #36 USB host and sleep | The Bluetooth keyboard suspends and resumes. The option `CONFIG_SCRIBE_USB_OFF_IN_SLEEP` (`sdkconfig.usb-off`) stops the USB keyboard host and cuts the power of the USB-A port before the sleep. The option is off by default. | The measurement of the light sleep with a USB keyboard, with and without the option. A USB remote wakeup is not possible in ESP-IDF v5.5.2. |
-| #37 Tickless idle and frequency | `CONFIG_PM_ENABLE` is off. The CPU stays at 360 MHz. | Tickless idle, then a lower frequency without input. |
+| #37 Tickless idle and frequency | `CONFIG_PM_ENABLE` is off. The CPU stays at 360 MHz. With the power management on, the display keeps that frequency and blocks the automatic light sleep (`sdkconfig.pm`). | A decision: close the issue, or a design that stops the display in Doze. |
 | #38 Dim and Doze | The option `CONFIG_SCRIBE_DIM_DOZE` (`sdkconfig.dim-doze`) lowers the backlight after one minute without input and turns it off after three minutes. The option is off by default. | The measurement of the three levels. The test of the panel in sleep for Doze. |
 
-`power_manager.cpp` has three lines with `TODO`: the reduction of the CPU frequency, the restore
-of the CPU frequency (issue #37), and the turn-off of the peripherals.
+`power_manager.cpp` has one line with `TODO`: the turn-off of the peripherals. The file has no
+`TODO` on the CPU frequency: the light sleep stops the clock of the CPU, and the display keeps
+the frequency at 360 MHz when the device is on (issue #37).
 
 #### What the host tests verify and what the device must measure
 
@@ -1891,6 +1943,11 @@ uses (`test_settings_a_refused_touch_does_not_click`). No host test compiles the
 option: the tests of the screens do not compile `ui_app.cpp`, and the host build does not set
 `CONFIG_SCRIBE_DIM_DOZE`. The firmware of `sdkconfig.dim-doze` builds with 0 warnings and has
 the rule.
+
+Issue #37 adds no test and no function: the options change nothing on the M5Tab5 with the
+display on
+(subsection "The power management of ESP-IDF"). The firmware of `sdkconfig.pm` builds with 0
+warnings.
 
 The Diagnostics screen shows the temperature of the SoC (System on a Chip), the battery in
 percent, the state of the charge, the voltage of the cell, and the power and the current of the

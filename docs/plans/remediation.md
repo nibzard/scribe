@@ -109,6 +109,10 @@ After 4 and 7–9, extract document lifecycle and save coordination first, then 
 
 Use [#32](https://git.aor.fyi/nibzard/scribe/issues/32) for the baseline. Verify existing event-driven behavior against [#33](https://git.aor.fyi/nibzard/scribe/issues/33) and keyboard repeat against [#29](https://git.aor.fyi/nibzard/scribe/issues/29) before changing either. Measure [Wi-Fi #34](https://git.aor.fyi/nibzard/scribe/issues/34), [USB sleep #36](https://git.aor.fyi/nibzard/scribe/issues/36), [frequency scaling #37](https://git.aor.fyi/nibzard/scribe/issues/37) and [dim/doze #38](https://git.aor.fyi/nibzard/scribe/issues/38) individually. Verify peripheral shutdown and restart order.
 
+A read of the source of ESP-IDF v5.5.2 (2026-12-23) shows that the power management of
+ESP-IDF changes nothing on the M5Tab5 while the display is on. [#37](https://git.aor.fyi/nibzard/scribe/issues/37)
+needs a design that stops the display (`DOCS.MD` 3.13, `TODO.md`).
+
 **Pass when** repeated sleep/wake cycles preserve text, keyboard, touch, display, storage and connectivity. Compare current draw and wake latency with identical brightness and radio conditions. Revert changes that impair save safety or reliable wake.
 
 ### 13. Clean the repository and verify a release candidate

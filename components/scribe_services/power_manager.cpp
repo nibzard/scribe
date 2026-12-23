@@ -90,7 +90,8 @@ esp_err_t PowerManager::prepareForSleep() {
         ESP_LOGW(TAG, "The USB-A port keeps its power: %s", esp_err_to_name(ret));
     }
 #endif
-    // TODO: Reduce CPU frequency
+    // The CPU needs no lower frequency here: the light sleep stops its clock. With the power
+    // management of ESP-IDF on, the display keeps the CPU at its maximum frequency (issue #37).
 
     // Configure wake sources
     configureWakeSources();
@@ -123,7 +124,6 @@ esp_err_t PowerManager::resumeFromSleep() {
         }
     }
 #endif
-    // TODO: Restore CPU frequency
 
     return ESP_OK;
 }
