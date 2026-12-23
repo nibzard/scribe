@@ -260,7 +260,7 @@ idf.py -B build-wokwi -D SDKCONFIG=build-wokwi/sdkconfig -D SDKCONFIG_DEFAULTS="
 
 ### 3.1.1 Host Tests and Host Benchmark
 
-Host tests need no device. Twenty-five test programs with 560 tests run in about one minute.
+Host tests need no device. Twenty-five test programs with 561 tests run in about one minute.
 
 ```bash
 make -C test run
@@ -1844,7 +1844,7 @@ issue (`ISSUES.md`).
 
 - **The rule** is `BacklightPolicy::targetPercent()` (`backlight_policy.*`). The class has no
   I/O. Dim is never above the level of the user: a level of 3 stays 3, and a level of 0 stays 0.
-  `test_backlight_policy` has 10 tests for the rule.
+  `test_backlight_policy` has 11 tests for the rule.
 - **The option.** `CONFIG_SCRIBE_DIM_DOZE` is off by default. The file `sdkconfig.dim-doze`
   turns it on. The default firmware does one thing more than before: each write of the
   backlight in `ui_app.cpp` goes through `UIApp::writeBacklight()`. `nm` finds no symbol of
@@ -1864,11 +1864,17 @@ issue (`ISSUES.md`).
 - **The refusal of a touch** is in the callback of the input device. It calls
   `lv_indev_stop_processing()` and `lv_indev_wait_release()` with `lv_indev_active()`. In that
   callback, `lv_event_get_indev()` gives the object under the finger.
-- **"Send to Computer" keeps the backlight.** Its progress is on the screen.
+- **Work on the screen keeps the level of the user.** During a "Send to Computer", an export,
+  or a format of the card, the screen shows the progress. The backlight is at the level of the
+  user then, and it comes back at once when a key starts that work in Dim or in Doze. The rule
+  is the parameter `work_on_screen` of `BacklightPolicy::targetPercent()`.
 - **Doze is the backlight off.** On the Tab5, `MIPIDSI::sleep()` changes one GPIO and puts no
   panel to sleep. A panel in sleep can save more power. That needs a test on the device.
 - **Limits.** A screen that changes without input (an answer of the AI) can dim while the user
-  reads. The automatic sleep is not blocked during a "Send to Computer".
+  reads. At the end of a send or of a format that lasts more than three minutes, the backlight
+  goes off at once: the time without input does not start again at the end of that work
+  (`TODO.md` has the question). The automatic sleep is not blocked during a "Send to
+  Computer".
 
 #### The power management of ESP-IDF (issue #37)
 
@@ -1936,7 +1942,8 @@ The host tests verify the decisions: the repeat of a held key with its modifiers
 rules of the Wi-Fi policy (`test_wifi_policy`), and the lifecycle of the tasks of the USB
 keyboard host (`test_keyboard_host`). The last test runs the two tasks step by step on stand-ins
 of FreeRTOS and of the USB host. No test runs the real FreeRTOS, the USB host, the Bluetooth
-keyboard, or the sleep. `test_backlight_policy` verifies the levels of Dim and Doze.
+keyboard, or the sleep. `test_backlight_policy` verifies the levels of Dim and Doze, and the
+level of the user during work on the screen.
 
 The tests of the screens verify the two functions of LVGL that the refusal of a touch in Doze
 uses (`test_settings_a_refused_touch_does_not_click`). No host test compiles the glue of the

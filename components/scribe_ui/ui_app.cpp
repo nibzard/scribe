@@ -1775,12 +1775,13 @@ void UIApp::writeBacklight(int percent) {
 
 #if CONFIG_SCRIBE_DIM_DOZE
 void UIApp::applyIdleBacklight() {
-    // "Send to Computer" shows its progress on the screen: the user must see it.
-    if (export_in_progress_) {
-        return;
-    }
     // The function runs on the UI task after each event. It writes only a change of the level.
-    const int target = PowerManager::getInstance().backlightPercentAfterIdle(settings_.brightness);
+    // During a send, an export, or a format of the card, the screen shows its progress: the
+    // level is the level of the user then. A key can start that work in Doze, thus the level
+    // comes back through here.
+    const bool work_on_screen = export_in_progress_ || storage_format_in_progress_;
+    const int target = PowerManager::getInstance().backlightPercentAfterIdle(
+        settings_.brightness, work_on_screen);
     if (target != backlight_level_) {
         writeBacklight(target);
     }

@@ -1015,7 +1015,7 @@ ESP-IDF for Unity and cJSON, and no device.
 - `test_send_text`: the loop of "Send to Computer" on a fake of a computer, and what the Export screen shows after a send
 - `test_fonts`: the generated fonts have each character that the keyboard layouts type, and each font has a Latin font
 - `test_wifi_policy`: the two modes of the Wi-Fi, the on-demand holders, the backoff, the grace period
-- `test_backlight_policy`: the level of the backlight after a time without input: the level of the user, Dim, and Doze (issue #38)
+- `test_backlight_policy`: the level of the backlight after a time without input: the level of the user, Dim, and Doze, and the level of the user during a send, an export, or a format of the card (issue #38)
 - `test_backup_queue`: the rules of the cloud backup
 - `test_ai_context`: the text that goes into a request of the writing assistant
 - `test_ai_request`: the number of an AI request, the events of a cancelled request, and the time limit of two minutes

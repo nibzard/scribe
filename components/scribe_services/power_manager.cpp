@@ -292,7 +292,7 @@ esp_err_t PowerManager::stopActivityMonitoring() {
 }
 
 #if CONFIG_SCRIBE_DIM_DOZE
-int PowerManager::backlightPercentAfterIdle(int user_percent) const {
+int PowerManager::backlightPercentAfterIdle(int user_percent, bool work_on_screen) const {
     // Dim and Doze follow the automatic sleep. They are on when that sleep is on and is not
     // blocked, for example while a computer reads the SD card.
     const bool enabled = activity_monitoring_.load() &&
@@ -300,6 +300,6 @@ int PowerManager::backlightPercentAfterIdle(int user_percent) const {
                          !sleep_blocked_.load() && state_.load() == PowerState::ACTIVE;
     const int64_t idle_ms = static_cast<int64_t>(xTaskGetTickCount() - last_activity_time_.load()) *
                             portTICK_PERIOD_MS;
-    return BacklightPolicy::targetPercent(user_percent, idle_ms, enabled);
+    return BacklightPolicy::targetPercent(user_percent, idle_ms, enabled, work_on_screen);
 }
 #endif

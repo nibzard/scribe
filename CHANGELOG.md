@@ -740,13 +740,19 @@ Bluetooth keyboard needs a check on the device.
 - Dim and Doze follow the automatic sleep. They are on when that sleep is on and is not
   blocked.
 - `BacklightPolicy` (`components/scribe_services/backlight_policy.*`) has the rule. It has no
-  I/O. `test_backlight_policy` has 10 tests, and a test of the screens verifies the refusal of
-  a touch. `make -C test run` builds 25 test programs with 560 tests.
+  I/O. `test_backlight_policy` has 11 tests, and a test of the screens verifies the refusal of
+  a touch. `make -C test run` builds 25 test programs with 561 tests.
 - The default firmware does not contain the rule. Each write of the backlight in `ui_app.cpp`
   goes through `UIApp::writeBacklight()`.
+- During a "Send to Computer", an export, or a format of the card, the backlight is at the level
+  of the user, and it comes back at once when a key starts that work in Doze. The rule is the
+  parameter `work_on_screen` of `BacklightPolicy::targetPercent()`. The first code of the
+  option only kept the level during a send: a send that started in Doze ran with the screen
+  off. A read of the diff before the merge found it. The test
+  `test_work_on_the_screen_keeps_the_level_of_the_user` failed first ("Expected 50 Was 15").
 - Build the firmware of the measurement with
   `idf.py -B build-dim-doze -D SDKCONFIG=build-dim-doze/sdkconfig -D "SDKCONFIG_DEFAULTS=sdkconfig.defaults;sdkconfig.dim-doze" build`.
-  The build passes with 0 warnings. `scribe.bin` is 5,671,312 bytes. The default firmware is
+  The build passes with 0 warnings. `scribe.bin` is 5,671,344 bytes. The default firmware is
   5,670,768 bytes and has no symbol of `BacklightPolicy`.
 - **Check on the device:** the option is compiled and not measured. The times and the levels
   come from the design of 2026-12-20. `TODO.md` has the procedure, the checks, the two rows of

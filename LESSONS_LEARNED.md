@@ -766,6 +766,12 @@ Notes of step 11 (the responsibilities of the tasks):
   for the device had the same line, and no device ran it. Use `lv_indev_active()` in that
   callback. A test that mirrors a callback of the app with its own callback proves a rule
   of the library only when it uses the same functions as the app.
+- **A guard that keeps a state must also set it.** The glue of Dim and Doze returned before
+  the write of the backlight during a "Send to Computer", to keep the screen on. A key can
+  start the send in Doze, and the screen stayed off during the whole send. The build and
+  the tests were green: no host test compiles that glue. A read of the full diff before
+  the merge found it. When a rule says "the level is X during Y", write X when Y starts.
+  Put the rule in the pure logic, where a test fails first.
 - **A hardware watchpoint of GDB does not stop on this host.** GDB accepts `watch`, and
   the program changes the byte without a stop. A program of ten lines showed it. When a
   byte of the memory changes without a reason, step the source lines in a loop (`while`

@@ -96,9 +96,10 @@ public:
 #if CONFIG_SCRIBE_DIM_DOZE
     // The level of the backlight after the time without input: the level of the user, the
     // level of Dim, or 0 in Doze (`BacklightPolicy`). Dim and Doze follow the automatic
-    // sleep: they are on when that sleep is on and is not blocked. The UI task calls the
-    // function after each event.
-    int backlightPercentAfterIdle(int user_percent) const;
+    // sleep: they are on when that sleep is on and is not blocked. `work_on_screen` is true
+    // while work shows its progress on the screen: the level is the level of the user then.
+    // The UI task calls the function after each event.
+    int backlightPercentAfterIdle(int user_percent, bool work_on_screen) const;
 #endif
 
 private:

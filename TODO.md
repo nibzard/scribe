@@ -167,6 +167,11 @@ then flash it with `idf.py -B build-dim-doze flash`. The default firmware comes 
 - [ ] Use Menu → Sleep, then wake the device. The backlight is at the level of the settings.
 - [ ] Set the brightness to 3. After one minute, the backlight stays at that level.
 - [ ] Start **Send to Computer** and leave the device. The backlight stays on during the send.
+- [ ] Open **Send to Computer** and stop at its instructions. Wait for Doze, then press
+  Enter. The backlight comes back at once, and the progress is on the screen.
+- [ ] Open **Format SD** with a spare card. Wait for Doze at the final check, then press
+  Enter. The backlight comes back at once, and the message of the format stays on the
+  screen.
 - [ ] Ten cycles of Dim, Doze, and a key. The document, the keyboard, the touch, the display,
   the card, and the Wi-Fi work after each cycle (step 12 of the plan).
 - [ ] The two rows of the table above.
@@ -285,7 +290,9 @@ Each line has the file or the document with the details.
   - Is Dim useful with the automatic sleep at 5 minutes? Doze then lasts 2 minutes.
 - **A screen that changes without input.** Dim and Doze count the input of the user only.
   An answer of the AI that arrives after one minute makes the screen dim while the user
-  reads. Keep it, or must a change of the screen count as activity?
+  reads. Keep it, or must a change of the screen count as activity? At the end of a send
+  or of a format that lasts more than three minutes, the backlight goes off at once. Must
+  the end of that work count as an input?
 - **The power management of ESP-IDF (issue #37).** The display keeps the CPU at 360 MHz
   and blocks the automatic light sleep while the device is on. `CONFIG_PM_ENABLE` and
   the tickless idle save nothing. Close the issue, or open an issue for a design that

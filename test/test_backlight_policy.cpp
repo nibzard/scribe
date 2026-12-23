@@ -19,8 +19,9 @@ constexpr int64_t kDimTime = 90 * 1000;
 // After three minutes
 constexpr int64_t kDozeTime = 4 * kMinute;
 
+// The level without work on the screen.
 int level(int user_percent, int64_t idle_ms, bool enabled = true) {
-    return Policy::targetPercent(user_percent, idle_ms, enabled);
+    return Policy::targetPercent(user_percent, idle_ms, enabled, false);
 }
 
 // The times and the levels are a decision: a change of one of them is a change of the design.
@@ -93,6 +94,26 @@ void test_off_keeps_the_level_of_the_user(void) {
     TEST_ASSERT_EQUAL(50, level(50, 24 * kHour, false));
 }
 
+// A send, an export, or a format of the card shows its progress on the screen, and the user
+// must see that screen. The backlight is at the level of the user during that work. A key can
+// start the work in Dim or in Doze, and the time without input is long then.
+void test_work_on_the_screen_keeps_the_level_of_the_user(void) {
+    // The work starts in Dim
+    TEST_ASSERT_EQUAL(50, Policy::targetPercent(50, kDimTime, true, true));
+    // The work starts in Doze
+    TEST_ASSERT_EQUAL(50, Policy::targetPercent(50, kDozeTime, true, true));
+    TEST_ASSERT_EQUAL(50, Policy::targetPercent(50, 24 * kHour, true, true));
+    // The level of the user is the level at each setting
+    TEST_ASSERT_EQUAL(100, Policy::targetPercent(100, kDozeTime, true, true));
+    TEST_ASSERT_EQUAL(7, Policy::targetPercent(7, kDozeTime, true, true));
+    TEST_ASSERT_EQUAL(0, Policy::targetPercent(0, kDozeTime, true, true));
+    // The work lasts more than three minutes
+    TEST_ASSERT_EQUAL(50, Policy::targetPercent(50, 10 * kMinute, true, true));
+    // Without work on the screen, Dim and Doze keep their rules.
+    TEST_ASSERT_EQUAL(15, Policy::targetPercent(50, kDimTime, true, false));
+    TEST_ASSERT_EQUAL(0, Policy::targetPercent(50, kDozeTime, true, false));
+}
+
 // The rules hold at each level of the user. The backlight gets darker or stays the same while
 // the time passes, and it is never above the level of the user.
 void test_the_rules_hold_at_each_level_of_the_user(void) {
@@ -123,6 +144,7 @@ int main(void) {
     RUN_TEST(test_dim_is_never_above_the_level_of_the_user);
     RUN_TEST(test_an_input_gives_the_level_of_the_user_back);
     RUN_TEST(test_off_keeps_the_level_of_the_user);
+    RUN_TEST(test_work_on_the_screen_keeps_the_level_of_the_user);
     RUN_TEST(test_the_rules_hold_at_each_level_of_the_user);
     return UNITY_END();
 }
